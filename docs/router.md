@@ -100,6 +100,8 @@ In BingoX 1.3, editing a bound field on the active page starts `beforeEach` **be
 
 ## Guards and redirects
 
+With local 1.3.1, Back or Forward between entries with the same URL aborts a pending programmatic navigation in both hash and history modes. The old navigation resolves to `false` even if its guard approves later. On 1.3.0, avoid pushing duplicate URLs for host state while a guard can be pending. Use `history.replaceState` if the change needs no separate Back entry.
+
 The optional `beforeEach(to, from, signal)` guard runs on the initial route, programmatic navigation and changes from the browser. It may return a decision immediately or resolve one asynchronously. `from` is `null` until the first accepted route. During a redirect chain the original source stays the same.
 
 - Return `true` or nothing to allow a route.

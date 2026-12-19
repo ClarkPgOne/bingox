@@ -223,7 +223,7 @@ it('needs an explicit boundary on the client', () => {
   expect(() => createRoot(() => useDraft())).toThrow(/Remember/)
 })
 
-function managedEditor() {
+function managedEditor(storage: Mode = 'local') {
   let receipt!: () => boolean
   let draft!: DraftController
   let edit!: (note: string) => void
@@ -262,7 +262,7 @@ function managedEditor() {
   }
   const stop = mount(
     () => (
-      <Remember id="cross-tab" account="North" storage="local">
+      <Remember id="cross-tab" account="North" storage={storage}>
         <Form />
       </Remember>
     ),
@@ -326,5 +326,34 @@ it.each(['native', 'programmatic'] as const)(
     expect(editor.host.querySelector('output')!.textContent).toBe('clean')
     editor.stop()
     expect(localStorage.length).toBe(0)
+  },
+)
+
+it.each(['session', 'local'] as const)(
+  'persists new edits before unmount after repeated managed discards in %s',
+  async (storage) => {
+    const editor = managedEditor(storage)
+    const area = storage === 'session' ? sessionStorage : localStorage
+    try {
+      for (const value of ['first', 'second']) {
+        editor.edit('to discard')
+        await nextTick()
+        const obsolete = editor.save()
+        editor.draft.discard()
+        await nextTick()
+        expect(editor.read()).toBe('base')
+        expect(area.length).toBe(0)
+        editor.edit(value)
+        await nextTick()
+        expect(obsolete()).toBe(false)
+        // Do not stop the original editor. Its cleanup saves a snapshot,
+        // which would mask a detached persistence effect on a real reload.
+        expect(area.length).toBe(1)
+        const record = JSON.parse(area.getItem(area.key(0)!)!)
+        expect(JSON.parse(record.data)).toBe(value)
+      }
+    } finally {
+      editor.stop()
+    }
   },
 )

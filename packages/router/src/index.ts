@@ -405,7 +405,10 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       if (change.type === 'hashchange' && provisional && request === untrack(() => current.value))
         return
       if (externalPending === request && (query || !provisional)) return
-      if (externalPending === null && request === untrack(() => current.value)) return
+      // Back and Forward can select another host entry at the same URL.
+      // Let that traversal supersede a pending navigate() before it writes.
+      const traversal = change.type === 'popstate' && running !== undefined
+      if (!traversal && externalPending === null && request === untrack(() => current.value)) return
     }
     try {
       start(request, !push, query ? 'query' : 'browser')
@@ -413,11 +416,10 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       // Errors from synchronous browser guards are available on ready and error.
     }
   }
-  // A traversal between two entries with the same fragment fires popstate
-  // without hashchange. Cancel a provisional query even though its URL still
-  // matches. Changed fragments are handled once by the hashchange listener.
+  // Traversing identical fragments only fires popstate. Exclude echoes of
+  // our own write and let hashchange handle changes to other fragments.
   function sameHashTraversal(change: Event) {
-    if (provisional && hashWrite !== location.href && read() === untrack(() => current.value))
+    if (running && hashWrite !== location.href && read() === untrack(() => current.value))
       sync(change)
   }
   onCleanup(() => {

@@ -10,7 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, matchesGlob, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, matchesGlob, posix, relative, resolve } from 'node:path'
 import semver from 'semver'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 
@@ -43,6 +43,15 @@ const released = new Map([
       router: 'c50f4025f5661e017a2e97b1def4961ecddd2c60c5547acc26fdec369e5b1957',
       store: '1a7e3070d2960ba09ed66762a7058f8b0fc0c4b41a12b9014c0f2971f7350bee',
       'vite-plugin': '6bc9b83d6fb5574b24039f42e6bf5dc500f63639f23f08bec166c89ddf817e33',
+    },
+  ],
+  [
+    '1.3.0',
+    {
+      core: 'a51828cd7e1c5e85e10d5c014b6f6befed67704f9058c48547d172f3ea1a5d42',
+      router: '75141352b6cc80160f63dbabbc2a8219b12b2d276308999cd9112cfc88b94435',
+      store: '4699c168ed066d7f7e7e8e2b66aa92a471045547ded2b1a7a9aea939ae44d9a2',
+      'vite-plugin': 'd3885dc16cc9ef0f36e5b4b812feffc3dcbf1bbacb96f457477813c49d8f1364',
     },
   ],
 ])
@@ -100,7 +109,8 @@ function workspaceOwner(root) {
     const path = relative(parent, root).replaceAll('\\', '/')
     const patterns = Array.isArray(workspaces) ? workspaces : workspaces.packages
     if (!Array.isArray(patterns)) throw Error('Cannot verify workspace configuration at ' + parent)
-    let member = false
+    let included = false
+    let exclusions = []
     for (const glob of patterns) {
       // npm accepts rooted paths and treats pairs of leading ! as inclusion.
       const prefix = glob.match(/^!*/)[0].length
@@ -110,9 +120,15 @@ function workspaceOwner(root) {
         .replaceAll('\\', '/')
         .replace(/^\.?\/+/, '')
         .replace(/\/+$/, '')
-      if (matchesGlob(path, pattern)) member = !exclude
+      if (exclude) exclusions.push(pattern)
+      else {
+        // npm removes an entire earlier exclusion when a later positive
+        // pattern matches it, even if that positive doesn't name this app.
+        exclusions = exclusions.filter((rule) => !matchesGlob(pattern, rule))
+        if (matchesGlob(path, pattern)) included = true
+      }
     }
-    if (member) return parent
+    if (included && !exclusions.some((rule) => matchesGlob(path, rule))) return parent
   }
 }
 
@@ -148,18 +164,44 @@ function inspect(root, snapshot) {
   // can become a separate runtime when a clean install switches to copies.
   const vendors = new Map(ids.map((id) => [resolve(root, 'vendor', id), packageName(id)]))
   const names = ids.map(packageName)
-  // Only the four managed packages are replaced. An incoming peer declared by
-  // anyone else must still be satisfiable after a fresh npm install.
-  function checkPeers(owner, pkg) {
-    for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
-      if (names.includes(name) && (typeof range !== 'string' || !semver.satisfies(target, range))) {
-        const issue =
-          owner + ' requires peer ' + name + '@' + range + ' which does not accept ' + target
+  const npmAlias = (spec) =>
+    names.find((pkg) => spec === 'npm:' + pkg || String(spec).startsWith('npm:' + pkg + '@'))
+  // A transitive addon can have a private copy of a non-runtime package.
+  // Resolve from its actual location before falling back to the root version.
+  function nestedVersion(packages, location, name) {
+    if (!packages || !location) return
+    for (let dir = location; dir !== '.' && dir !== '/'; dir = posix.dirname(dir)) {
+      const dep = packages[dir + '/node_modules/' + name]
+      if (dep) return dep.version
+    }
+  }
+  function checkIncoming(owner, pkg, location, packages) {
+    function check(name, range, peer) {
+      const alias = npmAlias(range)
+      if (alias && name !== alias) {
+        const issue = duplicate(alias) + ' in ' + owner + ' as ' + name
+        if (!issues.includes(issue)) issues.push(issue)
+      }
+      if (!names.includes(name)) return
+      const expected = nestedVersion(packages, location, name) ?? target
+      if (typeof range !== 'string' || !semver.satisfies(expected, range)) {
+        const request = (peer ? 'peer ' : '') + name + '@' + range
+        const issue = owner + ' requires ' + request + ' which does not accept ' + expected
         if (!issues.includes(issue)) issues.push(issue)
       }
     }
+    for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) check(name, range, true)
+    // Root file: declarations are checked separately against the vendor paths.
+    // For a widget, npm lets optional dependencies override ordinary ones.
+    if (location)
+      for (const [name, range] of Object.entries({
+        ...pkg.dependencies,
+        ...pkg.optionalDependencies,
+      }))
+        check(name, range, false)
   }
-  checkPeers('package.json', app)
+  checkIncoming('package.json', app)
+  const widgets = []
   function local(spec, alias) {
     if (typeof spec !== 'string') return
     if (spec.startsWith('file:')) spec = spec.slice(5)
@@ -174,7 +216,7 @@ function inspect(root, snapshot) {
       const pkg = manifest(path)
       if (typeof pkg.name !== 'string' || !pkg.name) throw Error()
       if (names.includes(pkg.name)) return pkg.name
-      checkPeers(pkg.name, pkg)
+      widgets.push({ pkg, alias, path: relative(root, path).replaceAll('\\', '/') })
     } catch {
       issues.push(
         'Cannot inspect local dependency ' + alias + ' at ' + spec + '. Upgrade manually.',
@@ -183,9 +225,7 @@ function inspect(root, snapshot) {
   }
   for (const group of ['dependencies', 'devDependencies', 'optionalDependencies']) {
     for (const [name, spec] of Object.entries(app[group] ?? {})) {
-      const alias =
-        local(spec, name) ??
-        names.find((pkg) => spec === 'npm:' + pkg || String(spec).startsWith('npm:' + pkg + '@'))
+      const alias = local(spec, name) ?? npmAlias(spec)
       // npm optional dependencies override a normal dependency of the same name.
       if (group === 'optionalDependencies' && names.includes(name))
         issues.push(duplicate(name) + ' in ' + group + ' as ' + name)
@@ -208,7 +248,7 @@ function inspect(root, snapshot) {
     }
     for (const [key, entry] of Object.entries(data.packages)) {
       if (!key) continue
-      if (!managedPaths.has(key)) checkPeers(entry.name ?? key, entry)
+      if (!managedPaths.has(key)) checkIncoming(entry.name ?? key, entry, key, data.packages)
       // A linked alias has only a target path, with no package name.
       const owner =
         entry.link && typeof entry.resolved === 'string'
@@ -227,6 +267,12 @@ function inspect(root, snapshot) {
     locks.push({ path, raw, data })
   }
   const rootLock = locks.find((item) => item.path === lock)
+  for (const { pkg, alias, path } of widgets) {
+    const packages = rootLock?.data.packages
+    const installed = 'node_modules/' + alias
+    const location = packages?.[installed]?.link ? path : installed
+    checkIncoming(pkg.name, pkg, location, packages)
+  }
   for (const id of ids) {
     const name = packageName(id)
     const path = 'vendor/' + id,

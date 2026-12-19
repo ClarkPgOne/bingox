@@ -1,5 +1,7 @@
 # Getting started
 
+The npm examples install 1.3.0. For the local 1.3.1 patch, follow the [checkout instructions](release.md#building-from-source), then open the generated app directory.
+
 For a new TypeScript app with JSX, use [create-bingox](https://www.npmjs.com/package/create-bingox). If you want signals in an existing JavaScript or TypeScript project, skip to [Install the runtime](#install-the-runtime).
 
 ## Create an app

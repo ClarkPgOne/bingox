@@ -178,6 +178,19 @@ async function checkBrowser(engine, live, dir, components) {
       await expectText('Quote total: 725')
       assert.equal(await note.inputValue(), 'Ready')
     }
+    if (components.includes('Editor')) {
+      const note = page.getByLabel('Editor note')
+      await expectText('Editor: clean')
+      await note.fill('Accepted')
+      await expectText('Editor: edited')
+      await click('Accept note')
+      await expectText('Editor: clean')
+      await note.fill('Later')
+      await expectText('Editor: edited')
+      await click('Discard note')
+      await expectText('Editor: clean')
+      assert.equal(await note.inputValue(), 'Accepted')
+    }
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
@@ -222,8 +235,8 @@ function verifyInstall(dir, expected, copiedPackages) {
 
 // A new third-party dependency can invalidate the replacement before a single
 // vendor file is touched. Exercise the portable CLI and npm's real lock format.
-function checkPeerConflict(root, previous, copies) {
-  const project = join(root, copies ? 'peer-copied' : 'peer-linked')
+function checkWidgetConflict(root, previous, copies, group) {
+  const project = join(root, group + (copies ? '-copied' : '-linked'))
   const mode = linkMode(copies)
   const cli = join(root, 'runtime/node_modules/create-bingox/index.mjs')
   const source = join(root, copies ? 'copied' : 'app')
@@ -238,12 +251,22 @@ function checkPeerConflict(root, previous, copies) {
     JSON.stringify({
       name: 'order-widget',
       version: '1.0.0',
-      peerDependencies: { bingox: previous },
+      [group]: { bingox: previous },
     }),
   )
   install(project, '--offline', mode)
   verifyInstall(project, previous, copies)
-  const files = ['package.json', 'package-lock.json', 'node_modules/.package-lock.json']
+  const checkGraph = () =>
+    execFileSync('npm', ['ls', mode, 'bingox', '--all'], { cwd: project, stdio: 'inherit' })
+  checkGraph()
+  const files = [
+    'package.json',
+    'package-lock.json',
+    'node_modules/.package-lock.json',
+    'widget/package.json',
+    'vendor/core/index.js',
+    'node_modules/bingox/index.js',
+  ]
   const before = files.map((file) => readFileSync(join(project, file)))
   for (const args of [['doctor'], ['upgrade', '--dry-run'], ['upgrade', '--apply']]) {
     const result = spawnSync(process.execPath, [cli, ...args, project, '--json'], {
@@ -262,9 +285,11 @@ function checkPeerConflict(root, previous, copies) {
     for (const [index, file] of files.entries())
       assert.deepEqual(readFileSync(join(project, file)), before[index])
   }
+  checkGraph()
   reinstall(project, mode)
   verifyInstall(project, previous, copies)
-  console.log('Rejected incompatible widget before changes, install-links=' + copies)
+  checkGraph()
+  console.log('Rejected incompatible widget ' + group + ' before changes, install-links=' + copies)
 }
 
 // Exercise the maintenance command on the original project for each published starter.
@@ -300,13 +325,17 @@ async function buildApp(root, previous, components, upgrading) {
     // Every generation uses the same path as an end user. No manual copy or
     // install may silently repair the CLI's lockfile before verification.
     if (upgrading) {
-      if (previous === '1.2.0') checkPeerConflict(root, previous, copies)
+      if (previous === '1.2.0' || previous === '1.3.0') {
+        for (const group of ['peerDependencies', 'dependencies', 'optionalDependencies'])
+          checkWidgetConflict(root, previous, copies, group)
+      }
       upgradeStarter(root, dir, previous, copies)
     } else install(dir, '--prefer-offline', mode)
     verifyInstall(dir, expected, copies)
     if (upgrading) {
-      // The new export must disappear when the original application source is restored.
-      writeFileSync(join(dir, 'src/candidate.ts'), "export { createForm } from 'bingox/forms'\n")
+      // Only older starters need an extra check for the form entry introduced in 1.3.
+      if (!components.includes('Editor'))
+        writeFileSync(join(dir, 'src/candidate.ts'), "export { createForm } from 'bingox/forms'\n")
       reinstall(dir, mode)
       verifyInstall(dir, expected, copies)
     }
@@ -377,7 +406,8 @@ async function upgrade(previous) {
   await buildApp(root, previous, components, false)
 
   const restoreRuntime = snapshot(runtime)
-  appendFileSync(join(runtime, 'consumer.mjs'), "\nimport { createForm } from 'bingox/forms'\n")
+  if (!components.includes('Editor'))
+    appendFileSync(join(runtime, 'consumer.mjs'), "\nimport { createForm } from 'bingox/forms'\n")
   testRuntime(root, previous, 'upgrade')
   await buildApp(root, previous, components, true)
   restoreRuntime()

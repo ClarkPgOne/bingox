@@ -54,6 +54,8 @@ For a deferred editor, [start the island observer](./server.md#replay-interactio
 
 ## Track form state
 
+In 1.3.1, inserting or removing a required control or changing its form owner refreshes validity and errors after the DOM changes. This includes external controls linked with `form`. On 1.3.0, check native validity at submission and avoid relying solely on the disabled state of a Save button for dynamic fields.
+
 Create one controller per form during component setup. Import `createForm` from `bingox/forms`. Return a flat object of strings, numbers, booleans, `null` or `undefined` from the reader. Give each corresponding control a matching `name`. The restore callback writes accepted values back to the model.
 
 This example accepts a valid submission locally. Replace `src/main.tsx` in the 1.3 starter with the following code.

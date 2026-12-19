@@ -34,6 +34,17 @@ export const baselines = {
     runtime: 'consumer-1.2.mjs',
     component: 'Quote',
   },
+  '1.3.0': {
+    integrity: {
+      bingox:
+        'Uo8MFYjuT7Kqt+Sg2OBnJEOyqlT5leQWCTh7UX53yygpgjoa49uaKy7/fV9KSmrq9tDPbrvq/kWFdEuT8xu7pg==',
+      'create-bingox':
+        '8x/AEBkjkif0MkZCcG0vPQ8SiL8edNppdvJ89kTmj93Vx0ghfOLkgHBykYtX4aajlROsTqssFv2TNBJI0r9dqA==',
+    },
+    declarations: 'editing.tsx',
+    runtime: 'consumer-1.3.mjs',
+    component: 'Editor',
+  },
 }
 
 export function consumersThrough(version) {

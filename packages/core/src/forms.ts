@@ -292,6 +292,157 @@ function watchEdits(node: HTMLFormElement) {
   })
 }
 
+const constraints = [
+  'required',
+  'disabled',
+  'readonly',
+  'pattern',
+  'min',
+  'max',
+  'step',
+  'minlength',
+  'maxlength',
+  'multiple',
+  'type',
+  'name',
+  'form',
+]
+const membership = new WeakMap<HTMLFormElement, () => boolean>()
+const fieldsSelector = 'input,select,textarea,option'
+const externalSelector = 'input[form],select[form],textarea[form],form[id]'
+
+function changedAttribute(record: MutationRecord) {
+  return (record.target as Element).getAttribute(record.attributeName!) !== record.oldValue
+}
+
+// A form may be detached or inside a shadow root. Observe its own controls
+// locally and ignore text, status output and unrelated conditional markup.
+function affectsFields(record: MutationRecord) {
+  if (record.type === 'attributes') {
+    const target = record.target as Element
+    if (target.localName === 'button' && record.attributeName === 'disabled') return false
+    return changedAttribute(record)
+  }
+  for (const nodes of [record.addedNodes, record.removedNodes]) {
+    for (const node of nodes) {
+      if (node.nodeType !== 1) continue
+      const element = node as Element
+      if (
+        element.matches(fieldsSelector) ||
+        (element.firstElementChild && element.querySelector(fieldsSelector))
+      )
+        return true
+    }
+  }
+  return false
+}
+
+// Only named forms can own external controls. Share one observer per document
+// and inspect changed subtrees rather than querying every form after an edit.
+const associations = new WeakMap<Document, { count: number; observer: MutationObserver }>()
+function observeOwners(doc: Document) {
+  const observer = new window.MutationObserver((records) => {
+    const updates = new Set<() => boolean>()
+    function add(id: string | null) {
+      const form = id && doc.getElementById(id)
+      const update = form && membership.get(form as HTMLFormElement)
+      if (update) updates.add(update)
+    }
+    function inspect(element: Element) {
+      add(element.getAttribute(element.localName === 'form' ? 'id' : 'form'))
+    }
+    for (const record of records) {
+      if (record.type === 'attributes') {
+        if (!changedAttribute(record)) continue
+        if (record.attributeName === 'form') add(record.oldValue)
+        add((record.target as Element).getAttribute('form'))
+      } else {
+        for (const nodes of [record.addedNodes, record.removedNodes]) {
+          for (const node of nodes) {
+            if (node.nodeType !== 1) continue
+            const element = node as Element
+            if (element.matches(externalSelector)) inspect(element)
+            if (element.firstElementChild)
+              element.querySelectorAll(externalSelector).forEach(inspect)
+          }
+        }
+      }
+    }
+    let changed = false
+    for (const update of updates) if (update()) changed = true
+    if (changed) flushSync()
+  })
+  observer.observe(doc, {
+    childList: true,
+    subtree: true,
+    attributeOldValue: true,
+    attributeFilter: constraints,
+  })
+  return { count: 0, observer }
+}
+
+function watchFields(node: HTMLFormElement, refresh: () => void, version: () => number) {
+  const doc = node.ownerDocument
+  let named = false
+  function register(next: boolean) {
+    if (next === named) return
+    named = next
+    const entry = associations.get(doc) ?? observeOwners(doc)
+    if (named) {
+      entry.count++
+      associations.set(doc, entry)
+    } else if (!--entry.count) {
+      entry.observer.disconnect()
+      associations.delete(doc)
+    }
+  }
+  // A validity reader may itself render an input. Only invalidate again
+  // when the observable state of the controls actually changes. Keep no
+  // control references and do no extra work on ordinary input events.
+  let last: string | undefined
+  let seen = -1
+  function update() {
+    const affected = []
+    for (const field of node.elements) {
+      const edit = edits.get(field)
+      const control = field as HTMLInputElement
+      const error = control.willValidate && !control.validity.valid
+      if (error || edit?.composing || edit?.pending || edit?.rejected) {
+        affected.push([
+          control.name,
+          error && control.validationMessage,
+          edit?.composing,
+          edit?.pending,
+          edit?.rejected,
+        ])
+      }
+    }
+    const signature = JSON.stringify(affected)
+    if (seen === version() && last === signature) return false
+    last = signature
+    refresh()
+    seen = version()
+    return true
+  }
+  membership.set(node, update)
+  register(!!node.id)
+  const observer = new window.MutationObserver((records) => {
+    register(!!node.id)
+    if (records.some(affectsFields) && update()) flushSync()
+  })
+  observer.observe(node, {
+    childList: true,
+    subtree: true,
+    attributeOldValue: true,
+    attributeFilter: [...constraints, 'id'],
+  })
+  onCleanup(() => {
+    observer.disconnect()
+    membership.delete(node)
+    register(false)
+  })
+}
+
 function notify(node: TextInput) {
   const form = node.form
   if (form) changes.get(form)?.()
@@ -719,39 +870,7 @@ export function createForm<
         read()
         refresh()
       })
-      // Constraints can change independently of the form model. Only observe
-      // this form, and ignore redundant writes from derived disabled states.
-      const observer = new window.MutationObserver((records) => {
-        if (
-          records.some(
-            (record) =>
-              (record.target as Element).getAttribute(record.attributeName!) !== record.oldValue,
-          )
-        ) {
-          refresh()
-          flushSync()
-        }
-      })
-      observer.observe(node, {
-        subtree: true,
-        attributeOldValue: true,
-        attributeFilter: [
-          'required',
-          'disabled',
-          'readonly',
-          'pattern',
-          'min',
-          'max',
-          'step',
-          'minlength',
-          'maxlength',
-          'multiple',
-          'type',
-          'name',
-          'form',
-        ],
-      })
-      onCleanup(() => observer.disconnect())
+      watchFields(node, refresh, () => serial)
       listen(node, 'submit', (event) =>
         guardSubmit(event, () => settle(node, event) && !messages.size),
       )

@@ -34,10 +34,15 @@ const consumers = baseline ? consumersThrough(version) : Object.values(baselines
 const tables = marked
   .lexer(readFileSync('docs/api.md', 'utf8'))
   .filter((t) => t.type === 'table' && t.header[0].text === 'Module')
-assert.equal(tables.length, Object.keys(baselines).length + 1, 'One API table per release')
+// Patch releases share the public surface of their major.minor line.
+const lines = (versions) => new Set(versions.map((v) => v.split('.').slice(0, 2).join('.'))).size
+const releases = Object.keys(baselines)
+const current = lines([...releases, json('package.json').version])
+assert.equal(tables.length, current, 'One API table per major.minor line')
+const count = baseline ? lines(releases.slice(0, consumers.length)) : current
 const expected = new Map()
 const names = (cell) => cell.tokens.filter((t) => t.type === 'codespan').map((t) => t.text)
-for (const table of baseline ? tables.slice(-consumers.length) : tables) {
+for (const table of tables.slice(-count)) {
   for (const [entry, runtime, types] of table.rows) {
     const [name] = names(entry)
     const spec = expected.get(name) ?? { values: [], types: [] }
@@ -51,7 +56,7 @@ const dir = mkdtempSync(join(tmpdir(), 'bingox-api-'))
 const modules = join(dir, 'node_modules')
 const file = join(dir, 'inventory.mts')
 const fixtures = consumers.map(({ declarations }) => declarations)
-if (!baseline) fixtures.push('editing.tsx')
+// Add a new line's candidate-only type fixture here until its first release.
 const link = (source, name) => symlinkSync(resolve(source), join(modules, name), 'dir')
 try {
   // Resolve only the packed packages, plus their locked build dependencies.

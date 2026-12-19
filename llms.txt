@@ -1,4 +1,6 @@
-# BingoX 1.3.0
+# BingoX 1.3.1
+
+This local patch is unpublished. From the checkout, use `npx pnpm@11.25.0 install --frozen-lockfile` and `npm run create:app -- ../my-app`. See docs/starter-upgrade.md in this checkout for the local CLI. The registry commands and versioned links below refer to 1.3.0.
 
 > BingoX compiles TypeScript and JSX components to direct DOM updates. Each binding tracks the values it reads.
 
@@ -32,7 +34,7 @@ See the [order editor](https://github.com/ClarkPgOne/bingox/blob/v1.3.0/docs/int
 
 ## Upgrade from 1.0, 1.1 or 1.2
 
-Back up the app, lockfile, vendor directories and any important drafts. Stop the dev server. From an existing starter app, run `npx create-bingox@1.3.0 doctor` and `npx create-bingox@1.3.0 upgrade --dry-run`. Review [supported layouts and rollback](https://github.com/ClarkPgOne/bingox/blob/v1.3.0/docs/starter-upgrade.md) before using `upgrade --apply`. Preserve the npm install mode.
+Back up the app, lockfile, vendor directories and any important drafts. Stop the dev server. For 1.3.0, manually review workspaces and third-party dependency ranges before making changes. From an existing starter app, run `npx create-bingox@1.3.0 doctor` and `npx create-bingox@1.3.0 upgrade --dry-run`. Review [supported layouts and rollback](https://github.com/ClarkPgOne/bingox/blob/v1.3.0/docs/starter-upgrade.md) before using `upgrade --apply`. Preserve the npm install mode.
 
 For custom layouts and preview builds, generate a new starter in a sibling folder. Compare configurations, replace all four vendor packages together and refresh the lockfile. See the [migration guide](https://github.com/ClarkPgOne/bingox/blob/v1.3.0/docs/migration.md) for linked and copied dependencies, dynamic limit checks and guarded navigation.
 

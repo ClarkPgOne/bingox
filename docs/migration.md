@@ -1,6 +1,6 @@
 # Upgrade from BingoX 1.0, 1.1 or 1.2
 
-Test [BingoX 1.3.0](release.md) on an application branch. Keep a complete copy of the original app, including `package.json`, the lockfile, source, configuration and `vendor/`. Save the old local tarballs and note any install flags. Stop the dev server before changing dependencies.
+Test the [local BingoX 1.3.1 patch](release.md#building-from-source) on an application branch. Keep a complete copy of the original app, including `package.json`, the lockfile, source, configuration and `vendor/`. Save the old local tarballs and note any install flags. Stop the dev server before changing dependencies.
 
 **Back up unsaved work.** Save important edits separately for each account and record before switching builds or reloading the page. In-memory drafts disappear on reload. Restoring application files cannot undo changes to browser storage. Use a separate browser profile and disposable data when testing upgrades and rollback.
 
@@ -8,32 +8,32 @@ The new [form state](forms.md) and [draft controls](interactive-state.md) are op
 
 ## Upgrade a runtime-only project
 
-From your application directory, run `npm install bingox@1.3.0`. Check `npm ls bingox`, then build and test the app. If you install from [release archives](release.md#github-release-assets), run `npm install ./bingox-1.3.0.tgz` instead and keep the tarball at the same path for subsequent installs.
+Run `npm run test:npm` in the prepared checkout. From your application directory, run `npm install /path/to/bingox/dist/development/npm/1.3.1/bingox-1.3.1.tgz` with your checkout path. Keep the archive available for reinstalls. Check `npm ls bingox`, then build and test the app. If you install from [release archives](release.md#github-release-assets), run `npm install ./bingox-1.3.0.tgz` instead and keep the tarball at the same path for subsequent installs.
 
 Explicit `signal` and `computed` code needs no JSX plugin. The standalone runtime does not include the router or store. For an app using `file:vendor/core`, use the starter procedure below.
 
 ## Upgrade a starter project
 
-From your application directory, run the [1.3.0 CLI](starter-upgrade.md) to check an unmodified 1.0.0, 1.1.0 or 1.2.0 starter. For a prerelease or customized starter, skip to [manual replacement](#manual-replacement).
+Unpack the [local 1.3.1 CLI](starter-upgrade.md#preview-the-changes) outside your app. From your application directory, check an unmodified 1.0.0, 1.1.0, 1.2.0 or 1.3.0 starter using the extracted path. For a prerelease or customized starter, skip to [manual replacement](#manual-replacement).
 
 ```sh
-npx create-bingox@1.3.0 doctor
-npx create-bingox@1.3.0 upgrade --dry-run
+node /path/to/patch-cli/package/index.mjs doctor
+node /path/to/patch-cli/package/index.mjs upgrade --dry-run
 ```
 
-Inspect the versions, install mode and proposed changes. For an unmodified supported vendor snapshot with no blockers, run `npx create-bingox@1.3.0 upgrade --apply` and repeat `doctor`. Expect no further changes. In the app, run `npm ci` with the original install mode if you have a lockfile, or `npm install` for a fresh starter. Rebuild and test the app before committing. See [upgrade safety and recovery](starter-upgrade.md#understand-the-safety-checks) if a check stops the upgrade.
+Inspect the versions, install mode and proposed changes. For an unmodified supported vendor snapshot with no blockers, run `node /path/to/patch-cli/package/index.mjs upgrade --apply` and repeat `doctor`. Expect no further changes. In the app, run `npm ci` with the original install mode if you have a lockfile, or `npm install` for a fresh starter. Rebuild and test the app before committing. See [upgrade safety and recovery](starter-upgrade.md#understand-the-safety-checks) if a check stops the upgrade.
 
 ### Manual replacement
 
-If you tested 1.3.0-rc.1 or 1.3.0-rc.2, use this procedure to move to 1.3.0. Automatic replacement recognizes the published 1.0.0, 1.1.0 and 1.2.0 snapshots and the current target. An earlier local candidate can contain different vendor files. Preserve your own changes and review the differences before copying files.
+If you tested 1.3.0-rc.1 or 1.3.0-rc.2, use this procedure to move to 1.3.1. Automatic replacement recognizes the published 1.0.0, 1.1.0, 1.2.0 and 1.3.0 snapshots and the current target. An earlier local candidate can contain different vendor files. Preserve your own changes and review the differences before copying files.
 
 Use this path when you need to merge local vendor changes or review project configuration. These commands assume a standalone npm project. Adapt lockfile steps for other package managers.
 
-1. From the parent directory of your project, run `npm create bingox@1.3.0 upgrade-sample` to create a fresh starter outside your app.
+1. From the parent directory of your project, use the [unpacked CLI](starter-upgrade.md#preview-the-changes) and run `node /path/to/patch-cli/package/index.mjs upgrade-sample` to create a fresh starter outside your app.
 2. Compare `package.json`, `tsconfig.json` and `vite.config.ts` with your app. Preserve application-specific options, dependencies and source files. Review local vendor edits and port any necessary changes to the new copies.
 3. Replace `vendor/core`, `vendor/router`, `vendor/store` and `vendor/vite-plugin` together from the new project. Keep the four `file:vendor/…` dependency paths. A registry runtime installed on top of the vendored one can split the reactive graph.
 4. Check `npm config get install-links` and the flags used by your build scripts. Use **one** of the two sequences below. The flags apply to individual commands.
-5. In both `npm ls` and `package-lock.json`, verify that the four packages resolve to `1.3.0`. For linked dependencies the lockfile stores versions under `vendor/`. For copied dependencies inspect the entries under `node_modules/`.
+5. In both `npm ls` and `package-lock.json`, verify that the four packages resolve to `1.3.1`. For linked dependencies the lockfile stores versions under `vendor/`. For copied dependencies inspect the entries under `node_modules/`.
 6. Run the application tests, restart the dev server and review the behavior checks below. Keep all four vendor directories, the manifest, lockfile and migration changes together.
 
 **Linked dependencies** (default)
@@ -163,9 +163,9 @@ There is no automatic draft migration. An old path suffix can also match a diffe
 
 ## What the upgrade test covers
 
-`npm run test:upgrade` verifies the published SHA-512 digests of `bingox` and `create-bingox` for 1.0.0, 1.1.0 and 1.2.0. Each release runs its original consumers as well as those from older releases. The [order screen](../tests/fixtures/upgrade/Orders.tsx) covers the 1.0 APIs. The [invoice editor](../tests/fixtures/upgrade/Invoice.tsx) adds 1.1 providers, model updates, public handles and error recovery. The [quote editor](../tests/fixtures/upgrade/Quote.tsx) adds 1.2 actions, numeric limits, money, delayed form submission, account-specific drafts and incremental totals.
+`npm run test:upgrade` verifies the published SHA-512 digests of `bingox` and `create-bingox` for 1.0.0, 1.1.0, 1.2.0 and 1.3.0. Each release runs its original consumers as well as those from older releases. The [order screen](../tests/fixtures/upgrade/Orders.tsx) covers the 1.0 APIs. The [invoice editor](../tests/fixtures/upgrade/Invoice.tsx) adds 1.1 providers, model updates, public handles and error recovery. The [quote editor](../tests/fixtures/upgrade/Quote.tsx) adds 1.2 actions, numeric limits, money, delayed form submission, account-specific drafts and incremental totals. The [1.3 editor](../tests/fixtures/upgrade/Editor.tsx) checks form state and draft recovery.
 
-Each of the three versions exercises the packaged `doctor`, `upgrade --dry-run` and `upgrade --apply` commands. The test runs `npm ci` directly against the upgraded lockfile. A conflicting peer dependency in a 1.2.0 application must stop the upgrade without changing the project in either installation mode.
+Each of the four versions exercises the packaged `doctor`, `upgrade --dry-run` and `upgrade --apply` commands. The test runs `npm ci` directly against the upgraded lockfile. In 1.2.0 and 1.3.0 applications, a conflicting regular, optional or peer dependency must stop the upgrade without changing the project in either installation mode.
 
 The test compiles the consumer declarations, verifies the installed runtime and compares copied dependencies with their vendor files. It runs each starter in Chromium, Firefox and WebKit before the upgrade, after a clean install from the updated lockfile and after restoring the original application and lockfile. Each stage exercises both linked and copied dependencies. The 1.0 starter uses its original snapshot semantics. Versions from 1.1 onward run with both `reactiveProps` settings.
 

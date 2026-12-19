@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mount, nextTick, signal } from 'bingox'
+import { effect, mount, nextTick, signal } from 'bingox'
 import { createForm, type FormState } from 'bingox/forms'
 
 afterEach(() => {
@@ -298,6 +298,128 @@ it('updates rendered validity and errors after model and constraint changes with
     await check(false)
   } finally {
     stop()
+  }
+})
+
+it('updates rendered errors and validity when nested controls appear and disappear', async () => {
+  const host = document.createElement('div')
+  const { state } = basic()
+  const show = signal(false)
+  const stop = mount(
+    () => (
+      <form ref={state.ref}>
+        {show.value && (
+          <label>
+            Note
+            <input name="note" required />
+          </label>
+        )}
+        <button disabled={!state.valid}>Save</button>
+        <output>{state.errors.note ?? 'OK'}</output>
+      </form>
+    ),
+    host,
+  )
+  try {
+    const button = host.querySelector('button')!
+    const output = host.querySelector('output')!
+    await nextTick()
+    expect(button.disabled).toBe(false)
+    show.value = true
+    await nextTick()
+    expect(state.valid).toBe(false)
+    expect(button.disabled).toBe(true)
+    expect(output.textContent).toBe(host.querySelector('input')!.validationMessage)
+    show.value = false
+    await nextTick()
+    expect(state.valid).toBe(true)
+    expect(button.disabled).toBe(false)
+    expect(output.textContent).toBe('OK')
+  } finally {
+    stop()
+  }
+})
+
+it('does not feed a derived control back into its own validity reader', async () => {
+  const host = document.createElement('div')
+  const { state } = basic()
+  let runs = 0
+  function renderField(valid: boolean) {
+    // Bound a broken observer so a regression cannot hang the suite.
+    if (++runs > 8) return null
+    return valid ? <input name="note" /> : null
+  }
+  const stop = mount(() => <form ref={state.ref}>{renderField(state.valid)}</form>, host)
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(runs).toBeLessThan(5)
+    expect(host.querySelector('input')).not.toBeNull()
+  } finally {
+    stop()
+  }
+})
+
+it('refreshes only the affected forms when external controls enter, move, or leave', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const a = basic(),
+    b = basic(),
+    c = basic()
+  const observed = vi.fn()
+  const stop = mount(() => {
+    effect(() => observed(c.state.valid))
+    return (
+      <div>
+        <form id="first" ref={a.state.ref}>
+          <button disabled={!a.state.valid}>A</button>
+        </form>
+        <form id="second" ref={b.state.ref}>
+          <button disabled={!b.state.valid}>B</button>
+        </form>
+        <form id="other" ref={c.state.ref} />
+      </div>
+    )
+  }, host)
+  const wrapper = document.createElement('section')
+  wrapper.innerHTML = '<input form="first" name="note" required>'
+  const input = wrapper.querySelector('input')!
+  const [one, two] = host.querySelectorAll('button')
+  const second = host.querySelector('#second')!
+  async function check(invalid: string) {
+    await nextTick()
+    expect([one.disabled, two.disabled]).toEqual([invalid === 'first', invalid === 'second'])
+    expect(observed).not.toHaveBeenCalled()
+  }
+  try {
+    await nextTick()
+    observed.mockClear()
+    document.body.append(wrapper)
+    await check('first')
+    input.setAttribute('form', 'second')
+    await check('second')
+    input.required = false
+    await check('')
+    input.required = true
+    await check('second')
+    second.id = 'renamed'
+    await check('')
+    second.id = 'second'
+    await check('second')
+    wrapper.remove()
+    await check('')
+    document.body.append(wrapper)
+    await check('second')
+    input.removeAttribute('form')
+    await check('')
+    host.querySelector('#first')!.append(input)
+    await check('first')
+    input.setAttribute('form', 'second')
+    await check('second')
+    input.removeAttribute('form')
+    await check('first')
+  } finally {
+    stop()
+    wrapper.remove()
   }
 })
 

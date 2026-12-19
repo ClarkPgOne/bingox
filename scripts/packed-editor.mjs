@@ -39,7 +39,8 @@ async function build(target) {
       </form>
     }
     export default function Drafts(){
-      return <Remember account="North" id="shared" storage="local"><Editor/></Remember>
+      const storage = typeof location !== 'undefined' && location.search === '?session' ? 'session' : 'local'
+      return <Remember account="North" id="shared" storage={storage}><Editor/></Remember>
     }
   `,
   )
@@ -362,11 +363,11 @@ async function checkDrafts(browser, app, mode) {
     '<!doctype html><div id="app">' + (mode === 'hydrate' ? app.draftMarkup : '') + '</div>'
   const errors = []
   await context.route('**/*', (route) => route.fulfill({ contentType: 'text/html', body: html }))
-  async function open() {
+  async function open(query = '') {
     const page = await context.newPage()
     page.setDefaultTimeout(7500)
     page.on('pageerror', (error) => errors.push(error.message))
-    await page.goto('http://127.0.0.1/drafts')
+    await page.goto('http://127.0.0.1/drafts' + query)
     await page.addScriptTag({ path: app[mode] })
     return page
   }
@@ -400,6 +401,17 @@ async function checkDrafts(browser, app, mode) {
     assert.equal(await first.locator('output').textContent(), 'stale')
     await click('Discard')
     assert.equal(await first.locator('input').inputValue(), 'sent')
+    // Reload the document without calling dispose. Unmount cleanup would
+    // otherwise save the draft and hide a lost persistence subscription.
+    const session = await open('?session')
+    await enter(session, 'throw away')
+    await session.getByRole('button', { name: 'Discard', exact: true }).click()
+    for (const page of [first, session]) {
+      await enter(page, 'fresh after discard')
+      await page.reload()
+      await page.addScriptTag({ path: app[mode] })
+      assert.equal(await page.locator('input').inputValue(), 'fresh after discard')
+    }
     assert.deepEqual(errors, [])
   } finally {
     await context.close()

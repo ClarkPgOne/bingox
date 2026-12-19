@@ -6,18 +6,18 @@ Use the **target** version of `create-bingox` for both checks and upgrades. The 
 
 Save a complete application revision first. Include the lockfile, the four vendor directories and any local configuration. Stop the dev server and any process that writes to those paths.
 
-From the application directory, run these checks with Node.js 22.18 or newer and npm.
+For local 1.3.1, run `npm run test:npm` in the [prepared checkout](release.md#building-from-source). Unpack the verified archive outside the app in a new directory. Use Node.js 22.18 or newer.
 
 ```sh
-npx create-bingox@1.3.0 doctor
-npx create-bingox@1.3.0 upgrade --dry-run
+mkdir ../patch-cli
+tar -xzf dist/development/npm/1.3.1/create-bingox-1.3.1.tgz -C ../patch-cli
 ```
 
-For an offline upgrade, verify the [starter archive](release.md#github-release-assets) and unpack `create-bingox-1.3.0.tgz` in a separate directory. From the application directory, run the prebuilt CLI directly.
+From the application directory, replace `/path/to/patch-cli` with that directory.
 
 ```sh
-node /path/to/package/index.mjs doctor
-node /path/to/package/index.mjs upgrade --dry-run
+node /path/to/patch-cli/package/index.mjs doctor
+node /path/to/patch-cli/package/index.mjs upgrade --dry-run
 ```
 
 Both commands leave the project unchanged. `upgrade` defaults to a preview. Omitting the project path selects the working directory. To create a new application named `doctor` or `upgrade`, spell the path as `./doctor` or `./upgrade`.
@@ -29,11 +29,11 @@ For automation, pass `--json` to the prebuilt CLI. Read `versions` for the origi
 If the preview shows only the expected changes and no blockers, run these commands in the application directory.
 
 ```sh
-npx create-bingox@1.3.0 upgrade --apply
-npx create-bingox@1.3.0 doctor
+node /path/to/patch-cli/package/index.mjs upgrade --apply
+node /path/to/patch-cli/package/index.mjs doctor
 ```
 
-With the prebuilt CLI use `node /path/to/package/index.mjs upgrade --apply` from the app directory. Run `doctor` again and expect an empty change list. Repeating the upgrade on a matching project leaves it unchanged.
+Run `doctor` again and expect an empty change list. Repeating the upgrade on a matching project leaves it unchanged.
 
 In the application directory, verify a clean install using the original mode. Choose **one** install command.
 
@@ -43,14 +43,14 @@ In the application directory, verify a clean install using the original mode. Ch
 | Copied                           | `npm ci --install-links`    |
 | Fresh starter without a lockfile | `npm install`               |
 
-Run `npm run build`, restart the dev server and exercise your own application tests. Review the diff and commit the four vendor packages and any root lockfile changes together. Keep `node_modules` out of version control.
+Run `npm ls bingox --all` to check the resolved dependency tree. Run `npm run build`, restart the dev server and exercise your own application tests. Review the diff and commit the four vendor packages and any root lockfile changes together. Keep `node_modules` out of version control.
 
 ## Understand the safety checks
 
-- The CLI verifies `core`, `router`, `store` and `vite-plugin` under `vendor/` against the target snapshot or the known public starters for 1.0.0, 1.1.0 and 1.2.0. It checks file paths and bytes, including extra files. It refuses mixed versions, local edits, unsupported snapshots and unexpected links.
+- The CLI verifies `core`, `router`, `store` and `vite-plugin` under `vendor/` against the target snapshot or the known public starters for 1.0.0, 1.1.0, 1.2.0 and 1.3.0. It checks file paths and bytes, including extra files. It refuses mixed versions, local edits, unsupported snapshots and unexpected links.
 - A standalone npm project must retain all four `file:vendor/…` paths. If present, the npm lockfiles must use version 3. The CLI checks the vendor records, exact peer pins, installed copies or links and duplicate BingoX runtimes. Restore a matching lockfile and install mode before retrying. Use the [manual migration procedure](migration.md#upgrade-a-starter-project) for customized or unsupported layouts, using a fresh starter from your intended target version.
-- An npm workspace root or member needs a manual migration. A member can share a parent lockfile and installed modules even if both are absent in the member directory.
-- The CLI checks incoming peer ranges against the target. A widget with an exact `bingox@1.2.0` requirement blocks an upgrade to 1.3.0. The range `^1.2.0` allows 1.3.0. Choose a compatible widget version or migrate manually. The CLI never rewrites third-party peer declarations.
+- An npm workspace root or member needs a manual migration. Overlapping workspace patterns require a manual review when membership is ambiguous. A member can share a parent lockfile and installed modules even if both are absent in the member directory.
+- The CLI checks incoming peer ranges and regular and optional dependencies that resolve to a package being replaced. On 1.3.0, inspect widget requirements and workspace membership manually before applying any upgrade. A widget with an exact `bingox@1.2.0` requirement blocks an upgrade to 1.3.1. The range `^1.2.0` allows 1.3.1. Choose a compatible widget version or migrate manually. The CLI never rewrites third-party peer declarations.
 - The CLI reads the declared names of direct local directory dependencies to detect aliases of BingoX packages. An unreadable local manifest, unsupported local archive or unresolved link needs manual review. Without an npm lockfile the CLI cannot inspect registry dependencies before installation. Install them first if you have added dependencies to a fresh starter.
 - Applying an upgrade replaces the four packages, updates their npm lock entries and refreshes installed copies when needed. Linked installs keep their links. Application code, configuration, `package.json` and unrelated lock entries stay intact. The prebuilt CLI performs this work offline without running application scripts.
 

@@ -1,8 +1,12 @@
-# BingoX 1.3.0
+# BingoX 1.3.1
 
-BingoX 1.3.0 adds form state, draft controls and a starter upgrade tool. [Create an app](#create-an-app) with npm or follow the [upgrade and rollback guide](migration.md) for an existing project.
+BingoX 1.3.1 is a local patch. [Build it from this checkout](#building-from-source) or follow the [upgrade and rollback guide](migration.md). The [npm commands](#create-an-app) and [GitHub downloads](#github-release-assets) below refer to the published 1.3.0 release.
 
 ## Highlights
+
+After discarding a persisted draft, new edits in the same editor survive reload when storage is available. Form validity follows changing controls. A same-URL history traversal cancels an older guarded navigation. The upgrade tool checks incoming dependency ranges and overlapping workspace patterns.
+
+### Features introduced in 1.3.0
 
 - Check a form's edited fields, pending input and errors with [`createForm`](forms.md). Validate dependent limits before submission and reset to the last accepted values.
 - Acknowledge the exact draft sent to the server with [`useDraft`](interactive-state.md). Preserve edits made during the request, or discard changes within the current account, record and schema.
@@ -35,20 +39,20 @@ To create an app from the starter archive, run `npm exec --offline --yes --packa
 
 ## Full distribution
 
-Download `BingoX-1.3.0.tar.gz` and `BingoX-1.3.0.tar.gz.sha256` from the [GitHub release](https://github.com/ClarkPgOne/bingox/releases/tag/v1.3.0). On macOS, verify the archive in the download directory before extracting it.
+Run `npm run build:delivery` after installing the [checkout dependencies](#building-from-source). On macOS, verify the local 1.3.1 build from `dist/development/` before extracting it.
 
 ```sh
-shasum -a 256 -c BingoX-1.3.0.tar.gz.sha256
-tar -xzf BingoX-1.3.0.tar.gz
-cd BingoX-1.3.0
+shasum -a 256 -c BingoX-1.3.1.tar.gz.sha256
+tar -xzf BingoX-1.3.1.tar.gz
+cd BingoX-1.3.1
 ```
 
 ### Local archives
 
-From the extracted `BingoX-1.3.0` directory, use the included starter to create an app. The starter can run offline with an empty npm cache. Installing the build tools requires registry access or a populated cache.
+From the extracted `BingoX-1.3.1` directory, use the included starter to create an app. The starter can run offline with an empty npm cache. Installing the build tools requires registry access or a populated cache.
 
 ```sh
-npm exec --offline --yes --package="$PWD/packages/create-bingox-1.3.0.tgz" -- create-bingox my-app
+npm exec --offline --yes --package="$PWD/packages/create-bingox-1.3.1.tgz" -- create-bingox my-app
 cd my-app
 npm install
 npm run dev
@@ -60,13 +64,13 @@ Back up the complete app, including vendor packages, configuration and lockfile.
 
 ### Building from source
 
-From the Git checkout, install the pinned dependencies with `npx pnpm@11.25.0 install --frozen-lockfile` and use `npm run create:app -- ../my-app`. Run `npm run build:delivery` to create `dist/development/BingoX-1.3.0.tar.gz` and its SHA-256 file. This command uses npm, tar and Python 3. It never publishes a package. To verify the archive on macOS, use `shasum -a 256 -c BingoX-1.3.0.tar.gz.sha256` from the archive's directory.
+From the Git checkout, install the pinned dependencies with `npx pnpm@11.25.0 install --frozen-lockfile` and use `npm run create:app -- ../my-app`. Run `npm run build:delivery` to create `dist/development/BingoX-1.3.1.tar.gz` and its SHA-256 file. This command uses npm, tar and Python 3. It never publishes a package. To verify the archive on macOS, use `shasum -a 256 -c BingoX-1.3.1.tar.gz.sha256` from the archive's directory.
 
 ### npm packages
 
 The registry build produces two self-contained packages. The `bingox` runtime includes its scheduler, reactivity and DOM bindings. The `create-bingox` starter carries the same runtime, compiler, plugin, router and store in a local template.
 
-Run `npm run test:npm` to build both archives in `dist/development/npm/1.3.0/`, verify their hashes and install them offline. Run `npm run test:candidate` for the full [release checks](release-process.md). These commands never publish packages.
+Run `npm run test:npm` to build both archives in `dist/development/npm/1.3.1/`, verify their hashes and install them offline. Run `npm run test:candidate` for the full [release checks](release-process.md). These commands never publish packages.
 
 ## Earlier releases
 
@@ -90,7 +94,7 @@ Use `'use bingox'` in new components that opt into [automatic mode](automatic.md
 
 ### Features in BingoX 1.0.0
 
-The [1.0.0 release](https://github.com/ClarkPgOne/bingox/releases/tag/v1.0.0) is the oldest of the three [upgrade and rollback baselines](migration.md#what-the-upgrade-test-covers).
+The [1.0.0 release](https://github.com/ClarkPgOne/bingox/releases/tag/v1.0.0) is the oldest of the four [upgrade and rollback baselines](migration.md#what-the-upgrade-test-covers).
 
 - The JSX compiler specializes supported recursive views and shares readers across compatible branches. Keyed lists keep a row order cache after a successful update when using a key map. Fresh lists avoid the additional index.
 - [Automatic mode](automatic.md) supports more local calculations and array expressions. [Hot updates](guide.md#5-hot-updates) can restore compatible keyed rows and uniquely identifiable nested instances.

@@ -1,5 +1,15 @@
 # Changelog
 
+## BingoX 1.3.1
+
+This local patch keeps the 1.3 API. See the [build instructions](docs/release.md#building-from-source) and [upgrade guide](docs/migration.md).
+
+- [Drafts](docs/interactive-state.md#save-or-discard-a-draft) resume saving new edits after a discard without reopening the editor.
+- [Guarded navigation](docs/router.md#guards-and-redirects) stops when Back or Forward selects another history entry with the same URL. A late approval preserves the forward entry and host state.
+- [Starter upgrades](docs/starter-upgrade.md#understand-the-safety-checks) check regular and optional dependency ranges for packages that resolve to the runtime being replaced.
+- Workspace detection accounts for overlapping include and exclude patterns. The CLI blocks automatic replacement in workspace members and ambiguous layouts.
+- [Form state](docs/forms.md#track-form-state) refreshes validity and errors when required controls enter, leave or switch forms.
+
 ## [BingoX 1.3.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.3.0)
 
 Create an app with `npm create bingox@1.3.0 my-app` or install the standalone runtime with `npm install bingox@1.3.0`. For existing apps, review the [migration and rollback guide](docs/migration.md) before upgrading.

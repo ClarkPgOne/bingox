@@ -1,4 +1,6 @@
-# Create a BingoX app with 1.3.0
+# Create a BingoX app with 1.3.1
+
+This local patch is unpublished. To test this build, run `npm exec --offline --yes --package=/path/to/create-bingox-1.3.1.tgz -- create-bingox my-app` using the verified archive. Use this same CLI for every upgrade step. It also recognizes unmodified 1.3.0 starters and checks workspace patterns and widget dependency ranges. The registry commands and versioned links below refer to 1.3.0.
 
 `create-bingox` generates a TypeScript app with JSX, Vite and the BingoX compiler. To add signals to an existing JavaScript or TypeScript project, see the [BingoX runtime](https://www.npmjs.com/package/bingox).
 
@@ -65,7 +67,7 @@ npx create-bingox@1.3.0 doctor
 npx create-bingox@1.3.0 upgrade --dry-run
 ```
 
-Both commands leave the app unchanged. The CLI recognizes the original 1.0.0, 1.1.0 and 1.2.0 starters. It checks for local vendor edits, mixed versions, duplicate runtimes, incompatible peers and stale lockfile entries. If present, npm lockfiles must use version 3.
+Both commands leave the app unchanged. On 1.3.0, manually review workspaces and third-party dependency ranges before considering an upgrade. The CLI recognizes the original 1.0.0, 1.1.0 and 1.2.0 starters. It checks for local vendor edits, mixed versions, duplicate runtimes, incompatible peers and stale lockfile entries. If present, npm lockfiles must use version 3.
 
 Review the plan and the [upgrade and recovery guide](https://github.com/ClarkPgOne/bingox/blob/v1.3.0/docs/starter-upgrade.md) before running `npx create-bingox@1.3.0 upgrade --apply`. Reinstall dependencies with the original install mode, run your app's tests and confirm all four packages report `1.3.0`.
 

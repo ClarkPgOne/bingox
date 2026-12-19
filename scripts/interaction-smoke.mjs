@@ -249,12 +249,16 @@ const guardedEntry = await bundle(
   import {queryParam} from 'bingox/forms'
   import {createRouter} from '@bingox/router'
   window.launch=(mode='hash',push=false,base='/')=>createRoot(dispose=>{
-    const decisions=[]
+    const decisions=[], signals=[]
     const router=createRouter({'/':()=>null,'/list':()=>null,'/next':()=>null},{
-      mode,base,beforeEach:to=>!to.query.has('q') || new Promise(r=>decisions.push(r))
+      mode,base,beforeEach(to,from,signal){
+        if(!to.query.has('q')) return true
+        signals.push(signal)
+        return new Promise(r=>decisions.push(r))
+      }
     })
     const field=queryParam.cell('q','',{mode,push})
-    return {router,field,decisions,dispose}
+    return {router,field,decisions,signals,dispose}
   })
 `,
   '',
@@ -325,26 +329,31 @@ async function checkGuardedEntries(page) {
   // Identical URLs can still be different host entries. Back must cancel
   // the pending decision before it can truncate the forward stack.
   for (const mode of ['hash', 'history'])
-    for (const push of [false, true]) {
+    for (const action of ['replace-query', 'push-query', 'navigate']) {
       const back = await page.evaluate(
-        async ({ mode, push }) => {
+        async ({ mode, action }) => {
           const url = mode === 'hash' ? '/#/list' : '/list'
           history.replaceState({ id: 1 }, '', url)
           history.pushState({ id: 2 }, '', url)
-          const { router, field, decisions, dispose } = window.launch(mode, push)
-          field.value = 'pending'
+          const { router, field, decisions, signals, dispose } = window.launch(
+            mode,
+            action === 'push-query',
+          )
+          if (action === 'navigate') router.navigate('/next?q=pending')
+          else field.value = 'pending'
           const outstanding = router.ready
           const popped = new Promise((done) => addEventListener('popstate', done, { once: true }))
           history.back()
           await popped
+          const cancelled = signals[0].aborted && !router.pending
           decisions[0](true)
-          const state = [await outstanding, router.url, field.value, history.state.id]
+          const state = [cancelled, await outstanding, router.url, field.value, history.state?.id]
           dispose()
           return state
         },
-        { mode, push },
+        { mode, action },
       )
-      assert.deepEqual(back, [false, '/list', '', 1])
+      assert.deepEqual(back, [true, false, '/list', '', 1], mode + ' ' + action)
       await page.evaluate(() => history.forward())
       await page.waitForFunction(() => history.state?.id === 2)
     }

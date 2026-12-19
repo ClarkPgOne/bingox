@@ -333,6 +333,53 @@ it('recovers from initial and browser guard failures, exposes errors and handles
   expect(rendered).toEqual([null, 'Login', null])
 })
 
+it.each(['history', 'hash'] as const)(
+  'cancels programmatic %s navigation on traversal between identical URLs',
+  async (mode) => {
+    const url = mode === 'hash' ? '/host?keep=1#/item/new' : '/item/new#host'
+    history.replaceState({ entry: 1 }, '', url)
+    history.pushState({ entry: 2 }, '', url)
+    const original = location.href
+    const decisions = [deferred<boolean>(), deferred<boolean>()]
+    const signals: AbortSignal[] = []
+    const { router, rendered } = setup({
+      mode,
+      beforeEach(to, _from, signal) {
+        if (to.path === '/login') {
+          signals.push(signal)
+          return decisions[signals.length - 1].promise
+        }
+      },
+    })
+
+    // Idle host events should not replace the router's latest completion.
+    const ready = router.ready
+    window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }))
+    expect(router.ready).toBe(ready)
+
+    for (const [index, direction] of [-1, 1].entries()) {
+      const navigation = router.navigate('/login', direction === 1)
+      expect(router.pending).toBe(true)
+      const popped = new Promise<void>((resolve) =>
+        window.addEventListener('popstate', () => resolve(), { once: true }),
+      )
+      history.go(direction)
+      await popped
+      expect(signals[index].aborted).toBe(true)
+      expect(router.pending).toBe(false)
+      await expect(navigation).resolves.toBe(false)
+      await expect(router.ready).resolves.toBe(true)
+      decisions[index].resolve(true)
+      await Promise.resolve()
+      flushSync()
+      expect(history.state).toEqual({ entry: index + 1 })
+      expect(location.href).toBe(original)
+      expect(router.url).toBe('/item/new')
+      expect(rendered).toEqual(['Create'])
+    }
+  },
+)
+
 it('handles hash echoes, external cancellation and supersession without stale writes', async () => {
   const first = deferred<boolean>()
   const second = deferred<boolean>()
@@ -345,6 +392,8 @@ it('handles hash echoes, external cancellation and supersession without stale wr
   })
   router.navigate('/item/new')
   const wait = router.navigate('/wait')
+  // The hash write above can echo popstate before its queued hashchange.
+  window.dispatchEvent(new PopStateEvent('popstate'))
   window.dispatchEvent(new HashChangeEvent('hashchange'))
   expect(router.pending).toBe(true)
   first.resolve(true)

@@ -185,6 +185,60 @@ it('identifies workspace ownership before a hoisted install and permits nonmembe
   }
 })
 
+it('applies later workspace inclusions to a whole matching exclusion, keeping unrelated exclusions', () => {
+  const parent = mkdtempSync(join(temp, 'workspace-'))
+  const member = join(parent, 'packages/shop')
+  mkdirSync(join(parent, 'packages'))
+  cpSync(starter, member, { recursive: true })
+  mkdirSync(join(parent, 'packages/sales'))
+  writeFileSync(join(parent, 'packages/sales/package.json'), '{"name":"sales"}')
+  const manifest = join(parent, 'package.json')
+  const setPatterns = (patterns: string[]) =>
+    writeFileSync(manifest, JSON.stringify({ private: true, workspaces: patterns }))
+  setPatterns(['packages/*', '!packages/s*', 'packages/sales'])
+  const members = spawnSync('npm', ['pkg', 'get', 'name', '--workspaces'], {
+    cwd: parent,
+    encoding: 'utf8',
+    env: { ...process.env, npm_config_offline: 'true', npm_config_cache: join(temp, 'npm-cache') },
+  })
+  expect(members.status, members.stderr).toBe(0)
+  const name = read(join(member, 'package.json')).name
+  expect(JSON.parse(members.stdout)[name]).toBe(name)
+  expectRefusal(member, /workspace member/)
+  for (const patterns of [
+    ['packages/*', '!packages/shop'],
+    ['packages/*', '!packages/s*', 'packages/demo'],
+    ['packages/*', '!packages/s*', 'packages/sales', '!packages/shop'],
+  ]) {
+    setPatterns(patterns)
+    expect(command(member, 'doctor').issues).toEqual([])
+  }
+})
+
+it('checks dependency pins in local widgets, including optional overrides and runtime aliases', () => {
+  const root = project()
+  const file = join(root, 'package.json')
+  const app = read(file)
+  app.dependencies.widget = 'file:widget'
+  writeFileSync(file, JSON.stringify(app))
+  mkdirSync(join(root, 'widget'))
+  const widget = join(root, 'widget/package.json')
+  const pin = (dependencies: object, optionalDependencies?: object) =>
+    writeFileSync(
+      widget,
+      JSON.stringify({ name: 'order-widget', dependencies, optionalDependencies }),
+    )
+  const target = read(join(root, 'vendor/core/package.json')).version
+  pin({ bingox: '1.2.0' })
+  expectRefusal(root, /order-widget.*bingox@1\.2\.0/)
+  pin({ bingox: '1.2.0' }, { bingox: '1.2.0 || ' + target })
+  expect(command(root, 'doctor').issues).toEqual([])
+  pin({ bingox: target }, { bingox: '1.2.0' })
+  expectRefusal(root, /order-widget.*bingox@1\.2\.0/)
+  pin({ legacy: 'npm:bingox@1.2.0' })
+  expectRefusal(root, /order-widget.*legacy|legacy.*order-widget/)
+})
+
 it('rejects incoming peer pins and respects ranges that explicitly accept the candidate', () => {
   const root = project()
   const file = join(root, 'package.json')
@@ -207,7 +261,7 @@ it('rejects incoming peer pins and respects ranges that explicitly accept the ca
   expect(command(root, 'doctor').issues).toEqual([])
 })
 
-it('checks third-party peer ranges in the lock even for a transitive dependency', () => {
+it('checks transitive dependencies, optional dependencies and peers in the npm lock', () => {
   const root = project()
   const app = read(join(root, 'package.json'))
   const packages: Record<string, unknown> = { '': app }
@@ -221,11 +275,24 @@ it('checks third-party peer ranges in the lock even for a transitive dependency'
   const save = () => writeFileSync(file, JSON.stringify({ lockfileVersion: 3, packages }))
   save()
   expect(command(root, 'doctor').issues).toEqual([])
-  packages['node_modules/dashboard/node_modules/widget'] = {
-    peerDependencies: { '@bingox/router': '~1.2.0' },
+  const path = 'node_modules/dashboard/node_modules/widget'
+  for (const group of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    packages[path] = { [group]: { '@bingox/router': '~1.2.0' } }
+    save()
+    expectRefusal(root, /widget.*@bingox\/router.*~1\.2\.0/)
   }
+  // This widget uses its parent's compatible private router. Replacing the
+  // app's router does not change that edge. Nested runtimes remain forbidden.
+  const privateRouter = 'node_modules/dashboard/node_modules/@bingox/router'
+  packages[privateRouter] = { version: '1.2.0' }
+  packages[path] = { dependencies: { '@bingox/router': '~1.2.0' } }
   save()
-  expectRefusal(root, /widget.*@bingox\/router.*~1\.2\.0/)
+  expect(command(root, 'doctor').issues).toEqual([])
+  delete packages[privateRouter]
+  const target = read(join(root, 'vendor/router/package.json')).version
+  packages[path] = { dependencies: { '@bingox/router': '^1.2.0 || ' + target } }
+  save()
+  expect(command(root, 'doctor').issues).toEqual([])
 })
 
 it('reports stale package pins and duplicate runtimes on disk and in the npm lock', () => {

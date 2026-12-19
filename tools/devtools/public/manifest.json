@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BingoX DevTools",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Inspect state, computed values and DOM updates from a BingoX development build.",
   "devtools_page": "devtools.html"
 }

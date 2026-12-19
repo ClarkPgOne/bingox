@@ -287,9 +287,10 @@ function restore<T>(
     })
   }
   function persist() {
-    if (scope?.resetting) return
+    // Reset flushes this effect synchronously. Read the model and its nested
+    // fields to keep tracking future edits, but never store the transient reset.
     const data = serialize(cell.value)
-    if (data !== undefined && data !== last) {
+    if (!scope?.resetting && data !== undefined && data !== last) {
       last = data
       // A form can reset independently of draft.discard(). Returning to the
       // accepted model must not publish an obsolete value over another tab.

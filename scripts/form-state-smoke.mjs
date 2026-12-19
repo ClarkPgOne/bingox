@@ -64,8 +64,9 @@ const source = `
   function Profile(){
     const note=signal('')
     const required=signal(true)
+    const show=signal(false)
     const form=createForm(()=>({note:note.value}),saved=>{note.value=saved.note})
-    if(typeof window!=='undefined') window.profile={form,note,required}
+    if(typeof window!=='undefined') window.profile={form,note,required,show}
     return <section>
       <form id="profile" ref={form.ref} onSubmit={e=>{
         e.preventDefault()
@@ -73,6 +74,7 @@ const source = `
       }}>
         <button disabled={!form.valid} type="submit">Save profile</button>
         <input name="note" required={required.value} bind:value={note.value}/>
+        {show.value && <label>Confirm<input name="note" required/></label>}
         <output>{form.errors.note ? 'blocked' : 'ok'}</output>
       </form>
       <input id="extra" form="profile" name="note" bind:value={note.value} debounce={60000}/>
@@ -199,6 +201,28 @@ for (const engine of [chromium, firefox, webkit]) {
       await valid(false)
       await page.evaluate(() => {
         window.profile.required.value = false
+      })
+      await valid(true)
+      // Adding and removing a control can change validity without a model write.
+      await page.evaluate(() => {
+        window.profile.show.value = true
+      })
+      await valid(false)
+      await page.evaluate(() => {
+        window.profile.show.value = false
+      })
+      await valid(true)
+      const extra = page.locator('#extra')
+      await extra.evaluate((control) => {
+        control.required = true
+      })
+      await valid(false)
+      await extra.evaluate((control) => control.removeAttribute('form'))
+      await valid(true)
+      await extra.evaluate((control) => control.setAttribute('form', 'profile'))
+      await valid(false)
+      await extra.evaluate((control) => {
+        control.required = false
       })
       await valid(true)
       await page.evaluate(() => window.profile.form.setError('note', 'Already used'))
