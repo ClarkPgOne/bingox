@@ -1,4 +1,4 @@
-import { formTickets } from './draft-context.js'
+import { formTickets, revokeFormSave } from './draft-context.js'
 import { preedit } from './preedit.js'
 import {
   effect,
@@ -43,6 +43,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   function reset() {
     if (composing) interrupted = {}
     composing = undefined
+    trackDraft(node)
     restore()
   }
   edits.set(node, {
@@ -53,9 +54,8 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     },
     reset,
   })
-  onCleanup(() => {
-    edits.delete(node)
-  })
+  if (composing) trackDraft(node)
+  onCleanup(() => forgetEdit(node))
   listen(node, 'compositionstart', () => {
     interrupted = undefined
     composing = 'explicit'
@@ -250,10 +250,29 @@ type Edit = {
   readonly pending: boolean
   readonly composing: boolean
   readonly rejected: boolean
+  draft?: WeakRef<TextInput>
   flush?(): void
   reset(): void
 }
 const edits = new WeakMap<Element, Edit>()
+// Only an unfinished edit can affect dirty, edited or pending independently
+// of the model. Keep this index sparse and resolve the live owner on reads:
+// form attributes, IDs and DOM moves can all change before observer delivery.
+const drafts = new Set<WeakRef<TextInput>>()
+function trackDraft(node: TextInput) {
+  const edit = edits.get(node)
+  if (!edit) return
+  if (edit.composing || edit.pending || edit.rejected) {
+    edit.draft ??= new WeakRef(node)
+    drafts.add(edit.draft)
+  } else if (edit.draft) drafts.delete(edit.draft)
+}
+function forgetEdit(node: TextInput) {
+  const draft = edits.get(node)?.draft
+  if (draft) drafts.delete(draft)
+  edits.delete(node)
+}
+
 const changes = new WeakMap<HTMLFormElement, (name?: string) => void>()
 // A form-associated control can live outside its form and can change its
 // owner. Share one pair of capture listeners per document across editors.
@@ -292,7 +311,18 @@ function watchEdits(node: HTMLFormElement) {
   })
 }
 
+// Named controls can shadow form.elements, form.noValidate and even
+// form.checkValidity. Resolve the native properties lazily for server imports.
+function controlsOf(form: HTMLFormElement) {
+  return Object.getOwnPropertyDescriptor(window.HTMLFormElement.prototype, 'elements')!.get!.call(
+    form,
+  ) as HTMLFormControlsCollection
+}
+
 const constraints = [
+  'value',
+  'selected',
+  'size',
   'required',
   'disabled',
   'readonly',
@@ -315,9 +345,26 @@ function changedAttribute(record: MutationRecord) {
   return (record.target as Element).getAttribute(record.attributeName!) !== record.oldValue
 }
 
+// Moving the first legend changes which controls escape a disabled fieldset.
+function legendChange(record: MutationRecord) {
+  if (record.type !== 'childList' || (record.target as Element).localName !== 'fieldset')
+    return false
+  for (const nodes of [record.addedNodes, record.removedNodes]) {
+    for (const node of nodes) if ((node as Element).localName === 'legend') return true
+  }
+  return false
+}
+
+function optionParent(record: MutationRecord) {
+  const node =
+    record.type === 'characterData' ? record.target.parentElement : (record.target as Element)
+  return node?.localName === 'option' ? node : null
+}
+
 // A form may be detached or inside a shadow root. Observe its own controls
 // locally and ignore text, status output and unrelated conditional markup.
 function affectsFields(record: MutationRecord) {
+  if (legendChange(record) || (record.type !== 'attributes' && optionParent(record))) return true
   if (record.type === 'attributes') {
     const target = record.target as Element
     if (target.localName === 'button' && record.attributeName === 'disabled') return false
@@ -352,11 +399,21 @@ function observeOwners(doc: Document) {
       add(element.getAttribute(element.localName === 'form' ? 'id' : 'form'))
     }
     for (const record of records) {
+      const option = optionParent(record)
+      if (option) add(option.closest('select')?.getAttribute('form') ?? null)
+      if (record.type === 'characterData') continue
       if (record.type === 'attributes') {
         if (!changedAttribute(record)) continue
         if (record.attributeName === 'form') add(record.oldValue)
-        add((record.target as Element).getAttribute('form'))
+        const target = record.target as Element
+        add(target.getAttribute('form'))
+        if (target.localName === 'fieldset' && record.attributeName === 'disabled')
+          target.querySelectorAll(externalSelector).forEach(inspect)
       } else {
+        const target = record.target as Element
+        if (legendChange(record)) target.querySelectorAll(externalSelector).forEach(inspect)
+        if (target.localName === 'select' || target.localName === 'optgroup')
+          add(target.closest('select')?.getAttribute('form') ?? null)
         for (const nodes of [record.addedNodes, record.removedNodes]) {
           for (const node of nodes) {
             if (node.nodeType !== 1) continue
@@ -375,6 +432,7 @@ function observeOwners(doc: Document) {
   observer.observe(doc, {
     childList: true,
     subtree: true,
+    characterData: true,
     attributeOldValue: true,
     attributeFilter: constraints,
   })
@@ -403,7 +461,7 @@ function watchFields(node: HTMLFormElement, refresh: () => void, version: () => 
   let seen = -1
   function update() {
     const affected = []
-    for (const field of node.elements) {
+    for (const field of controlsOf(node)) {
       const edit = edits.get(field)
       const control = field as HTMLInputElement
       const error = control.willValidate && !control.validity.valid
@@ -433,6 +491,7 @@ function watchFields(node: HTMLFormElement, refresh: () => void, version: () => 
   observer.observe(node, {
     childList: true,
     subtree: true,
+    characterData: true,
     attributeOldValue: true,
     attributeFilter: [...constraints, 'id'],
   })
@@ -444,6 +503,7 @@ function watchFields(node: HTMLFormElement, refresh: () => void, version: () => 
 }
 
 function notify(node: TextInput) {
+  trackDraft(node)
   const form = node.form
   if (form) changes.get(form)?.()
 }
@@ -452,7 +512,7 @@ function notify(node: TextInput) {
 // field's constraints, so validate again after all writes and dependent effects.
 function settle(form: HTMLFormElement, event?: Event) {
   flushSync()
-  const controls = Array.from(form.elements)
+  const controls = Array.from(controlsOf(form))
   if (controls.some((field) => edits.get(field)?.composing)) return false
   for (const field of controls) {
     const edit = edits.get(field)
@@ -462,12 +522,15 @@ function settle(form: HTMLFormElement, event?: Event) {
   // A draft submission can skip native constraints after pending edits settle.
   // Explicit validate() has no submitter and always runs native checks.
   const submitter = (event as SubmitEvent | undefined)?.submitter
-  const draft = !!event && (form.noValidate || !!submitter?.hasAttribute('formnovalidate'))
-  for (const field of form.elements) {
+  const draft =
+    !!event &&
+    (window.Element.prototype.hasAttribute.call(form, 'novalidate') ||
+      !!submitter?.hasAttribute('formnovalidate'))
+  for (const field of controlsOf(form)) {
     const edit = edits.get(field)
     if (edit?.pending || edit?.composing || (draft && edit?.rejected)) return false
   }
-  return draft || form.checkValidity()
+  return draft || window.HTMLFormElement.prototype.checkValidity.call(form)
 }
 
 // A failed flush or validator must not allow an application submit handler
@@ -640,10 +703,14 @@ export function smartInput(
     function accept(text: string, value: unknown, immediate: boolean) {
       if (!valid(value)) {
         rejected = { text, value }
+        trackDraft(node)
         return
       }
       rejected = undefined
-      if (!delay || immediate) return assign(value)
+      if (!delay || immediate) {
+        trackDraft(node)
+        return assign(value)
+      }
       pending = { text, value }
       timer = setTimeout(flush, delay)
       watchSubmit()
@@ -750,7 +817,7 @@ export function smartInput(
       },
     })
     onCleanup(() => {
-      edits.delete(node)
+      forgetEdit(node)
       disposed = true
       cancel()
     })
@@ -804,7 +871,9 @@ export function createForm<
   T extends { [K in keyof T]: string | number | boolean | null | undefined },
 >(read: () => T, restore: (snapshot: T) => void, initial?: NoInfer<T>): FormState<T> {
   let form: HTMLFormElement | undefined
-  const baseline = signal({ ...(initial ?? untrack(read)) })
+  const original = { ...(initial ?? untrack(read)) }
+  const baseline = signal(original)
+  let savedKeys = Object.keys(original) as Field<T>[]
   const messages = new Map<Field<T>, string>()
   // A rejected draft, IME or delayed write can change without a model change.
   const revision = signal(0)
@@ -814,29 +883,57 @@ export function createForm<
   }
   function fields() {
     void revision.value
-    return form ? Array.from(form.elements) : []
+    return form ? controlsOf(form) : []
   }
-  function edited() {
-    const values = read()
-    const keys = Object.keys(values) as Field<T>[]
-    const pending = new Set<string>()
-    for (const node of fields()) {
-      const edit = edits.get(node)
-      if (edit && (edit.composing || edit.pending || edit.rejected))
-        pending.add(node.getAttribute('name') ?? '')
+  function* active() {
+    void revision.value
+    if (!form) return
+    for (const ref of drafts) {
+      const node = ref.deref()
+      if (!node) drafts.delete(ref)
+      else if (node.form === form && node.type !== 'image') {
+        // A two-way binding can read the controller while it is committing.
+        const edit = edits.get(node)
+        if (edit && (edit.composing || edit.pending || edit.rejected)) yield node
+      }
     }
-    return keys.filter((key) => pending.has(key) || !Object.is(values[key], baseline.value[key]))
+  }
+  function edited(first = false) {
+    const values = read()
+    const saved = baseline.value
+    let pending: Set<string> | undefined
+    for (const node of active()) (pending ??= new Set()).add(node.name)
+    const result: Field<T>[] = []
+    // Removing a field is an edit even when every remaining value matches.
+    // Keep the ordinary fixed-shape path to one pass over the current keys.
+    const keys = Object.keys(values) as Field<T>[]
+    let shared = keys.length
+    for (const key of keys) {
+      const value = values[key]
+      const changed = !Object.is(value, saved[key])
+      const added = (changed || value === undefined) && !Object.hasOwn(saved, key)
+      if (added) shared--
+      if (added || pending?.has(key) || changed) {
+        result.push(key)
+        if (first) return result
+      }
+    }
+    if (shared < savedKeys.length) {
+      for (const key of savedKeys) {
+        if (Object.hasOwn(values, key)) continue
+        result.push(key)
+        if (first) break
+      }
+    }
+    return result
   }
   function valid() {
-    return (
-      !fields().some(
-        (node) =>
-          edits.get(node)?.composing ||
-          ('willValidate' in node &&
-            (node as HTMLInputElement).willValidate &&
-            !(node as HTMLInputElement).validity.valid),
-      ) && !messages.size
-    )
+    for (const node of fields()) {
+      if (edits.get(node)?.composing) return false
+      const control = node as HTMLInputElement
+      if (control.willValidate && !control.validity.valid) return false
+    }
+    return !messages.size
   }
   function validate() {
     return !!form && settle(form) && !messages.size
@@ -849,9 +946,10 @@ export function createForm<
   let accepted = 0
   function reset() {
     accepted = ++issued
+    revokeFormSave(state)
     messages.clear()
     restore({ ...baseline.value })
-    for (const node of fields()) edits.get(node)?.reset()
+    for (const node of Array.from(fields())) edits.get(node)?.reset()
     refresh()
     flushSync()
   }
@@ -859,6 +957,8 @@ export function createForm<
     ref(node) {
       if (form || changes.has(node)) throw new Error('BingoX: form state already attached')
       form = node
+      // Computed readers inside the input handler must see cleared messages
+      // and the current native state before the next effect flush.
       changes.set(node, (name) => {
         if (name !== undefined) messages.delete(name as Field<T>)
         refresh()
@@ -883,19 +983,21 @@ export function createForm<
         changes.delete(node)
         messages.clear()
         accepted = ++issued
+        revokeFormSave(state)
       })
     },
     get dirty() {
-      return edited().length > 0
+      return edited(true).length > 0
     },
     get edited() {
       return edited()
     },
     get pending() {
-      return fields().some((node) => {
-        const edit = edits.get(node)
-        return edit?.composing || edit?.pending
-      })
+      for (const node of active()) {
+        const edit = edits.get(node)!
+        if (edit.composing || edit.pending) return true
+      }
+      return false
     },
     get valid() {
       return valid()
@@ -927,6 +1029,8 @@ export function createForm<
       if (!ticket) throw new TypeError('BingoX: markSaved expects a snapshot from this form')
       if (ticket <= accepted) return
       accepted = ticket
+      revokeFormSave(state)
+      savedKeys = Object.keys(values) as Field<T>[]
       baseline.value = { ...values }
     },
     reset,

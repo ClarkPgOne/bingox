@@ -89,6 +89,19 @@ it('refuses local vendor edits, mixed versions and non-vendor dependencies', () 
   expect(inventory(root)).toEqual(original)
 })
 
+it('requires the actual local 1.3.1 snapshot even when all vendor versions agree', () => {
+  const root = project()
+  for (const id of ['core', 'router', 'store', 'vite-plugin']) {
+    const path = join(root, 'vendor', id, 'package.json')
+    const pkg = read(path)
+    pkg.version = '1.3.1'
+    if (pkg.peerDependencies?.bingox) pkg.peerDependencies.bingox = pkg.version
+    writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n')
+  }
+  writeFileSync(join(root, 'vendor/core/local.js'), 'export default 42')
+  expectRefusal(root, /Local edits .*vendor\/core/)
+})
+
 it('rejects runtime aliases, other lockfiles and conflicting arguments before modifying the app', () => {
   const root = project()
   const file = join(root, 'package.json')

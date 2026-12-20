@@ -1,4 +1,4 @@
-import { draftContext, formTickets } from './draft-context.js'
+import { draftContext, formSaves, formTickets } from './draft-context.js'
 import {
   effect,
   flushSync,
@@ -31,9 +31,20 @@ interface DraftField {
   discard(): void
 }
 
+interface PendingSave {
+  accept?(): boolean
+  cancel?(removed?: DraftField): void
+}
+
+// A transport may keep this callback forever. Capture only the revocable
+// record, never the controller, form snapshot or serialized field values.
+function receipt(save: PendingSave) {
+  return () => save.accept?.() ?? false
+}
+
 interface DraftScope {
   fields: Set<DraftField>
-  revision: number
+  pending?: PendingSave
   resetting?: boolean
 }
 
@@ -160,9 +171,18 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
     }
   }
   function save(data: string, conditional = false) {
-    if (conditional && target && (observed === undefined || read() !== observed)) return
+    let unavailable = false
+    if (conditional && target) {
+      if (observed === undefined) return
+      // A failed comparison is not evidence of a competing write. Retry
+      // once, then shadow only the bytes we actually observed in this tab.
+      let stored = read()
+      if (stored === undefined) stored = read()
+      if (stored === undefined) unavailable = true
+      else if (stored !== observed) return
+    }
     const snapshot = { data, expires: ttl ? Date.now() + ttl : 0 }
-    if (target) {
+    if (target && !unavailable) {
       try {
         const raw = JSON.stringify(snapshot)
         target.setItem(key, raw)
@@ -175,7 +195,7 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
       }
     }
     memory.delete(key)
-    memory.set(key, target ? { ...snapshot, previous: read() } : snapshot)
+    memory.set(key, target ? { ...snapshot, previous: conditional ? observed : read() } : snapshot)
     if (memory.size > 1024) memory.delete(memory.keys().next().value!)
   }
   // A storage failure must not revive a discarded draft in this tab.
@@ -284,6 +304,9 @@ function restore<T>(
     scope.fields.add(field)
     onCleanup(() => {
       scope.fields.delete(field)
+      // A new instance with the same key has its own baseline. Reject the
+      // entire save before it can advance only the form or surviving fields.
+      scope.pending?.cancel?.(field)
     })
   }
   function persist() {
@@ -345,28 +368,56 @@ export function useDraft<T>(form?: {
     throw new Error('BingoX: useDraft requires a Remember parent')
   }
   let active = true
+  let owned: PendingSave | undefined
   onCleanup(() => {
     active = false
+    owned?.cancel?.()
     form = undefined
   })
   return {
     beginSave() {
       if (!active) return () => false
-      const revision = ++scope.revision
-      const values = new WeakMap<DraftField, string>()
-      untrack(() => {
-        for (const field of scope.fields) {
-          const data = field.read()
-          if (data !== undefined) values.set(field, data)
-        }
-      })
-      const snapshot = form && untrack(() => form!.snapshot())
-      return () => {
-        if (!active || revision !== scope.revision) return false
-        scope.revision++
-        // Native reset and form remount invalidate form tickets without
-        // necessarily disposing the surrounding Remember boundary.
-        if (form && formTickets.get(form)?.(snapshot as object) === false) return false
+      scope.pending?.cancel?.()
+      const save: PendingSave = {}
+      const values = new Map<DraftField, string | undefined>()
+      let snapshot: T | undefined
+      const current = () => !form || formTickets.get(form)?.(snapshot as object) !== false
+      const revoke = () => {
+        if (!current()) cancel()
+      }
+      const cancel = (removed?: DraftField) => {
+        if (removed && !values.has(removed)) return
+        if (form) formSaves.get(form)?.delete(revoke)
+        owned = scope.pending = undefined
+        save.cancel = save.accept = undefined
+      }
+      owned = scope.pending = save
+      save.cancel = cancel
+      try {
+        snapshot = untrack(() => {
+          for (const field of scope.fields) values.set(field, field.read())
+          return form?.snapshot()
+        })
+      } catch (error) {
+        save.cancel?.()
+        throw error
+      }
+      // User snapshot code can itself unmount the editor or start another save.
+      if (scope.pending !== save || !current()) {
+        // A user supplied snapshot can synchronously start another save.
+        // Release this receipt before returning so its captured fields and
+        // form snapshot are not retained by a caller-held callback.
+        save.cancel?.()
+        return receipt(save)
+      }
+      if (form && formTickets.has(form)) {
+        let callbacks = formSaves.get(form)
+        if (!callbacks) formSaves.set(form, (callbacks = new Set()))
+        callbacks.add(revoke)
+      }
+      save.accept = () => {
+        cancel()
+        if (!current()) return false
         for (const field of scope.fields) {
           const data = values.get(field)
           if (data !== undefined) untrack(() => field.accept(data))
@@ -374,10 +425,11 @@ export function useDraft<T>(form?: {
         form?.markSaved(snapshot as T)
         return true
       }
+      return receipt(save)
     },
     discard() {
       if (!active) return
-      scope.revision++
+      scope.pending?.cancel?.()
       untrack(() => {
         // The form may have been constructed from an already restored draft.
         // Cancel deferred writes first, then prefer the accepted field values.
@@ -451,7 +503,7 @@ export function Remember(props: RememberProps): Child {
   // before any fields are read under the new identity.
   return () => {
     const settings = {
-      scope: { fields: new Set<DraftField>(), revision: 0 },
+      scope: { fields: new Set<DraftField>() },
       // Append one complete JSON token per wrapper. Escaping the entire
       // parent path again at each level makes nested keys grow exponentially.
       id: (parent?.id ?? '') + identity(JSON.stringify([null, props.id]), props),

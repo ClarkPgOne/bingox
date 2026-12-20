@@ -18,7 +18,7 @@ Run `npm run test:upgrade` with the published baselines. Check 1.0.0, 1.1.0, 1.2
 
 ## Prepare the release
 
-1. Use the same version (`1.3.1` for the local patch) for the root, each private workspace package, playground and snippets extension. The Chromium manifest uses a numeric `version`. Set `version_name` to the full version for a candidate. Drop the prerelease suffix and remove `version_name` for a final build. Update the [release guide](release.md), [changelog](../CHANGELOG.md), migration instructions and both package READMEs.
+1. Use the same version (`1.4.0-rc.2` for this local candidate) for the root, each private workspace package, playground and snippets extension. The Chromium manifest uses a numeric `version`. Set `version_name` to the full version for a candidate. Drop the prerelease suffix and remove `version_name` for a final build. Update the [release guide](release.md), [changelog](../CHANGELOG.md), migration instructions and both package READMEs.
 2. Check the [API reference](api.md) against the public surface. Preserve the 1.0.0, 1.1.0, 1.2.0 and 1.3.0 inventories and compile all four generations of consumer fixtures. Check the candidate modules, compiler transforms and declarations in both tarballs. Keep framework internals out of the root entry. Never edit built declarations to hide an API.
 3. Install the locked dependencies with `npx pnpm@11.25.0 install --frozen-lockfile`. Use Node.js 24 to match CI, plus Python 3 and tar. Install the Playwright browsers with `./node_modules/.bin/playwright install chromium firefox webkit`. Verify them with `node scripts/pinned-browsers.mjs`.
 4. Run `npm run test:candidate` and the mobile checks above. Review test failures, the three-engine [upgrade](migration.md), [production application](application-checks.md) report and the paired [performance checks](performance-checks.md) in CI. Check `test-results/release.json` for the version, intended tag and verified hashes.
@@ -30,7 +30,7 @@ Review the final version numbers and release notes on the development branch, th
 
 Before creating an annotated tag, confirm a clean checkout, matching local and remote main commits and an unused tag on both sides. Run `npm run verify:release -- --final` on the verified final build. The command refuses a prerelease version, a dirty checkout, an existing local tag or a mismatched main revision. It does not contact the remote.
 
-Keep 1.3.1 local until a final release is authorized. For that release, run `git ls-remote origin refs/heads/main refs/tags/v1.3.1`. Confirm the head matches the verified final commit and the tag is absent. Create an annotated tag only after the final checks. Never move a released tag.
+Keep the 1.3.1 patch and 1.4.0-rc.2 candidate local. When a final 1.4.0 release is authorized, run `git ls-remote origin refs/heads/main refs/tags/v1.4.0`. Confirm the head matches the verified final commit and the tag is absent. Create an annotated tag only after the final checks. Never move a released tag.
 
 The [release workflow](../.github/workflows/release.yml) is scoped to the `v1.3.0` tag. Before tagging a new final version, review the workflow trigger, verification steps, pinned digests and release notes for that version. Check the main CI result, delivery archive and checksum, two npm archives and their `SHA256SUMS` against the same verified commit. Inspect the GitHub Release before publishing to npm.
 

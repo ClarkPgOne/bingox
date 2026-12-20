@@ -554,6 +554,7 @@ try {
 const { createForm } = await import('bingox/forms')
 const { Remember, remember, useDraft } = await import('bingox/memory')
 const receipts = []
+const receiptSnapshots = []
 function closedEditor() {
   const model = { note: 'waiting' }
   const form = document.createElement('form')
@@ -571,8 +572,16 @@ function closedEditor() {
             },
           )
           state.ref(form)
+          const snapshot = state.snapshot
+          state.snapshot = () => {
+            const value = snapshot()
+            receiptSnapshots.push(new WeakRef(value))
+            return value
+          }
           const draft = useDraft(state)
-          receipts.push(draft.beginSave())
+          const acknowledge = draft.beginSave()
+          receipts.push(acknowledge)
+          if (receipts.length % 2 === 0) assert.equal(acknowledge(), true)
           return form
         },
       }),
@@ -590,6 +599,74 @@ console.log(
 )
 assert.equal(liveEditors, 0)
 assert.equal(receipts.length, count)
+assert.equal(receiptSnapshots.length, count)
+const liveSnapshots = await retained(receiptSnapshots)
+console.log('disposed draft snapshots', liveSnapshots + '/' + count, 'still reachable')
+assert.equal(liveSnapshots, 0)
 for (const acknowledge of receipts) assert.equal(acknowledge(), false)
+
+// Exercise each invalidation path while the same editor is still live.
+// Keep the last pending receipt as a positive control for the weak probes.
+const liveReceipts = []
+const liveSnapshotRefs = []
+let exerciseEditor
+const stopEditor = current.mount(
+  () =>
+    current.component(Remember, {
+      id: 'open-editor',
+      include: [],
+      children: () => {
+        const state = createForm(
+          () => ({ note: 'unchanged' }),
+          () => {},
+        )
+        const snapshot = state.snapshot
+        state.snapshot = () => {
+          const value = snapshot()
+          liveSnapshotRefs.push(new WeakRef(value))
+          return value
+        }
+        const draft = useDraft(state)
+        exerciseEditor = () => {
+          for (let i = 0; i < count; i++) {
+            const acknowledge = draft.beginSave()
+            liveReceipts.push(acknowledge)
+            switch (i % 5) {
+              case 0:
+                assert.equal(acknowledge(), true)
+                break
+              case 1:
+                state.reset()
+                break
+              case 2:
+                draft.discard()
+                break
+              case 3:
+                state.markSaved(state.snapshot())
+                break
+              // Leave every fifth save pending until the next save supersedes it.
+            }
+          }
+        }
+        return document.createElement('div')
+      },
+    }),
+  document.createElement('main'),
+)
+try {
+  exerciseEditor()
+  assert.equal(await retained(liveSnapshotRefs, 1), 1)
+  assert.deepEqual(liveIndexes(liveSnapshotRefs), [liveSnapshotRefs.length - 1])
+  for (const acknowledge of liveReceipts.slice(0, -1)) assert.equal(acknowledge(), false)
+  assert.equal(liveReceipts.at(-1)(), true)
+  assert.equal(await retained(liveSnapshotRefs), 0)
+  console.log(
+    'open draft snapshots',
+    '0/' + liveSnapshotRefs.length,
+    'still reachable after last save',
+  )
+} finally {
+  stopEditor()
+}
 
 window.close()

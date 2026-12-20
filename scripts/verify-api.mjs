@@ -34,11 +34,16 @@ const consumers = baseline ? consumersThrough(version) : Object.values(baselines
 const tables = marked
   .lexer(readFileSync('docs/api.md', 'utf8'))
   .filter((t) => t.type === 'table' && t.header[0].text === 'Module')
-// Patch releases share the public surface of their major.minor line.
-const lines = (versions) => new Set(versions.map((v) => v.split('.').slice(0, 2).join('.'))).size
+// Count distinct API surfaces. 1.4 retains the 1.3 inventory, so its
+// tarballs must still match every name and type in the same four tables.
+function surface(version) {
+  const line = version.split('.').slice(0, 2).join('.')
+  return line === '1.4' ? '1.3' : line
+}
+const lines = (versions) => new Set(versions.map(surface)).size
 const releases = Object.keys(baselines)
 const current = lines([...releases, json('package.json').version])
-assert.equal(tables.length, current, 'One API table per major.minor line')
+assert.equal(tables.length, current, 'One API table per distinct public surface')
 const count = baseline ? lines(releases.slice(0, consumers.length)) : current
 const expected = new Map()
 const names = (cell) => cell.tokens.filter((t) => t.type === 'codespan').map((t) => t.text)

@@ -54,7 +54,9 @@ For a deferred editor, [start the island observer](./server.md#replay-interactio
 
 ## Track form state
 
-In 1.3.1, inserting or removing a required control or changing its form owner refreshes validity and errors after the DOM changes. This includes external controls linked with `form`. On 1.3.0, check native validity at submission and avoid relying solely on the disabled state of a Save button for dynamic fields.
+Starting with the local 1.3.1 patch, inserting or removing a required control or changing its form owner refreshes validity and errors after the DOM changes. This includes external controls linked with `form`. On 1.3.0, check native validity at submission and avoid relying solely on the disabled state of a Save button for dynamic fields.
+
+In the 1.4 candidate, validation also follows changes to option values, option text, select size and the first legend of a disabled fieldset. Controls named `elements`, `checkValidity` or `noValidate` can shadow native properties on a form. The controller uses the browser’s form prototype to read these properties.
 
 Create one controller per form during component setup. Import `createForm` from `bingox/forms`. Return a flat object of strings, numbers, booleans, `null` or `undefined` from the reader. Give each corresponding control a matching `name`. The restore callback writes accepted values back to the model.
 
@@ -101,7 +103,7 @@ Change the limit to 5 and press Enter immediately. The pending limit commits bef
 
 | Task | `FormState<T>` API |
 | --- | --- |
-| Identify unsaved input | `dirty` and `edited` include changed model values and named smart controls with pending, composing or rejected edits. |
+| Identify unsaved input | `dirty` and `edited` include changed model values, added or removed keys (even for `undefined`) and named smart controls with pending, composing or rejected edits. |
 | Show a pending edit | `pending` covers a delayed write or active composition tracked by a smart binding. For network activity use [`save.pending`](interactive-state.md#run-an-action) on the save handle. |
 | Display validation | `valid` reads current validity. `errors` maps names to validation messages. Use `setError('units', message)` for a server error. The next input or change on that control clears it, including edits to controls outside the form associated through the HTML `form` attribute. Pass an empty string to clear it manually. |
 | Validate outside submission | Call `validate()` on the mounted form before saving. It rejects unfinished composition, flushes delayed edits and checks the updated constraints and custom errors. `snapshot()` alone reads the current model. |
@@ -117,6 +119,27 @@ Changing a bound value through the model updates rendered validity and errors ev
 BingoX settles smart controls in the submitting form before a bubbling JSX submit handler runs. A delayed edit that changes another field's `min`, `max` or `step` can block submission even when the dependent control comes first. This also works without a form controller. Use a submit button or `requestSubmit()` to run submission checks. Direct calls to the native `HTMLFormElement.submit()` bypass the submit event.
 
 For a draft, set `novalidate` on the form or `formnovalidate` on the submit button. Delayed writes still settle before submission, but native checks such as a missing required field are skipped. Unfinished composition, rejected smart edits and errors set on the controller still block submission. An explicit `form.validate()` always runs native validation.
+
+## Validate repeatable order lines
+
+The [repeatable order editor](../examples/order-editor/RepeatableOrder.tsx) uses the existing `bingox/forms`, `bingox/async` and `bingox/memory` modules. Copy it into a starter generated from this checkout and pass its default export to `mount`. The example expects two relative endpoints.
+
+| Request | Response |
+| --- | --- |
+| `GET /api/products?account=A&code=ABC` | Return JSON such as `{"valid":true}`. A negative result marks that row. A network or server error offers Retry. |
+| `POST /api/orders` | Accept `{"account":"A","lines":[{"id":"1","code":"ABC"}]}` and return a 2xx status on success. Validate ownership, codes and quantities on the server in a real application. |
+
+A line keeps the same ID when its label, product code or position changes. The editor uses that ID for the list key, input name and remote check. The flat form snapshot also records the ordered IDs so removing or moving a line counts as an edit. The session draft belongs to one account. The example stores the last accepted order separately in session storage and falls back to memory if storage is unavailable. For a production order, reload the accepted values from the server and use an idempotent save operation. Account switching, reset and discard are disabled while a post is in flight. Editing remains available.
+
+- `bind:committed` waits for composition to finish. `form.pending` describes unfinished input. Each line reports its own lookup status, and the form reports saving separately.
+- Each row owns a latest-wins action. A newer code supersedes the old request. Reset, discard, removal and leaving an account cancel the corresponding work. The completion checks the request, account and current value before changing the error.
+- `form.validate()` stays synchronous. A submit joins outstanding checks for the exact codes, confirms the model is unchanged, then takes a snapshot and a save receipt before posting. Repeated submits share the pending save. Only a successful, current receipt advances the accepted values. Typing during a save leaves the newer draft dirty.
+
+## Measure form updates
+
+Run `npm run bench:forms` with the pinned browsers installed. To compare an earlier installation archive, pass `-- --baseline=/path/to/bingox-1.3.0.tgz`. Repeat the flag for additional trusted local archives. Use `-- --smoke` for a quick Chromium check.
+
+The runner measures dirty-only, full-status and mixed smart-input forms with 50 and 1,000 controls. It counts model reads, effect runs and control iterations separately from timing. JSON lines include median and p95 times through the reactive flush and to the next animation-frame callback. The callback precedes presentation. Chromium also records post-collection heap and DOM counters around repeated mounting and disposal. Compare multiple runs before interpreting small heap or timing changes.
 
 ## Verification
 

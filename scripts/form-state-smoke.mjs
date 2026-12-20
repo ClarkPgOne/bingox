@@ -66,7 +66,11 @@ const source = `
     const required=signal(true)
     const show=signal(false)
     const form=createForm(()=>({note:note.value}),saved=>{note.value=saved.note})
-    if(typeof window!=='undefined') window.profile={form,note,required,show}
+    if(typeof window!=='undefined') {
+      const rows=signal({a:'first',b:'second'})
+      const dynamic=createForm(()=>rows.value,s=>{rows.value=s})
+      window.profile={form,note,required,show,rows,dynamic}
+    }
     return <section>
       <form id="profile" ref={form.ref} onSubmit={e=>{
         e.preventDefault()
@@ -224,6 +228,135 @@ for (const engine of [chromium, firefox, webkit]) {
       await extra.evaluate((control) => {
         control.required = false
       })
+      await valid(true)
+      // Ownership also matters when only the surrounding group or option list changes.
+      await page.evaluate(() => {
+        const group = document.createElement('fieldset')
+        group.id = 'outside'
+        group.innerHTML = '<input required name="note" form="profile">'
+        document.body.append(group)
+      })
+      await valid(false)
+      await page.locator('#outside').evaluate((group) => {
+        group.disabled = true
+      })
+      await valid(true)
+      await page.locator('#outside').evaluate((group) => {
+        group.disabled = false
+      })
+      await valid(false)
+      await page.locator('#outside').evaluate((group) => group.remove())
+      await valid(true)
+      await page.evaluate(() => {
+        const select = document.createElement('select')
+        select.id = 'choices'
+        select.name = 'note'
+        select.required = true
+        select.setAttribute('form', 'profile')
+        select.append(document.createElement('optgroup'))
+        document.body.append(select)
+      })
+      await valid(false)
+      const choices = page.locator('#choices optgroup')
+      await choices.evaluate((group) => group.append(new Option('Ready', 'yes', true, true)))
+      await valid(true)
+      await choices.evaluate((group) => group.replaceChildren())
+      await valid(false)
+      await page.locator('#choices').evaluate((select) => select.remove())
+      await valid(true)
+      // Updating a selected option or changing the first legend can affect
+      // validity with no input event or model change, even for external fields.
+      for (const external of [false, true]) {
+        await page.evaluate((outside) => {
+          const form = document.querySelector('#profile')
+          const select = document.createElement('select')
+          select.id = 'choice'
+          select.name = 'note'
+          select.required = true
+          if (outside) select.setAttribute('form', 'profile')
+          select.append(new Option('None', ''))
+          ;(outside ? document.body : form).append(select)
+        }, external)
+        await valid(false)
+        await page.locator('#choice option').evaluate((node) => {
+          node.value = 'yes'
+        })
+        await valid(true)
+        await page.locator('#choice option').evaluate((node) => {
+          node.value = ''
+        })
+        await valid(false)
+        await page.locator('#choice').evaluate((select, outside) => {
+          const group = document.createElement('fieldset')
+          group.id = 'group'
+          group.disabled = true
+          group.innerHTML = '<legend><input required name="note"></legend>'
+          if (outside) group.querySelector('input').setAttribute('form', 'profile')
+          select.replaceWith(group)
+        }, external)
+        await valid(false)
+        await page
+          .locator('#group')
+          .evaluate((group) => group.prepend(document.createElement('legend')))
+        await valid(true)
+        await page.locator('#group').evaluate((group) => group.firstElementChild.remove())
+        await valid(false)
+        await page.locator('#group').evaluate((group) => group.remove())
+        await valid(true)
+      }
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const { rows, dynamic } = window.profile
+          rows.value = { a: 'first' }
+          const removed = [dynamic.dirty, dynamic.edited]
+          const snapshot = dynamic.snapshot()
+          rows.value = { a: 'first', c: undefined }
+          const replaced = dynamic.edited
+          dynamic.markSaved(snapshot)
+          const added = dynamic.edited
+          dynamic.reset()
+          return {
+            removed,
+            replaced,
+            added,
+            restored: Object.keys(rows.value),
+            dirty: dynamic.dirty,
+          }
+        }),
+        {
+          removed: [true, ['b']],
+          replaced: ['c', 'b'],
+          added: ['c'],
+          restored: ['a'],
+          dirty: false,
+        },
+      )
+      // Named controls shadow native properties even when added after mount.
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const form = document.querySelector('#profile')
+          const state = window.profile.form
+          const region = document.createElement('section')
+          region.id = 'masked'
+          region.innerHTML =
+            '<input name="elements" required><input name="noValidate"><input name="reset"><input name="checkValidity">'
+          form.append(region)
+          const failed = state.validate()
+          form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
+          return [state.valid, !!state.errors.elements, failed, window.saved.length]
+        }),
+        [false, true, false, 0],
+      )
+      await page.waitForFunction(() => document.querySelector('#profile button').disabled)
+      assert.equal(
+        await page.evaluate(() => {
+          const form = document.querySelector('#profile')
+          HTMLFormElement.prototype.reset.call(form)
+          document.querySelector('#masked').remove()
+          return window.profile.form.validate()
+        }),
+        true,
+      )
       await valid(true)
       await page.evaluate(() => window.profile.form.setError('note', 'Already used'))
       await valid(false)

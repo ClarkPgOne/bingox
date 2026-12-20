@@ -1,6 +1,6 @@
-# BingoX 1.3.1
+# BingoX 1.4.0-rc.2
 
-This local patch is unpublished. For a runtime-only app, run `npm install /path/to/bingox-1.3.1.tgz` using the verified archive from `dist/development/npm/1.3.1/`. This build keeps draft tracking active after discard and refreshes validity when required controls change. The registry commands and versioned links below refer to 1.3.0.
+This local candidate includes the unpublished 1.3.1 fixes and retains the 1.3 API. For a runtime-only app, run `npm install /path/to/bingox-1.4.0-rc.2.tgz` using the verified archive from `dist/development/npm/1.4.0-rc.2/`. This build reduces repeated work when reading form status and keeps draft tracking active after discard. The registry commands and versioned links below refer to 1.3.0.
 
 BingoX is a TypeScript UI framework. Its runtime tracks the values each binding reads and updates the corresponding DOM nodes. This ES module includes signals, a scheduler and DOM bindings with no external runtime dependencies.
 

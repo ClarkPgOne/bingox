@@ -14,10 +14,10 @@ import { dirname, isAbsolute, join, matchesGlob, posix, relative, resolve } from
 import semver from 'semver'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 
-// SHA-256 of each unmodified template/vendor directory in the public starter.
+// SHA-256 of each unmodified template/vendor directory in a known starter.
 // Add the verified package inventories when a new version becomes a baseline.
 // Never take an unknown app's word for its own original checksum.
-const released = new Map([
+const snapshots = new Map([
   [
     '1.0.0',
     {
@@ -52,6 +52,17 @@ const released = new Map([
       router: '75141352b6cc80160f63dbabbc2a8219b12b2d276308999cd9112cfc88b94435',
       store: '4699c168ed066d7f7e7e8e2b66aa92a471045547ded2b1a7a9aea939ae44d9a2',
       'vite-plugin': 'd3885dc16cc9ef0f36e5b4b812feffc3dcbf1bbacb96f457477813c49d8f1364',
+    },
+  ],
+  // Unpublished local patch. Only the verified snapshot is recognized.
+  // create-bingox-1.3.1.tgz SHA-256 547200819cc5e953ea9f80632c9e2ae24edd253f059594ad0301fe5a09e8092d
+  [
+    '1.3.1',
+    {
+      core: '463b932eb2b74e3213ef0ea41debf4d40f8a247bbeae760ddae0a1380ff47c69',
+      router: '6e1a051c8cac27e24b807741056679c03855919c42396fa25b7aeb50acb86e92',
+      store: 'c0d6ab04eba1483fb954f56460db259d5df18bd9d96cc9dd2fa9d31b3e5715b5',
+      'vite-plugin': '01bca3fcb31f08c4910eeab4ee31c4162b2b3022d7f0c80fd0e9234a1417ce3e',
     },
   ],
 ])
@@ -290,7 +301,7 @@ function inspect(root, snapshot) {
       if (
         old.name !== name ||
         (old.version === target && current !== replacement) ||
-        (old.version !== target && current !== released.get(old.version)?.[id])
+        (old.version !== target && current !== snapshots.get(old.version)?.[id])
       ) {
         issues.push(
           'Local edits or unverifiable package in ' +

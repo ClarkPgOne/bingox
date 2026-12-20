@@ -1,6 +1,6 @@
-# Create a BingoX app with 1.3.1
+# Create a BingoX app with 1.4.0-rc.2
 
-This local patch is unpublished. To test this build, run `npm exec --offline --yes --package=/path/to/create-bingox-1.3.1.tgz -- create-bingox my-app` using the verified archive. Use this same CLI for every upgrade step. It also recognizes unmodified 1.3.0 starters and checks workspace patterns and widget dependency ranges. The registry commands and versioned links below refer to 1.3.0.
+This local candidate includes the unpublished 1.3.1 fixes and retains the 1.3 API. To test this build, run `npm exec --offline --yes --package=/path/to/create-bingox-1.4.0-rc.2.tgz -- create-bingox my-app` using the verified archive. Use this same CLI for every upgrade step. It recognizes unmodified 1.3.0 starters and the verified local 1.3.1 snapshot. Widget dependency ranges must explicitly accept the prerelease. The registry commands and versioned links below refer to 1.3.0.
 
 `create-bingox` generates a TypeScript app with JSX, Vite and the BingoX compiler. To add signals to an existing JavaScript or TypeScript project, see the [BingoX runtime](https://www.npmjs.com/package/bingox).
 

@@ -4,6 +4,7 @@ import { copyFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium, firefox, webkit } from 'playwright'
+import { checkRepeatableOrder } from './repeatable-order-smoke.mjs'
 import { launchPinned } from './pinned-browsers.mjs'
 
 // Build inside the installed starter. The compiler, store and runtime must
@@ -16,6 +17,7 @@ async function build(target) {
     assert.equal(files.length, 1)
     return join(target, dir, files[0])
   }
+  copyFileSync('examples/order-editor/RepeatableOrder.tsx', join(target, 'src/RepeatableOrder.tsx'))
   copyFileSync('examples/order-editor/GuardedOrder.tsx', join(target, 'src/GuardedOrder.tsx'))
   copyFileSync('examples/order-editor/Orders.tsx', join(target, 'src/Orders.tsx'))
   write(
@@ -57,10 +59,12 @@ async function build(target) {
   write(
     'src/server.ts',
     `
+    import RepeatableOrder from './RepeatableOrder'
     import Drafts from './Drafts'
     import Orders from './Orders'
     import GuardedOrder from './GuardedOrder'
     import {renderToString} from 'bingox/server'
+    export const repeatableMarkup = renderToString(RepeatableOrder)
     export const draftMarkup = renderToString(Drafts)
     export const guardedMarkup = renderToString(GuardedOrder)
     export const markup = renderToString(Orders)
@@ -69,6 +73,7 @@ async function build(target) {
   write(
     'src/main.tsx',
     `
+    import RepeatableOrder from './RepeatableOrder'
     import Drafts from './Drafts'
     import Orders from './Orders'
     import GuardedOrder from './GuardedOrder'
@@ -85,7 +90,7 @@ async function build(target) {
       Object.assign(window,{activate: island.activate, dispose: island.dispose})
     } else {
       const attach = import.meta.env.MODE==='hydrate' ? hydrate : mount
-      const View=location.pathname==='/drafts'?Drafts:location.pathname.startsWith('/edit/')?GuardedOrder:Orders
+      const View=location.pathname==='/lines'?RepeatableOrder:location.pathname==='/drafts'?Drafts:location.pathname.startsWith('/edit/')?GuardedOrder:Orders
       Object.assign(window, { dispose: attach(View, '#app') })
     }
   `,
@@ -93,10 +98,14 @@ async function build(target) {
   run('run', 'build')
   run('run', 'build', '--', '--mode', 'hydrate', '--outDir', 'client')
   run('run', 'build', '--', '--ssr', 'src/server.ts', '--outDir', 'server')
-  const { markup, draftMarkup, guardedMarkup } = await import(pathToFileURL(script('server')))
+  const { markup, draftMarkup, guardedMarkup, repeatableMarkup } = await import(
+    pathToFileURL(script('server'))
+  )
   assert.match(markup, /Print quantity/)
   assert.match(markup, /\$30\.00/)
+  assert.match(repeatableMarkup, /Product code/)
   return {
+    repeatableMarkup,
     markup,
     draftMarkup,
     guardedMarkup,
@@ -432,6 +441,12 @@ export async function checkPackedEditor(target) {
       await pending.close()
       console.log(engine.name(), 'packed editor deferred hydration preserved composition')
       for (const mode of ['mount', 'hydrate']) {
+        await checkRepeatableOrder(browser, app, mode)
+        console.log(
+          engine.name(),
+          mode,
+          'packed repeatable orders and asynchronous field validation passed',
+        )
         await checkDrafts(browser, app, mode)
         console.log(engine.name(), mode, 'shared drafts and reset receipts passed')
         const guarded = await browser.newPage()

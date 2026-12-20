@@ -1,6 +1,6 @@
 # BingoX roadmap
 
-This table tracks development milestones. See the [release guide](release.md) for installation, compatibility and measured performance.
+The [1.4 candidate](#14-candidate) includes the local 1.3.1 corrections and a repeatable order editor. The [release guide](release.md) covers installation, compatibility and measured performance.
 
 | Milestone | Available | Remaining work |
 | --- | --- | --- |
@@ -14,6 +14,54 @@ This table tracks development milestones. See the [release guide](release.md) fo
 | 1.1 | [Component communication](communication.md), reactive destructuring, typed model pairs and events, nested context, public handles, refs, scoped slots, [context tracing](communication-debug.md), [client error boundaries](errors.md) and [communication metadata](diagnostics.md#communication-metadata). | Extend [upgrade coverage](migration.md) to more applications and repeat the [application checks](application-checks.md) on physical devices. |
 | 1.2 | [Interactive state](interactive-state.md) covers asynchronous actions, number and money bindings, draft restoration and incremental totals. Performance reports include paired timings and same-build controls. | Complete the [physical keyboard checks](mobile.md#physical-validation) on Android Chrome and iOS Safari. Continue monitoring short measurements with same-build controls. |
 | 1.3 | [Form state](forms.md), [scoped draft controls](interactive-state.md), guarded query edits and [starter upgrades](starter-upgrade.md). | Repeat the [release checks](#release-checks) on future builds and complete the device checklist. |
+
+## 1.4 candidate
+
+**Finish an edit safely, even when the form or route changes.** A customer should be able to discard an order draft, start over, edit line items, wait for a server check and navigate back without losing work. Keep the existing synchronous form API and the small core. The [local candidate](release.md) uses the existing public API. [1.3.0](https://www.npmjs.com/package/bingox/v/1.3.0) remains the published version.
+
+### Local 1.3.1 corrections
+
+The local 1.3.1 patch addresses the five 1.3.0 failures below without changing public APIs. Its regression tests also run on the 1.4 branch.
+
+| Case | Observed behavior | Acceptance test |
+| --- | --- | --- |
+| P0 · [Draft persistence](interactive-state.md#save-or-discard-a-draft) | Edit, discard, type a different note and reload without unmounting. The note reverts to its initial value in both session and local storage. | Preserve subscriptions during discard. The second edit survives reload, the discarded value stays absent and a stale receipt cannot overwrite another tab. Include ordinary reset and reopening as controls. |
+| P0 · [Navigation](router.md#guards-and-redirects) | Two history entries have the same URL. Back during a guarded programmatic navigation lets the old approval truncate Forward. | Abort the superseded guard, resolve the old navigation to `false` and preserve both host states. Cover history and hash modes, delayed hash events and pending query edits. |
+| P0 · [Upgrade checks](starter-upgrade.md#understand-the-safety-checks) | A linked widget can require exactly 1.2.0 through a regular or optional dependency. The CLI accepts an upgrade that leaves the widget using an invalid runtime. | Resolve the dependency that the widget actually uses. Reject incompatible targets before writing. Keep compatible ranges working. Check both install modes, nested copies, lockfile integrity and `npm ls bingox --all`. |
+| P1 · Workspace detection | With overlapping include, exclude and re-include patterns, the CLI can treat a workspace member as a standalone starter. | Compare membership with npm on real fixture directories. Refuse ambiguous cases. Verify that inspection, preview and blocked application leave every project file unchanged. |
+| P1 · [Dynamic form state](forms.md#track-form-state) | Adding or removing a required field can leave a Save button out of sync with native validity. | Update the rendered validity, errors and disabled state when controls enter, leave or change form ownership. Include external controls and both rendering modes. Avoid page-wide rescans. |
+
+### Stage 1. Protect existing applications
+
+The suite checks all four published releases in both installation modes. The [starter checks](starter-upgrade.md) also recognize the local 1.3.1 vendor snapshot.
+
+- The upgrade suite pins the public 1.3.0 runtime and starter archives and compiles a typed consumer of `createForm` and `useDraft`. A local patch only becomes a published baseline after registry verification.
+- Prove upgrade, rollback and clean installation for every published stable baseline since 1.0.0. Exercise linked and copied packages, both prop modes, user-modified files and interrupted writes. Keep the [manual migration](migration.md#manual-replacement) available for custom apps.
+- Establish a form benchmark before changing the implementation. In a 1,000-control form, one edit with readers for dirty state, validity, pending input, errors and edited names caused ten reads of `form.elements` across two effect runs in each engine. Measure end-to-end input latency separately from this work count.
+
+### Stage 2. Validate changing fields
+
+The [repeatable order example](forms.md#validate-repeatable-order-lines) now covers this workflow with the existing optional modules.
+
+- Demonstrate asynchronous field validation using [actions](interactive-state.md#run-an-action) and [form state](forms.md). Use a product code lookup in the order editor. Expose any reusable helper through an optional entry only if the example needs it.
+- Keep input composition, remote checks and saving independently observable. A slow reply for an old value or account must never change the current field. Cancel on reset, discard, row removal and disposal. Test offline errors, retry, rapid edits and a submit during validation.
+- Preserve synchronous `validate()` and existing `pending` semantics. Save the exact validated snapshot once. A later edit remains dirty. A keyboard confirmation must not submit a stale value.
+
+### Stage 3. Edit repeatable rows
+
+The example keeps an ordered list of IDs in the submitted snapshot. [Form measurements](forms.md#measure-form-updates) cover plain and mixed controls.
+
+Use stable row IDs for field errors, draft values and outstanding checks in a multi-line order. Exercise insertion, deletion, reorder, duplicate labels, account switching, recovery and save retry. A moved row keeps focus and its own error. A deleted row releases its subscriptions. Start with a documented composition of the existing APIs before proposing a new field collection API.
+
+Compare one edit in 50 and 1,000 controls with the Stage 1 baseline. Measure model reads, control scans, median and p95 latency to the next animation frame and retained memory after removal. Share work across status readers only where all readers still see current native validity.
+
+### Stage 4. Qualify the release
+
+GitHub CI, physical keyboard checks and publication remain separate from local candidate verification.
+
+- Run the packaged editor on Chromium, Firefox and WebKit with client rendering and hydration. Include the [device checklist](mobile.md#physical-validation) for Android Chrome and iOS Safari. Record real device results separately from touch simulation.
+- Keep both core builds within 4,608 gzip bytes. Measure optional entry points separately. Compare all 18 pinned [performance scenarios](performance-checks.md) against 1.3.0 and the latest patch with same-version controls. Investigate conflicting estimates before changing runtime code.
+- Run the [release checks](#release-checks), inspect migration and rollback instructions, then verify CI and both installation archives on the exact release revision. Keep the 1.5× native mount target as a separate research goal.
 
 ## 1.3 release scope
 

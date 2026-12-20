@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createRoot, mount, nextTick } from 'bingox'
+import { createRoot, mount, nextTick, signal } from 'bingox'
 import { createForm } from 'bingox/forms'
 import { Remember, remember, useDraft, type DraftController } from 'bingox/memory'
 
@@ -223,6 +223,52 @@ it('needs an explicit boundary on the client', () => {
   expect(() => createRoot(() => useDraft())).toThrow(/Remember/)
 })
 
+it('releases a receipt when snapshot starts a newer save', () => {
+  let draft!: DraftController
+  let nested!: () => boolean
+  let reenter = false
+  let note = 'base'
+  function Editor() {
+    const form = createForm(
+      () => {
+        if (reenter) {
+          reenter = false
+          nested = draft.beginSave()
+        }
+        return { note }
+      },
+      (saved) => {
+        note = saved.note
+      },
+    )
+    draft = useDraft(form)
+    return (
+      <form ref={form.ref}>
+        <input name="note" value={note} />
+      </form>
+    )
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const stop = mount(
+    () => (
+      <Remember id="reentrant-snapshot">
+        <Editor />
+      </Remember>
+    ),
+    host,
+  )
+  try {
+    note = 'submitted'
+    reenter = true
+    const outer = draft.beginSave()
+    expect(outer()).toBe(false)
+    expect(nested()).toBe(true)
+  } finally {
+    stop()
+  }
+})
+
 function managedEditor(storage: Mode = 'local') {
   let receipt!: () => boolean
   let draft!: DraftController
@@ -357,3 +403,108 @@ it.each(['session', 'local'] as const)(
     }
   },
 )
+
+it.each([true, false])(
+  'rejects receipts from a remounted field (managed form: %s)',
+  async (managed) => {
+    const show = signal(true)
+    let draft!: DraftController
+    let read!: () => string
+    let write!: (s: string) => void
+    function Note() {
+      let note = remember('base', { key: 'note' })
+      read = () => note
+      write = (s) => {
+        note = s
+      }
+      return <input name="note" bind:value={note} />
+    }
+    function Panel() {
+      const form = createForm(
+        () => ({ note: read?.() ?? 'base' }),
+        (s) => write(s.note),
+        { note: 'base' },
+      )
+      draft = useDraft(managed ? form : undefined)
+      return (
+        <form ref={form.ref}>
+          {show.value ? <Note /> : null}
+          <output>{form.dirty ? 'dirty' : 'clean'}</output>
+        </form>
+      )
+    }
+    const stop = mount(
+      () => (
+        <Remember id="managed-remount" storage="session">
+          <Panel />
+        </Remember>
+      ),
+      document.body,
+    )
+    try {
+      write('submitted')
+      await nextTick()
+      const stale = draft.beginSave()
+      show.value = false
+      await nextTick()
+      show.value = true
+      await nextTick()
+      expect(read()).toBe('submitted')
+      write('later')
+      await nextTick()
+      expect(stale()).toBe(false)
+      expect(read()).toBe('later')
+      expect(sessionStorage.length).toBe(1)
+      expect(draft.beginSave()()).toBe(true)
+      expect(sessionStorage.length).toBe(0)
+      if (managed) {
+        write('edited')
+        await nextTick()
+        document.querySelector('form')!.reset()
+        await nextTick()
+        expect(read()).toBe('later')
+      }
+      write('edited again')
+      await nextTick()
+      draft.discard()
+      await nextTick()
+      expect(read()).toBe('later')
+      if (managed) expect(document.querySelector('output')!.textContent).toBe('clean')
+    } finally {
+      stop()
+    }
+  },
+)
+
+for (const storage of ['local', 'session'] as const) {
+  it.each(['retry', 'unavailable', 'peer'] as const)(
+    'guards a newer edit across a failed ' + storage + ' read (%s)',
+    async (mode) => {
+      const editor = managedEditor(storage)
+      const area = storage === 'local' ? localStorage : sessionStorage
+      editor.edit('sent')
+      await nextTick()
+      const key = area.key(0)!
+      const accept = editor.save()
+      const get = vi.spyOn(Storage.prototype, 'getItem')
+      const fail = () => {
+        throw Error('storage unavailable')
+      }
+      if (mode === 'retry') get.mockImplementationOnce(fail)
+      else get.mockImplementation(fail)
+      editor.edit('later')
+      expect(accept()).toBe(true)
+      expect(get).toHaveBeenCalled()
+      if (mode === 'peer')
+        area.setItem(key, JSON.stringify({ data: JSON.stringify('other tab'), expires: 0 }))
+      await nextTick()
+      editor.stop()
+      get.mockRestore()
+      if (mode === 'retry')
+        expect(JSON.parse(area.getItem(key)!).data).toBe(JSON.stringify('later'))
+      const next = managedEditor(storage)
+      expect(next.read()).toBe(mode === 'peer' ? 'other tab' : 'later')
+      next.stop()
+    },
+  )
+}

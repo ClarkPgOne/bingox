@@ -1,6 +1,6 @@
 {
   "name": "bingox-workspace",
-  "version": "1.3.1",
+  "version": "1.4.0-rc.2",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -36,6 +36,7 @@
     "verify:english": "node scripts/verify-english.mjs",
     "test:performance": "npm run build:lib && node --test scripts/performance.test.mjs",
     "bench:playground": "npm run build && node scripts/bench-playground.mjs",
+    "bench:forms": "npm run pack:npm && node scripts/form-profile.mjs",
     "bench:performance": "npm run build:lib && node scripts/performance.mjs",
     "check": "node --test scripts/stable.test.mjs && npm run test:performance && npm run verify:english && npm run typecheck && npm test && npm run test:retention && npm run size && npm run verify:browsers && npm run verify:v1 && npm run verify:v1.1 && npm run verify:optimizations && npm run verify:inputs && npm run verify:webkit-input && npm run verify:tree && npm run verify:setup && npm run verify:subscriptions && npm run verify:frames && npm run verify:branches && npm run test:browser",
     "create:app": "node scripts/pack-release.mjs --starter",

@@ -1,4 +1,4 @@
-# BingoX 1.3.1
+# BingoX 1.4.0-rc.2
 
 **Write state with `let`. Update the DOM where the value changes.**
 
@@ -6,7 +6,7 @@ BingoX is a TypeScript UI framework. Its JSX compiler turns components into DOM 
 
 [Getting started](docs/getting-started.md) · [Components and APIs](docs/guide.md) · [Runtime on npm](https://www.npmjs.com/package/bingox) · [Starter on npm](https://www.npmjs.com/package/create-bingox) · [Release guide](docs/release.md)
 
-**Local patch 1.3.1.** This checkout fixes draft persistence after discard, guarded history traversal, dynamic form validity and two starter upgrade checks. [Build the patch locally](docs/release.md#building-from-source) or read the [changelog](CHANGELOG.md). The npm examples below install the published 1.3.0 packages.
+**Local candidate 1.4.0-rc.2.** This checkout focuses on form status reads and editing orders with repeatable rows. It includes the unpublished 1.3.1 fixes and keeps the 1.3 public API. [Build the candidate locally](docs/release.md#building-from-source) or read the [changelog](CHANGELOG.md). The npm examples below install the published 1.3.0 packages.
 
 **[New in 1.3.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.3.0)** · Track unsaved form changes, save or discard a draft and [preview a starter upgrade](docs/starter-upgrade.md) before changing any files.
 
@@ -83,7 +83,7 @@ npx create-bingox@1.3.0 doctor
 npx create-bingox@1.3.0 upgrade --dry-run
 ```
 
-For 1.3.1, use the local starter archive for every step. On 1.3.0, review workspaces and dependency ranges manually before making changes. Read the [starter upgrade guide](docs/starter-upgrade.md) before using `upgrade --apply`. The [migration guide](docs/migration.md) covers runtime-only apps, manual upgrades for customized or preview starters, input validation changes and rollback.
+For 1.4.0-rc.2, use the local starter archive for every step. On 1.3.0, review workspaces and dependency ranges manually before making changes. Read the [starter upgrade guide](docs/starter-upgrade.md) before using `upgrade --apply`. The [migration guide](docs/migration.md) covers runtime-only apps, manual upgrades for customized or preview starters, input validation changes and rollback.
 
 Since 1.1, simple destructured props follow parent updates. Use `const initial = props.title` during setup to keep a snapshot, or set `reactiveProps: false` in the Vite plugin to preserve 1.0 behavior across the app. Form bindings update the model before JSX event handlers on the same control run.
 

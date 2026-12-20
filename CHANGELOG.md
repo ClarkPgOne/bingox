@@ -1,5 +1,21 @@
 # Changelog
 
+## BingoX 1.4.0-rc.2
+
+This local candidate keeps the 1.3 public API. The published runtime and starter remain at 1.3.0.
+
+- Draft receipts expire when a captured field unmounts. A temporary storage read failure no longer silently drops an edit made while a save was pending. Invalidated receipts release their saved snapshots.
+- Form state handles control names that shadow native form properties, detects removed model keys and refreshes validity after select and fieldset changes.
+- The repeatable order editor rechecks codes when the accepted order changes. It uses current row values for consecutive input, move and remove events, and rejects empty orders.
+
+## BingoX 1.4.0-rc.1
+
+This local candidate includes the unpublished 1.3.1 fixes. The [public API](docs/api.md) is unchanged from 1.3.0, which remains the version available on npm.
+
+- [Form state](docs/forms.md#track-form-state) reduces repeated work when reading field status.
+- The order editor uses stable row identifiers to associate checks and drafts with individual lines. It uses existing actions for asynchronous validation and cancellation.
+- The [starter CLI](docs/starter-upgrade.md) recognizes the verified local 1.3.1 vendor snapshot in addition to the four published baselines. Dependencies must explicitly accept the prerelease version.
+
 ## BingoX 1.3.1
 
 This local patch keeps the 1.3 API. See the [build instructions](docs/release.md#building-from-source) and [upgrade guide](docs/migration.md).

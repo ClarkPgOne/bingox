@@ -1,6 +1,6 @@
-# BingoX 1.3.1
+# BingoX 1.4.0-rc.2
 
-This local patch is unpublished. From the checkout, use `npx pnpm@11.25.0 install --frozen-lockfile` and `npm run create:app -- ../my-app`. See docs/starter-upgrade.md in this checkout for the local CLI. The registry commands and versioned links below refer to 1.3.0.
+This local candidate includes the unpublished 1.3.1 fixes and retains the 1.3 API. From the checkout, use `npx pnpm@11.25.0 install --frozen-lockfile` and `npm run create:app -- ../my-app`. See docs/starter-upgrade.md in this checkout for the local CLI. The registry commands and versioned links below refer to 1.3.0.
 
 > BingoX compiles TypeScript and JSX components to direct DOM updates. Each binding tracks the values it reads.
 

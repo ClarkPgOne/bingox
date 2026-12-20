@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { effect, mount, nextTick, signal } from 'bingox'
+import { computed, effect, mount, nextTick, signal } from 'bingox'
 import { createForm, type FormState } from 'bingox/forms'
 
 afterEach(() => {
@@ -535,3 +535,381 @@ it('keeps malformed smart edits and controller errors out of unvalidated submiss
     stop()
   }
 })
+
+it.each(['ordinary', 'mixed'])(
+  'avoids control scans for pending and edited state while reading native validity live for %s controls',
+  async (mode) => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const note = signal('')
+    const read = vi.fn(() => ({ note: note.value }))
+    const state = createForm(read, () => {})
+    const render = vi.fn()
+    const stop = mount(() => {
+      const view = (
+        <form ref={state.ref}>
+          {mode === 'ordinary' ? (
+            <input name="note" bind:value={note.value} />
+          ) : (
+            <input name="note" bind:value={note.value} debounce={0} />
+          )}
+          {mode === 'mixed' && <input name="other" bind:committed={note.value} />}
+        </form>
+      )
+      effect(() => render(state.dirty, state.valid, state.pending, state.errors.note, state.edited))
+      return view
+    }, host)
+    try {
+      const form = host.querySelector('form')!
+      const input = form.querySelector('input')!
+      await nextTick()
+      const scans = vi.spyOn(HTMLFormElement.prototype, 'elements', 'get')
+      render.mockClear()
+      read.mockClear()
+      edit(input, 'Ada')
+      await nextTick()
+      expect(render.mock.calls.length).toBeLessThanOrEqual(2)
+      expect(render).toHaveBeenLastCalledWith(true, true, false, undefined, ['note'])
+      expect(scans.mock.calls.length).toBeLessThanOrEqual(4)
+      expect(read.mock.calls.length).toBeLessThanOrEqual(5)
+      scans.mockClear()
+      expect([state.dirty, state.edited, state.pending]).toEqual([true, ['note'], false])
+      expect(scans).not.toHaveBeenCalled()
+      scans.mockRestore()
+      input.required = true
+      input.value = ''
+      expect(state.valid).toBe(false)
+      expect(state.errors.note).toBe(input.validationMessage)
+      input.value = 'ok'
+      expect(state.valid).toBe(true)
+      input.setCustomValidity('Taken')
+      expect(state.valid).toBe(false)
+      expect(state.errors.note).toBe('Taken')
+      input.setCustomValidity('')
+      expect(state.valid).toBe(true)
+      input.value = ''
+      input.setAttribute('form', 'none')
+      expect(state.valid).toBe(true)
+      input.removeAttribute('form')
+      expect(state.valid).toBe(false)
+    } finally {
+      stop()
+    }
+  },
+)
+
+it('keeps draft edits with the live owner across reassignment, composition and disposal', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const a = basic(),
+    b = basic()
+  const value = signal('')
+  const show = signal(true)
+  const stop = mount(
+    () => (
+      <div>
+        <form id="a" ref={a.state.ref}>
+          <output>{a.state.pending ? 'pending' : 'clear'}</output>
+        </form>
+        <form id="b" ref={b.state.ref}>
+          <output>{b.state.pending ? 'pending' : 'clear'}</output>
+        </form>
+        {show.value && <input name="note" form="a" bind:value={value.value} debounce={60000} />}
+      </div>
+    ),
+    host,
+  )
+  try {
+    const field = host.querySelector('input')!
+    const [one, two] = host.querySelectorAll('output')
+    edit(field, 'draft')
+    expect(a.state.pending).toBe(true)
+    expect(a.state.dirty).toBe(true)
+    expect(b.state.edited).toEqual([])
+    await nextTick()
+    expect(one.textContent).toBe('pending')
+    field.setAttribute('form', 'b')
+    expect(a.state.pending).toBe(false)
+    expect(a.state.edited).toEqual([])
+    expect(b.state.pending).toBe(true)
+    expect(b.state.edited).toEqual(['note'])
+    await nextTick()
+    expect([one.textContent, two.textContent]).toEqual(['clear', 'pending'])
+    b.state.reset()
+    expect(b.state.pending).toBe(false)
+    field.dispatchEvent(new CompositionEvent('compositionstart'))
+    field.setAttribute('form', 'a')
+    expect(a.state.valid).toBe(false)
+    expect(b.state.valid).toBe(true)
+    expect(a.state.pending).toBe(true)
+    show.value = false
+    await nextTick()
+    expect(a.state.pending).toBe(false)
+    expect(a.state.edited).toEqual([])
+    expect(one.textContent).toBe('clear')
+  } finally {
+    stop()
+  }
+})
+
+it('rechecks the name and owner of a rejected edit before observer delivery', () => {
+  const { state, price, form, stop } = setup()
+  try {
+    edit(price, '1.')
+    expect([state.pending, state.dirty, state.edited]).toEqual([false, true, ['cents']])
+    price.name = 'note'
+    expect(state.edited).toEqual(['note'])
+    price.setAttribute('form', 'replacement')
+    expect(state.dirty).toBe(false)
+    form.id = 'replacement'
+    expect(state.dirty).toBe(true)
+    price.name = 'cents'
+    edit(price, '1.00')
+    expect(state.edited).toEqual([])
+    expect(state.dirty).toBe(false)
+    expect(state.valid).toBe(true)
+  } finally {
+    stop()
+  }
+})
+
+it('updates external disabled groups and a required select when options change', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const { state } = basic()
+  const stop = mount(
+    () => (
+      <form id="profile" ref={state.ref}>
+        <button disabled={!state.valid}>Save</button>
+      </form>
+    ),
+    host,
+  )
+  const group = document.createElement('fieldset')
+  group.innerHTML = '<input name="note" form="profile" required>'
+  const select = document.createElement('select')
+  select.setAttribute('form', 'profile')
+  select.name = 'note'
+  select.required = true
+  const choices = document.createElement('optgroup')
+  select.append(choices)
+  async function check(valid: boolean) {
+    await nextTick()
+    expect(state.valid).toBe(valid)
+    expect(host.querySelector('button')!.disabled).toBe(!valid)
+  }
+  try {
+    document.body.append(group)
+    await check(false)
+    group.disabled = true
+    await check(true)
+    group.disabled = false
+    await check(false)
+    group.remove()
+    document.body.append(select)
+    await check(false)
+    choices.append(new Option('Ready', 'yes', true, true))
+    await check(true)
+    choices.replaceChildren()
+    await check(false)
+  } finally {
+    stop()
+    group.remove()
+    select.remove()
+  }
+})
+
+it('invalidates computed validity, messages and pending input during the same event', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const note = signal('')
+  const state = createForm(
+    () => ({ note: note.value }),
+    () => {},
+  )
+  const valid = computed(() => state.valid)
+  const messages = computed(() => state.errors.note)
+  const pending = computed(() => state.pending)
+  const seen: unknown[] = []
+  const stop = mount(
+    () => (
+      <form ref={state.ref}>
+        <input
+          required
+          name="note"
+          bind:value={note.value}
+          debounce={500}
+          onInput={() => seen.push([valid.value, messages.value, pending.value])}
+        />
+      </form>
+    ),
+    host,
+  )
+  try {
+    await nextTick()
+    state.setError('note', 'Duplicate')
+    expect([valid.value, messages.value, pending.value]).toEqual([false, 'Duplicate', false])
+    edit(host.querySelector('input')!, 'Ada')
+    expect(seen).toEqual([[true, undefined, true]])
+    expect([valid.value, messages.value, pending.value]).toEqual([true, undefined, true])
+  } finally {
+    stop()
+  }
+})
+
+it('reads native controls and validates even when named properties shadow the form', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const value = signal('')
+  const state = createForm(
+    () => ({ elements: value.value }),
+    (saved) => {
+      value.value = saved.elements
+    },
+  )
+  const submit = vi.fn((event: Event) => event.preventDefault())
+  const stop = mount(
+    () => (
+      <form ref={state.ref} onSubmit={submit}>
+        <input name="elements" required bind:value={value.value} debounce={60000} />
+        <input name="checkValidity" />
+        <input name="noValidate" />
+        <input name="reset" />
+      </form>
+    ),
+    host,
+  )
+  try {
+    const form = host.querySelector('form')!
+    for (const field of form.querySelectorAll('input')) {
+      // jsdom lacks the named lookup exposed by form elements in browsers.
+      Object.defineProperty(form, field.name, { value: field, configurable: true })
+    }
+    const field = host.querySelector('input')!
+    expect(state.valid).toBe(false)
+    expect(state.errors.elements).toBe(field.validationMessage)
+    expect(state.validate()).toBe(false)
+    form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }))
+    expect(submit).not.toHaveBeenCalled()
+    edit(field, 'now')
+    expect(state.pending).toBe(true)
+    expect(state.validate()).toBe(true)
+    expect(state.snapshot()).toEqual({ elements: 'now' })
+    edit(field, 'later')
+    HTMLFormElement.prototype.reset.call(form)
+    expect(state.pending).toBe(false)
+    expect(field.value).toBe('')
+    await nextTick()
+    expect(state.valid).toBe(false)
+  } finally {
+    stop()
+  }
+})
+
+it('tracks removed keys and own undefined values across reset and save', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const values = signal<Record<string, string | undefined>>({ a: 'first', b: 'second' })
+  const state = createForm(
+    () => values.value,
+    (s) => {
+      values.value = s
+    },
+  )
+  const stop = mount(
+    () => (
+      <form ref={state.ref}>
+        <input name="a" />
+        {'b' in values.value && <input name="b" />}
+        <output>{state.dirty ? 'edited' : 'saved'}</output>
+      </form>
+    ),
+    host,
+  )
+  try {
+    values.value = { a: 'first' }
+    await nextTick()
+    expect(host.querySelectorAll('input')).toHaveLength(1)
+    expect(state.dirty).toBe(true)
+    expect(state.edited).toEqual(['b'])
+    expect(host.querySelector('output')!.textContent).toBe('edited')
+    const submitted = state.snapshot()
+    values.value = { a: 'first', c: undefined }
+    expect(state.edited).toEqual(['c', 'b'])
+    state.markSaved(submitted)
+    expect(state.edited).toEqual(['c'])
+    state.reset()
+    expect(values.value).toEqual({ a: 'first' })
+    values.value = { a: 'first', c: undefined }
+    state.markSaved(state.snapshot())
+    expect(state.dirty).toBe(false)
+    values.value = { a: 'first', d: undefined }
+    expect(state.edited).toEqual(['d', 'c'])
+    values.value = { a: 'first' }
+    expect(state.edited).toEqual(['c'])
+    state.reset()
+    expect(Object.hasOwn(values.value, 'c')).toBe(true)
+    expect(state.edited).toEqual([])
+  } finally {
+    stop()
+  }
+})
+
+it.each(['nested', 'external'])(
+  'updates %s option validity and first-legend exemptions',
+  async (location) => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const { state } = basic()
+    const stop = mount(
+      () => (
+        <form id="owner" ref={state.ref}>
+          <button disabled={!state.valid}>Save</button>
+        </form>
+      ),
+      host,
+    )
+    const owner = host.querySelector('form')!
+    const external = location === 'external'
+    const source = external ? host : owner
+    const selection = document.createElement('select')
+    selection.required = true
+    selection.name = 'note'
+    if (external) selection.setAttribute('form', 'owner')
+    const option = new Option('None', '')
+    selection.append(option)
+    const check = async (expected: boolean) => {
+      await nextTick()
+      expect(state.valid).toBe(expected)
+      expect(host.querySelector('button')!.disabled).toBe(!expected)
+    }
+    try {
+      source.append(selection)
+      await check(false)
+      option.value = 'ok'
+      await check(true)
+      option.value = ''
+      await check(false)
+      option.removeAttribute('value')
+      await check(true)
+      option.firstChild!.textContent = ''
+      await check(false)
+      option.textContent = 'United'
+      await check(true)
+      selection.remove()
+      const group = document.createElement('fieldset')
+      group.disabled = true
+      group.innerHTML = '<legend><input name="note" required></legend>'
+      if (external) group.querySelector('input')!.setAttribute('form', 'owner')
+      source.append(group)
+      await check(false)
+      const blank = document.createElement('legend')
+      group.prepend(blank)
+      await check(true)
+      blank.remove()
+      await check(false)
+    } finally {
+      stop()
+    }
+  },
+)
