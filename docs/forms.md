@@ -54,7 +54,7 @@ For a deferred editor, [start the island observer](./server.md#replay-interactio
 
 ## Track form state
 
-Starting with the local 1.3.1 patch, inserting or removing a required control or changing its form owner refreshes validity and errors after the DOM changes. This includes external controls linked with `form`. On 1.3.0, check native validity at submission and avoid relying solely on the disabled state of a Save button for dynamic fields.
+Starting with the 1.3.1 fixes included in 1.4.0, inserting or removing a required control or changing its form owner refreshes validity and errors after the DOM changes. This includes external controls linked with `form`. On 1.3.0, check native validity at submission and avoid relying solely on the disabled state of a Save button for dynamic fields.
 
 In the 1.4 candidate, validation also follows changes to option values, option text, select size and the first legend of a disabled fieldset. Controls named `elements`, `checkValidity` or `noValidate` can shadow native properties on a form. The controller uses the browser’s form prototype to read these properties.
 

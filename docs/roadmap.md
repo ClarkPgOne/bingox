@@ -17,11 +17,11 @@ The [1.4 candidate](#14-candidate) includes the local 1.3.1 corrections and a re
 
 ## 1.4 candidate
 
-**Finish an edit safely, even when the form or route changes.** A customer should be able to discard an order draft, start over, edit line items, wait for a server check and navigate back without losing work. Keep the existing synchronous form API and the small core. The [local candidate](release.md) uses the existing public API. [1.3.0](https://www.npmjs.com/package/bingox/v/1.3.0) remains the published version.
+**Finish an edit safely, even when the form or route changes.** A customer should be able to discard an order draft, start over, edit line items, wait for a server check and navigate back without losing work. Keep the existing synchronous form API and the small core. The [stable release](release.md) uses the existing public API. [1.4.0](https://www.npmjs.com/package/bingox/v/1.4.0) is the current published version.
 
 ### Local 1.3.1 corrections
 
-The local 1.3.1 patch addresses the five 1.3.0 failures below without changing public APIs. Its regression tests also run on the 1.4 branch.
+The 1.3.1 fixes included in 1.4.0 address the five 1.3.0 failures below without changing public APIs. Its regression tests also run on the 1.4 branch.
 
 | Case | Observed behavior | Acceptance test |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ The local 1.3.1 patch addresses the five 1.3.0 failures below without changing p
 
 The suite checks all four published releases in both installation modes. The [starter checks](starter-upgrade.md) also recognize the local 1.3.1 vendor snapshot.
 
-- The upgrade suite pins the public 1.3.0 runtime and starter archives and compiles a typed consumer of `createForm` and `useDraft`. A local patch only becomes a published baseline after registry verification.
+- The upgrade suite pins the public 1.3.0 runtime and starter archives and compiles a typed consumer of `createForm` and `useDraft`. The 1.4.0 patch is the published baseline after registry verification.
 - Prove upgrade, rollback and clean installation for every published stable baseline since 1.0.0. Exercise linked and copied packages, both prop modes, user-modified files and interrupted writes. Keep the [manual migration](migration.md#manual-replacement) available for custom apps.
 - Establish a form benchmark before changing the implementation. In a 1,000-control form, one edit with readers for dirty state, validity, pending input, errors and edited names caused ten reads of `form.elements` across two effect runs in each engine. Measure end-to-end input latency separately from this work count.
 
@@ -57,7 +57,7 @@ Compare one edit in 50 and 1,000 controls with the Stage 1 baseline. Measure mod
 
 ### Stage 4. Qualify the release
 
-GitHub CI, physical keyboard checks and publication remain separate from local candidate verification.
+GitHub CI, physical keyboard checks and publication remain separate from release verification.
 
 - Run the packaged editor on Chromium, Firefox and WebKit with client rendering and hydration. Include the [device checklist](mobile.md#physical-validation) for Android Chrome and iOS Safari. Record real device results separately from touch simulation.
 - Keep both core builds within 4,608 gzip bytes. Measure optional entry points separately. Compare all 18 pinned [performance scenarios](performance-checks.md) against 1.3.0 and the latest patch with same-version controls. Investigate conflicting estimates before changing runtime code.

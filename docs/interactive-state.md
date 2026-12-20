@@ -86,7 +86,7 @@ function InventoryRoute() {
 
 ## Save or discard a draft
 
-In the local 1.3.1 patch and 1.4.0-rc.2 candidate, `discard()` clears the current draft and keeps tracking later edits in the same editor. On 1.3.0, reopen the editor with a fresh `Remember` boundary immediately after discarding and before typing again. If you already typed, copy the new text elsewhere before leaving the page.
+In the 1.3.1 fixes included in the 1.4.0 release, `discard()` clears the current draft and keeps tracking later edits in the same editor. On 1.3.0, reopen the editor with a fresh `Remember` boundary immediately after discarding and before typing again. If you already typed, copy the new text elsewhere before leaving the page.
 
 Call `useDraft(form)` during setup in a **child** of `Remember`. It returns a `DraftController` for the closest boundary. Keep one boundary per independently saved record. The controller works with the live remembered fields in that boundary, including fields outside the form. Nested boundaries remain independent.
 

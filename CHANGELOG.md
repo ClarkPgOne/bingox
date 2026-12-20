@@ -1,5 +1,22 @@
 # Changelog
 
+## [BingoX 1.4.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.4.0)
+
+Create an app with `npm create bingox@1.4.0 my-app` or install the standalone runtime with `npm install bingox@1.4.0`. For existing apps, review the [migration and rollback guide](docs/migration.md) before upgrading.
+
+### Drafts and forms
+
+- Draft receipts are revoked when captured fields unmount, a form resets or a newer save starts. Invalidated receipts release their captured snapshots.
+- A transient storage read failure no longer drops a follow-up edit. A competing tab's newer value remains authoritative.
+- Form state handles controls that shadow native form properties, removed model keys, option changes, select size changes and disabled fieldset legend changes.
+
+### Repeatable orders
+
+- The order editor rechecks codes against the latest accepted order and resolves current row values by stable ID during same-task input, movement and removal.
+- Consecutive edits, asynchronous validation, draft recovery and account switching retain their existing cancellation and error handling behavior.
+
+The release was verified with 903 tests, four historical starter generations and pinned Chromium, Firefox and WebKit checks. The public API remains compatible with the 1.x releases.
+
 ## BingoX 1.4.0-rc.2
 
 This local candidate keeps the 1.3 public API. The published runtime and starter remain at 1.3.0.

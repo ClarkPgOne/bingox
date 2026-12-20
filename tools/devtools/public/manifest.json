@@ -2,7 +2,6 @@
   "manifest_version": 3,
   "name": "BingoX DevTools",
   "version": "1.4.0",
-  "version_name": "1.4.0-rc.2",
   "description": "Inspect state, computed values and DOM updates from a BingoX development build.",
   "devtools_page": "devtools.html"
 }
