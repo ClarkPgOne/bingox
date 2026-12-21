@@ -38,7 +38,7 @@ src/
 └── shared/              framework-neutral helpers and constants
 ```
 
-`src/main.tsx` mounts `app/App.tsx`. The generated app keeps the runtime, router, store and Vite plugin in `vendor/`, with matching versions and local file dependencies. Each application can later split route modules through the Vite build configuration without changing the framework runtime.
+`src/main.tsx` mounts `app/App.tsx`. The generated app also includes `admin.html`, which mounts the shared dashboard entry from `src/entries/admin.tsx`. The Vite configuration emits both HTML entries and places imports from BingoX packages in a shared `bingox-runtime` chunk. The generated app keeps the runtime, router, store and Vite plugin in `vendor/`, with matching versions and local file dependencies. Add route modules or additional entries without changing the framework runtime.
 
 ## Project rules
 
@@ -47,6 +47,6 @@ src/
 - Keep network and browser APIs behind `services/`.
 - Import route data and view components from `routes/` instead of reaching across feature internals.
 - Keep all four `vendor/` packages on one BingoX version.
-- Run `npm run build` and `npm run typecheck` before a release.
+- Run `npm run build` and `npm run typecheck` before a release. Confirm both `dist/index.html` and `dist/admin.html` exist after a multi-entry build.
 
 The starter is an architectural baseline. Add application-specific authentication, error reporting, access control and observability at the app boundary.

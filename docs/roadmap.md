@@ -147,6 +147,8 @@ The third phase is implemented on `codex/dev`. Lifecycle hooks run in start, tra
 - Keep the default starter unchanged.
 - Verify clean installation, type checking, route modules, multi-entry builds and shared local vendor versions.
 
+The fourth phase is implemented on `codex/dev`. The large starter now builds `index.html` and `admin.html` with a shared BingoX runtime chunk and validates matching local vendor versions offline.
+
 ### v1.6 acceptance gates
 
 - Preserve v1.5 consumer and upgrade tests.

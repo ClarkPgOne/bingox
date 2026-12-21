@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -147,6 +148,12 @@ it('builds the large application starter with the expected module layout', () =>
   const built = spawnSync('npm', ['run', 'build'], { cwd: target, encoding: 'utf8' })
   expect(built.status, built.stdout + built.stderr).toBe(0)
   expect(existsSync(join(target, 'dist', 'index.html'))).toBe(true)
+  expect(existsSync(join(target, 'dist', 'admin.html'))).toBe(true)
+  expect(
+    readdirSync(join(target, 'dist', 'assets')).some((name) =>
+      /^bingox-runtime-.*\.js$/.test(name),
+    ),
+  ).toBe(true)
 }, 20000)
 
 it('rejects an unknown starter template before creating files', () => {
