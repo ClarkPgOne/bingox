@@ -6,10 +6,10 @@ Use the runtime and JSX compiler from the same build. This inventory covers [Bin
 
 BingoX 1.6 adds opt-in route preloading, route-level loader recovery and a stable Vite plugin hook surface. These features are adapter-level additions and do not change the 4.5 KiB browser core budget.
 
-| Module                | Runtime names | Type-only names                                                                                                                                      |
-| --------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@bingox/router`      | None          | `RouteErrorProps`, `RouteErrorView`                                                                                                                  |
-| `@bingox/vite-plugin` | `default`     | `BingoCompilerHook`, `BingoDiagnosticHook`, `BingoPlugin`, `BingoPluginContext`, `BingoPluginDiagnostic`, `BingoPluginOptions`, `BingoTransformInfo` |
+| Module                | Runtime names                         | Type-only names                                                                                                                                                                                                                                |
+| --------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@bingox/router`      | None                                  | `RouteErrorProps`, `RouteErrorView`                                                                                                                                                                                                            |
+| `@bingox/vite-plugin` | `BINGO_PLUGIN_API_VERSION`, `default` | `BingoCompilerHook`, `BingoDiagnosticHook`, `BingoEndHook`, `BingoPlugin`, `BingoPluginContext`, `BingoPluginDiagnostic`, `BingoPluginEndContext`, `BingoPluginLifecycleContext`, `BingoPluginOptions`, `BingoStartHook`, `BingoTransformInfo` |
 
 Pass `error` to `route` or `layout`, or pass `errorView` to `createRouter`. A route error view receives the failed `error`, route `params` and `query`, plus a `retry` callback. The callback retries the failed navigation without changing the previously accepted page until the loader succeeds.
 

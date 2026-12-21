@@ -140,6 +140,10 @@ it('builds the large application starter with the expected module layout', () =>
     mkdirSync(join(destination, '..'), { recursive: true })
     symlinkSync(resolve(source), destination, 'dir')
   }
+  const bin = join(modules, '.bin')
+  mkdirSync(bin)
+  symlinkSync(resolve('node_modules/typescript/bin/tsc'), join(bin, 'tsc'))
+  symlinkSync(resolve('node_modules/vite/bin/vite.js'), join(bin, 'vite'))
   const built = spawnSync('npm', ['run', 'build'], { cwd: target, encoding: 'utf8' })
   expect(built.status, built.stdout + built.stderr).toBe(0)
   expect(existsSync(join(target, 'dist', 'index.html'))).toBe(true)

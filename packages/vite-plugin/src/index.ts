@@ -17,6 +17,17 @@ export interface BingoPluginDiagnostic {
 }
 
 /** Context shared by transform and diagnostic hooks. */
+export interface BingoPluginLifecycleContext {
+  readonly apiVersion: typeof BINGO_PLUGIN_API_VERSION
+  readonly projectRoot: string
+  readonly command: 'serve' | 'build'
+  readonly mode: string
+}
+
+export interface BingoPluginEndContext extends BingoPluginLifecycleContext {
+  readonly error: unknown
+}
+
 export interface BingoPluginContext {
   readonly id: string
   readonly filename: string
@@ -40,6 +51,9 @@ export interface BingoTransformInfo extends BingoPluginContext {
 export type BingoCompilerHook = (info: BingoTransformInfo) => void
 
 /** Callback invoked before Vite receives a structured compiler failure. */
+export type BingoStartHook = (context: BingoPluginLifecycleContext) => void
+export type BingoEndHook = (context: BingoPluginEndContext) => void
+
 export type BingoDiagnosticHook = (
   diagnostic: BingoPluginDiagnostic,
   context: BingoPluginContext,
@@ -53,6 +67,12 @@ export interface BingoPluginOptions {
   server?: boolean
   hydrate?: boolean | ((filename: string) => boolean)
   debug?: boolean | ((filename: string) => boolean)
+  /** Fail fast when an integration requires a different hook contract. */
+  expectedApiVersion?: number
+  /** Called once per Vite build before the first transform. */
+  onStart?: BingoStartHook
+  /** Called once per Vite build after transforms finish. */
+  onEnd?: BingoEndHook
   /** Receive a structured compiler error before Vite formats it. */
   onDiagnostic?: BingoDiagnosticHook
   /** Observe successful transforms without changing generated output. */
@@ -81,9 +101,24 @@ export default function bingo(options: BingoPluginOptions = {}): BingoPlugin {
   let projectRoot = ''
   let command: 'serve' | 'build' = 'build'
   let mode = 'production'
+  const lifecycle = (ended: boolean, error?: unknown) =>
+    Object.freeze({
+      apiVersion: BINGO_PLUGIN_API_VERSION,
+      projectRoot,
+      command,
+      mode,
+      ...(ended ? { error: error ?? null } : {}),
+    })
   return {
     apiVersion: BINGO_PLUGIN_API_VERSION,
     configResolved(config) {
+      if (
+        options.expectedApiVersion !== undefined &&
+        options.expectedApiVersion !== BINGO_PLUGIN_API_VERSION
+      )
+        throw new Error(
+          `BingoX Vite plugin API mismatch: expected ${options.expectedApiVersion}, got ${BINGO_PLUGIN_API_VERSION}`,
+        )
       projectRoot = config.root?.replaceAll('\\', '/') ?? ''
       command = config.command
       mode = config.mode
@@ -92,6 +127,20 @@ export default function bingo(options: BingoPluginOptions = {}): BingoPlugin {
     },
     name: 'bingo:jsx',
     enforce: 'pre',
+    buildStart() {
+      try {
+        options.onStart?.(lifecycle(false))
+      } catch {
+        // Lifecycle observers are informational and cannot break a build.
+      }
+    },
+    buildEnd(error) {
+      try {
+        options.onEnd?.(lifecycle(true, error ?? null) as BingoPluginEndContext)
+      } catch {
+        // Lifecycle observers are informational and cannot break a build.
+      }
+    },
     resolveId(id) {
       if (hot && id === hotId) return '\0' + hotId
     },

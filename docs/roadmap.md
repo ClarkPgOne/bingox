@@ -139,6 +139,8 @@ The second phase is implemented on `codex/dev`. Loader failures can render a rou
 - Define lifecycle ordering, API version checks and exception isolation.
 - Keep plugin extensions in `@bingox/vite-plugin` and preserve default transforms.
 
+The third phase is implemented on `codex/dev`. Lifecycle hooks run in start, transform and end order, observer failures are isolated, and `expectedApiVersion` rejects incompatible integrations before compilation.
+
 ### Phase 4 · Large application starter
 
 - Add an optional large-project template with app, routes, features, components, services, stores and shared modules.

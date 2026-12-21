@@ -76,6 +76,16 @@ hook is observational and cannot replace generated output.
 callbacks are isolated from the build. An exception in a callback is ignored so
 the compiler result or original Vite diagnostic remains authoritative.
 
+The plugin lifecycle has two additional optional hooks. `onStart` runs before the first module transform and receives a frozen `BingoPluginLifecycleContext`. `onEnd` runs after a Vite build and receives the same context plus an `error` field, which is `null` for a successful build. Hooks run in start, transform and end order for one build. Their exceptions are ignored so telemetry cannot change compilation. Set `expectedApiVersion` to the major version your integration supports. A mismatch throws during `configResolved`, before transforms begin.
+
+```ts
+const plugin = bingo({
+  expectedApiVersion: BINGO_PLUGIN_API_VERSION,
+  onStart: ({ projectRoot }) => metrics.begin(projectRoot),
+  onEnd: ({ error }) => metrics.finish(error),
+})
+```
+
 ## Codes
 
 | Code                      | Suggested repair                                                                                                                                                         |

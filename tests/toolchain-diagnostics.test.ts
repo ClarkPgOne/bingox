@@ -134,3 +134,69 @@ it('isolates observer failures from compiler output and diagnostics', () => {
   expect(onDiagnostic).toHaveBeenCalledTimes(1)
   expect(viteError).toHaveBeenCalledTimes(1)
 })
+
+it('runs lifecycle hooks in order with frozen contexts and build errors', () => {
+  const events: Array<{ kind: string; context: Record<string, unknown> }> = []
+  const plugin = bingo({
+    expectedApiVersion: BINGO_PLUGIN_API_VERSION,
+    onStart(context) {
+      events.push({ kind: 'start', context })
+    },
+    onTransform(info) {
+      events.push({ kind: 'transform', context: info })
+    },
+    onEnd(context) {
+      events.push({ kind: 'end', context })
+    },
+  })
+  const configure = plugin.configResolved as (config: object) => void
+  const start = plugin.buildStart as () => void
+  const end = plugin.buildEnd as (error?: Error) => void
+  const transform = plugin.transform as (source: string, id: string) => { code: string }
+  configure({
+    command: 'build',
+    mode: 'production',
+    root: '/workspace',
+    isProduction: true,
+    server: {},
+  })
+  start()
+  transform('const Page = () => <main>Hello</main>', '/workspace/src/Page.tsx')
+  end(new Error('build failed'))
+  expect(events.map(({ kind }) => kind)).toEqual(['start', 'transform', 'end'])
+  expect(events[0].context).toMatchObject({
+    apiVersion: BINGO_PLUGIN_API_VERSION,
+    projectRoot: '/workspace',
+    command: 'build',
+    mode: 'production',
+  })
+  expect(events[0].context).not.toHaveProperty('error')
+  expect(events[1].context).toMatchObject({ filename: '/workspace/src/Page.tsx' })
+  expect(events[2].context).toMatchObject({ error: expect.any(Error) })
+  expect(Object.isFrozen(events[0].context)).toBe(true)
+  expect(Object.isFrozen(events[2].context)).toBe(true)
+})
+
+it('fails fast on an incompatible API and isolates lifecycle observers', () => {
+  const configure = (plugin: ReturnType<typeof bingo>) => {
+    ;(plugin.configResolved as (config: object) => void)({
+      command: 'build',
+      mode: 'production',
+      root: '/workspace',
+      isProduction: true,
+      server: {},
+    })
+  }
+  expect(() => configure(bingo({ expectedApiVersion: 99 }))).toThrow(/API mismatch/)
+  const plugin = bingo({
+    onStart: () => {
+      throw Error('start observer')
+    },
+    onEnd: () => {
+      throw Error('end observer')
+    },
+  })
+  configure(plugin)
+  expect(() => (plugin.buildStart as () => void)()).not.toThrow()
+  expect(() => (plugin.buildEnd as () => void)(undefined)).not.toThrow()
+})
