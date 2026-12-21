@@ -56,6 +56,62 @@ for (const table of tables.slice(-count)) {
     expected.set(name, spec)
   }
 }
+// v1.5 development entries are intentionally excluded from historical
+// compatibility tables until the first stable release that contains them.
+if (!baseline) {
+  const candidate = {
+    'bingox/transaction': { values: ['transaction'], types: [] },
+    '@bingox/router': {
+      values: [
+        'createRouteCache',
+        'createRouter',
+        'layout',
+        'loadRouteData',
+        'loaderPayloadScript',
+        'matchRoute',
+        'parseLoaderPayload',
+        'readLoaderPayload',
+        'route',
+        'serializeLoaderPayload',
+      ],
+      types: [
+        'CacheLoader',
+        'GuardDecision',
+        'LayoutDefinition',
+        'LayoutProps',
+        'LoaderPayload',
+        'MatchedLayout',
+        'RouteCache',
+        'RouteCacheOptions',
+        'RouteCacheReadOptions',
+        'RouteDefinition',
+        'RouteEntry',
+        'RouteLoadContext',
+        'RouteLoader',
+        'RouteMatch',
+        'RouteProps',
+        'RouteTree',
+        'Router',
+        'RouterOptions',
+        'Routes',
+      ],
+    },
+    '@bingox/store': {
+      values: [
+        'createStore',
+        'deepSignal',
+        'mutable',
+        'reactive',
+        'readonly',
+        'reactiveMap',
+        'reactiveSet',
+        'toRaw',
+      ],
+      types: ['ReactiveMap', 'ReactiveSet'],
+    },
+  }
+  for (const [name, addition] of Object.entries(candidate)) expected.set(name, addition)
+}
 
 const dir = mkdtempSync(join(tmpdir(), 'bingox-api-'))
 const modules = join(dir, 'node_modules')
