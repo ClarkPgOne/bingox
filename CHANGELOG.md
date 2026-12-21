@@ -1,5 +1,23 @@
 # Changelog
 
+## [BingoX 1.5.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.5.0)
+
+Create an app with `npm create bingox@1.5.0 my-app` or install the standalone runtime with `npm install bingox@1.5.0`.
+
+### Data loading and hydration
+
+- Route and layout loaders receive query, params, parent data and cancellation signals. Stale loads are discarded and route cache entries can be revalidated.
+- SSR loader payloads can be transferred to the client and restored during hydration without a duplicate request.
+- Bounded cache helpers provide explicit stale-while-revalidate behavior for opt-in routes.
+
+### Reactive state and tooling
+
+- `readonly`, `toRaw`, `transaction`, `reactiveMap` and `reactiveSet` are available from the stable API.
+- Automatic reactive compilation handles destructured reads and emits structured diagnostics through the Vite plugin.
+- Android Chrome and iOS Safari emulation covers composition, orientation, viewport and form regression cases.
+
+The release passed 942 tests, pinned Chromium, Firefox and WebKit checks, historical upgrade checks and the 4,608-byte core budget. Physical device keyboard validation remains a separate compatibility task.
+
 ## [BingoX 1.4.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.4.0)
 
 Create an app with `npm create bingox@1.4.0 my-app` or install the standalone runtime with `npm install bingox@1.4.0`. For existing apps, review the [migration and rollback guide](docs/migration.md) before upgrading.

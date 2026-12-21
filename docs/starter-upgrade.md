@@ -6,11 +6,11 @@ Use the **target** version of `create-bingox` for both checks and upgrades. The 
 
 Save a complete application revision first. Include the lockfile, the four vendor directories and any local configuration. Stop the dev server and any process that writes to those paths.
 
-For BingoX 1.4.0, run `npm run test:npm` in the [prepared checkout](release.md#building-from-source). Unpack the verified archive outside the app in a new directory. Use Node.js 22.18 or newer.
+For BingoX 1.5.0, run `npm run test:npm` in the [prepared checkout](release.md#building-from-source). Unpack the verified archive outside the app in a new directory. Use Node.js 22.18 or newer.
 
 ```sh
 mkdir ../bingox-cli
-tar -xzf dist/development/npm/1.4.0/create-bingox-1.4.0.tgz -C ../bingox-cli
+tar -xzf dist/development/npm/1.5.0/create-bingox-1.5.0.tgz -C ../bingox-cli
 ```
 
 From the application directory, replace `/path/to/bingox-cli` with that directory.
@@ -50,7 +50,7 @@ Run `npm ls bingox --all` to check the resolved dependency tree. Run `npm run bu
 - The CLI verifies `core`, `router`, `store` and `vite-plugin` under `vendor/` against the target snapshot or the known public starters for 1.0.0, 1.1.0, 1.2.0 and 1.3.0. It also recognizes the 1.3.1 snapshot included in the stable release. It checks file paths and bytes, including extra files. It refuses mixed versions, local edits, unsupported snapshots and unexpected links.
 - A standalone npm project must retain all four `file:vendor/…` paths. If present, the npm lockfiles must use version 3. The CLI checks the vendor records, exact peer pins, installed copies or links and duplicate BingoX runtimes. Restore a matching lockfile and install mode before retrying. Use the [manual migration procedure](migration.md#upgrade-a-starter-project) for customized or unsupported layouts, using a fresh starter from your intended target version.
 - An npm workspace root or member needs a manual migration. Overlapping workspace patterns require a manual review when membership is ambiguous. A member can share a parent lockfile and installed modules even if both are absent in the member directory.
-- The CLI checks incoming peer ranges and regular and optional dependencies that resolve to a package being replaced. On 1.3.0, inspect widget requirements and workspace membership manually before applying any upgrade. A widget with an exact `bingox@1.2.0` requirement blocks an upgrade to 1.4.0. A range such as `^1.2.0` does not include 1.4.0. A compatible widget can declare `^1.2.0 || ^1.4.0`. Choose a compatible widget version or migrate manually. The CLI never rewrites third-party peer declarations.
+- The CLI checks incoming peer ranges and regular and optional dependencies that resolve to a package being replaced. On 1.3.0, inspect widget requirements and workspace membership manually before applying any upgrade. A widget with an exact `bingox@1.2.0` requirement blocks an upgrade to 1.5.0. A range such as `^1.2.0` does not include 1.5.0. A compatible widget can declare `^1.2.0 || ^1.5.0`. Choose a compatible widget version or migrate manually. The CLI never rewrites third-party peer declarations.
 - The CLI reads the declared names of direct local directory dependencies to detect aliases of BingoX packages. An unreadable local manifest, unsupported local archive or unresolved link needs manual review. Without an npm lockfile the CLI cannot inspect registry dependencies before installation. Install them first if you have added dependencies to a fresh starter.
 - Applying an upgrade replaces the four packages, updates their npm lock entries and refreshes installed copies when needed. Linked installs keep their links. Application code, configuration, `package.json` and unrelated lock entries stay intact. The prebuilt CLI performs this work offline without running application scripts.
 

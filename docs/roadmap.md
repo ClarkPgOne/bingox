@@ -1,6 +1,6 @@
 # BingoX roadmap
 
-The [1.4.0 release](#140-release) includes the 1.3.1 fixes and a repeatable order editor. The [release guide](release.md) covers installation, compatibility and measured performance.
+The [1.5.0 release](#150-release) includes the 1.3.1 fixes and a repeatable order editor. The [release guide](release.md) covers installation, compatibility and measured performance.
 
 | Milestone | Available                                                                                                                                                                                                                                                                                                                                                                                                                                    | Remaining work                                                                                                                                                            |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -15,13 +15,13 @@ The [1.4.0 release](#140-release) includes the 1.3.1 fixes and a repeatable orde
 | 1.2       | [Interactive state](interactive-state.md) covers asynchronous actions, number and money bindings, draft restoration and incremental totals. Performance reports include paired timings and same-build controls.                                                                                                                                                                                                                              | Complete the [physical keyboard checks](mobile.md#physical-validation) on Android Chrome and iOS Safari. Continue monitoring short measurements with same-build controls. |
 | 1.3       | [Form state](forms.md), [scoped draft controls](interactive-state.md), guarded query edits and [starter upgrades](starter-upgrade.md).                                                                                                                                                                                                                                                                                                       | Repeat the [release checks](#release-checks) on future builds and complete the device checklist.                                                                          |
 
-## 1.4.0 release
+## 1.5.0 release
 
-**Finish an edit safely, even when the form or route changes.** A customer should be able to discard an order draft, start over, edit line items, wait for a server check and navigate back without losing work. Keep the existing synchronous form API and the small core. The [stable release](release.md) uses the existing public API. [1.4.0](https://www.npmjs.com/package/bingox/v/1.4.0) is the current published version.
+**Finish an edit safely, even when the form or route changes.** A customer should be able to discard an order draft, start over, edit line items, wait for a server check and navigate back without losing work. Keep the existing synchronous form API and the small core. The [stable release](release.md) uses the existing public API. [1.5.0](https://www.npmjs.com/package/bingox/v/1.5.0) is the current published version.
 
-### 1.3.1 fixes included in 1.4.0
+### 1.3.1 fixes included in 1.5.0
 
-The 1.3.1 fixes address the five 1.3.0 failures below without changing public APIs. Their regression tests run against the 1.4.0 release baseline.
+The 1.3.1 fixes address the five 1.3.0 failures below without changing public APIs. Their regression tests run against the 1.5.0 release baseline.
 
 | Case                                                                   | Observed behavior                                                                                                                                               | Acceptance test                                                                                                                                                                                                          |
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -33,9 +33,9 @@ The 1.3.1 fixes address the five 1.3.0 failures below without changing public AP
 
 ### Stage 1. Protect existing applications
 
-The suite checks all four published releases in both installation modes. The [starter checks](starter-upgrade.md) also recognize the 1.3.1 vendor snapshot included in 1.4.0.
+The suite checks all four published releases in both installation modes. The [starter checks](starter-upgrade.md) also recognize the 1.3.1 vendor snapshot included in 1.5.0.
 
-- The upgrade suite pins the public 1.3.0 runtime and starter archives and compiles a typed consumer of `createForm` and `useDraft`. The 1.4.0 patch is the published baseline after registry verification.
+- The upgrade suite pins the public 1.3.0 runtime and starter archives and compiles a typed consumer of `createForm` and `useDraft`. The 1.5.0 patch is the published baseline after registry verification.
 - Prove upgrade, rollback and clean installation for every published stable baseline since 1.0.0. Exercise linked and copied packages, both prop modes, user-modified files and interrupted writes. Keep the [manual migration](migration.md#manual-replacement) available for custom apps.
 - Establish a form benchmark before changing the implementation. In a 1,000-control form, one edit with readers for dirty state, validity, pending input, errors and edited names caused ten reads of `form.elements` across two effect runs in each engine. Measure end-to-end input latency separately from this work count.
 
@@ -57,24 +57,24 @@ Compare one edit in 50 and 1,000 controls with the Stage 1 baseline. Measure mod
 
 ### Stage 4. Qualify the release
 
-The 1.4.0 release passed GitHub CI and publication checks. Physical device evidence remains a separate compatibility track.
+The 1.5.0 release passed GitHub CI and publication checks. Physical device evidence remains a separate compatibility track.
 
 - Run the packaged editor on Chromium, Firefox and WebKit with client rendering and hydration. Include the [device checklist](mobile.md#physical-validation) for Android Chrome and iOS Safari. Record real device results separately from touch simulation.
 - Keep both core builds within 4,608 gzip bytes. Measure optional entry points separately. Compare all 18 pinned [performance scenarios](performance-checks.md) against 1.3.0 and the latest patch with same-version controls. Investigate conflicting estimates before changing runtime code.
 - Run the [release checks](#release-checks), inspect migration and rollback instructions, then verify CI and both installation archives on the exact release revision. Keep the 1.5× native mount target as a separate research goal.
 
-## 1.5 plan
+## 1.5 release
 
-BingoX 1.5 focuses on application-level data flow while preserving the 1.4.0 runtime, compiler and starter APIs. The release moves route data loading, server data handoff and portable cache behavior into explicit opt-in modules. Rendering performance and the 4,608-byte core budget remain release gates.
+BingoX 1.5 focuses on application-level data flow while preserving the 1.5.0 runtime, compiler and starter APIs. The release moves route data loading, server data handoff and portable cache behavior into explicit opt-in modules. Rendering performance and the 4,608-byte core budget remain release gates.
 
-### Current development baseline
+### Released baseline
 
-The first development stage now includes the opt-in route loader contract. `route` and `layout` loaders receive params, query, an abort signal and parent results. Superseded and disposed loads are canceled, stale results are discarded, and loader failures preserve the last accepted route. The second stage adds a bounded, escaped loader payload for the first client navigation and an adapter-neutral in-memory cache with stale-while-revalidate fallback. These changes are on the development branch and are not part of the published 1.4.0 package.
+The released 1.5.0 includes the opt-in route loader contract. `route` and `layout` loaders receive params, query, an abort signal and parent results. Superseded and disposed loads are canceled, stale results are discarded, and loader failures preserve the last accepted route. The second stage adds a bounded, escaped loader payload for the first client navigation and an adapter-neutral in-memory cache with stale-while-revalidate fallback. These changes are included in the published 1.5.0 package.
 
 ### Phase 1 · Baseline and compatibility
 
-- Refresh the roadmap, mobile checklist and interactive-state examples for the published 1.4.0 baseline.
-- Keep the 1.0.0 through 1.4.0 upgrade matrix, linked and copied installs, both prop modes and all three pinned browser engines.
+- Refresh the roadmap, mobile checklist and interactive-state examples for the published 1.5.0 baseline.
+- Keep the 1.0.0 through 1.5.0 upgrade matrix, linked and copied installs, both prop modes and all three pinned browser engines.
 - Add route disposal, SSR abort, hydration mismatch and long-session memory fixtures before adding new runtime behavior.
 - Keep physical Android Chrome and iOS Safari checks marked pending until real hardware evidence exists.
 
@@ -105,12 +105,12 @@ The first development stage now includes the opt-in route loader contract. `rout
 - Continue evaluating opt-in JSX spread lowering with explicit precedence and ownership rules.
 - Continue improving starter workspace detection, HMR recovery warnings and DevTools ownership and performance inspection.
 
-### v1.5 acceptance gates
+### v1.5 acceptance results
 
 - Core gzip remains at or below 4,608 bytes.
-- Existing v1.4.0 tests, upgrade and rollback fixtures, three-browser checks and retention checks remain green.
+- Existing v1.5.0 tests, upgrade and rollback fixtures, three-browser checks and retention checks remain green.
 - New loader, SSR handoff and cache tests cover cancellation, stale data, disposal and failed refresh.
-- The 1.5 release does not require the unresolved 1.5× native mount research target to be met. Any performance change must include paired samples and a memory result.
+- The 1.5 release records the unresolved 1.5× native mount research target as future performance work. Any performance change must include paired samples and a memory result.
 
 ### Deferred beyond 1.5
 

@@ -1,6 +1,17 @@
 # API reference
 
-Use the runtime and JSX compiler from the same build. This inventory covers [BingoX 1.4.0](release.md), the stable release with the same public names and types as the 1.x API. The 1.3 table below still applies. For 1.2.0 packages, start at [1.2](#new-in-12) and combine its additions with the 1.1 and 1.0 tables. The [starter](getting-started.md) includes the router, store and Vite plugin under `vendor/`. Import those packages by their `@bingox/` names inside the starter. The standalone `bingox` package supplies the runtime entries and styles below. The compiler ships inside the plugin, with no separate compiler install.
+Use the runtime and JSX compiler from the same build. This inventory covers [BingoX 1.5.0](release.md), the stable release with the same public names and types as the 1.x API. The 1.3 table below still applies. For 1.2.0 packages, start at [1.2](#new-in-12) and combine its additions with the 1.1 and 1.0 tables. The [starter](getting-started.md) includes the router, store and Vite plugin under `vendor/`. Import those packages by their `@bingox/` names inside the starter. The standalone `bingox` package supplies the runtime entries and styles below. The compiler ships inside the plugin, with no separate compiler install.
+
+## New in 1.5
+
+BingoX 1.5.0 adds the following stable, opt-in entries. They preserve the existing 1.x runtime surface.
+
+| Module | Runtime names | Type-only names |
+| ------ | ------------- | --------------- |
+| `bingox/transaction` | `transaction` | None |
+| `@bingox/router` | `createRouteCache`, `createRouter`, `layout`, `loadRouteData`, `loaderPayloadScript`, `matchRoute`, `parseLoaderPayload`, `readLoaderPayload`, `route`, `serializeLoaderPayload` | `CacheLoader`, `GuardDecision`, `LayoutDefinition`, `LayoutProps`, `LoaderPayload`, `MatchedLayout`, `RouteCache`, `RouteCacheOptions`, `RouteCacheReadOptions`, `RouteDefinition`, `RouteEntry`, `RouteLoadContext`, `RouteLoader`, `RouteMatch`, `RouteProps`, `RouteTree`, `Router`, `RouterOptions`, `Routes` |
+| `@bingox/store` | `createStore`, `deepSignal`, `mutable`, `reactive`, `readonly`, `reactiveMap`, `reactiveSet`, `toRaw` | `ReactiveMap`, `ReactiveSet` |
+
 
 ## New in 1.3
 
@@ -54,14 +65,6 @@ Call `Price.provide(value, update)` during parent setup. Descendants read with `
 ### Name a binding
 
 For the model above, `bind:units` supplies the `units` and `onUpdateUnits` props. The child requests an update with `emit('update:units', next)`. Ordinary events such as `emit('save', id)` map to `onSave`. Import `emit` and `expose` as named compiler macros and type the public handle with `WithRef<Handle>`. A component ref can be null after disposal. Use `Slot` for named render functions.
-
-## Development additions
-
-The current v1.5 development branch also includes opt-in entries that remain outside the published 1.4.0 compatibility surface until the next stable release.
-
-- `bingox/transaction` exports `transaction`.
-- `@bingox/router` adds `route`, `layout`, loader payload helpers and route cache helpers, together with their loader and cache types.
-- `@bingox/store` adds `readonly`, `toRaw`, `reactiveMap` and `reactiveSet`, together with `ReactiveMap` and `ReactiveSet`.
 
 ## 1.0.0 compatibility surface
 
