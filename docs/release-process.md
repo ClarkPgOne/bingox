@@ -10,7 +10,7 @@ Run `npm run build:delivery` in two independent checkouts of the same revision w
 
 ## Verify mobile input
 
-Run `npm run test:touch` and `npm run test:interactions`. Then follow the [physical keyboard checklist](mobile.md#device-checklist-for-13) and record device-specific evidence separately. Log any untested platform explicitly. A passing automated run cannot confirm physical keyboard behavior.
+Run `npm run test:touch` and `npm run test:interactions`. Then follow the [physical keyboard checklist](mobile.md#device-checklist-for-140) and record device-specific evidence separately. Log any untested platform explicitly. A passing automated run cannot confirm physical keyboard behavior.
 
 ## Review upgrade and rollback instructions
 
