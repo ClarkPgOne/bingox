@@ -25,6 +25,28 @@ export function render(name: string) {
 
 Create request-specific state inside the render callback. Each call disposes its reactive scope on success and failure. The renderer escapes text and attribute values, omits event handlers and refs, and supports fragments, keyed lists, simple bindings and ordinary HTML elements. Place the result in an HTML body context. Use trusted application styles and validate context-sensitive data such as URLs.
 
+## Hand off route loader data
+
+Route loaders can run once during SSR and hand their JSON-safe results to the first client router navigation. Use `loadRouteData` with the same route table and URL that the server renders. Put `loaderPayloadScript` in the HTML response and read it before creating the browser router.
+
+```ts
+// Server entry
+import { loadRouteData, loaderPayloadScript } from '@bingox/router'
+
+const payload = await loadRouteData(routes, request.url, request.signal)
+const dataScript = loaderPayloadScript(payload)
+// Include dataScript inside the document body.
+
+// Browser entry
+import { createRouter, readLoaderPayload } from '@bingox/router'
+
+const router = createRouter(routes, {
+  loaderData: readLoaderPayload(document),
+})
+```
+
+The payload is an inert `application/json` script with a 64 KiB limit. Its contents escape HTML-sensitive characters, validate the route URL and include layout results before the page result. A matching `loaderData` value is consumed only by the initial browser navigation. Later navigations run loaders normally. If the URL or route shape does not match, the router ignores the payload and loads fresh data. Keep private request values out of the payload because it is sent to the browser.
+
 The synchronous renderer rejects deferred children. Both renderers reject raw promise children, SVG, MathML, script and style elements, embedded documents and several other special HTML contexts. Keep browser APIs and browser-only side effects out of server setup.
 
 ## Nest asynchronous server components
@@ -55,7 +77,7 @@ export function productPage(sku: string, signal: AbortSignal) {
 - Components can nest inside other components, fragments and list rows. Loads start in document order. A stream waits for the current section's children before yielding that section. This keeps the output ordered and requires no patch scripts in the browser.
 - The parent scope stays alive until its children finish. Register effects or cleanups in the synchronous view. Use `try` and `finally` for resources in loaders. Request options such as `keyed` carry across loads without sharing a reactive owner between concurrent requests.
 - A failed load or view rejects that render. Aborting skips late data and remaining sibling loads. Pass the signal through to the underlying I/O. Already delivered stream sections remain valid.
-- Keep loaders and server-only imports out of client components. Hydrate a matching synchronous view with the same resolved data. For a noninteractive region, leave the server HTML in place. Avoid exposing private request data to the browser. Raw promises and bare async JSX functions are unsupported. Use the loader and view pair for asynchronous components.
+- Keep loaders and server-only imports out of client components. Hydrate a matching synchronous view with the same resolved data, using the route loader payload when the client router owns the region. For a noninteractive region, leave the server HTML in place. Avoid exposing private request data to the browser. Raw promises and bare async JSX functions are unsupported. Use the loader and view pair for asynchronous components.
 
 ## Render form controls
 

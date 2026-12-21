@@ -95,7 +95,7 @@ See the [changelog](CHANGELOG.md), [API reference](docs/api.md) and [production 
 | --- | --- |
 | Local state | Declare `let count = 0` at the top level of a capitalized component function, then write `count++`. |
 | Automatic mode | Add [`'use bingox'`](docs/automatic.md) to a component to track local data literals, infer simple calculations and reuse keyed rows in `.map()`. |
-| Deep state | Track individual fields with [`reactive`](docs/deep.md) or use `mutable` to subscribe to a whole record. |
+| Deep state | Track individual fields with [`reactive`](docs/deep.md), expose a readonly view with `readonly`, unwrap proxies with `toRaw`, or use `mutable` for a whole record. |
 | Derived values | Import `derived` from `bingox` and write `const total = derived(() => price * quantity)`. |
 | Plain TypeScript | Use `signal(0)`, `computed(() => count.value * 2)` and explicit `.value` reads. |
 | Form controls | Use `bind:value` for immediate input, `bind:checked` for checkboxes and [extended bindings](docs/forms.md) for multiple selection and composition. |
@@ -103,6 +103,8 @@ See the [changelog](CHANGELOG.md), [API reference](docs/api.md) and [production 
 | Routing | Use [nested layouts](docs/router.md#nested-layouts) with relative child routes. Await navigation when a guard can return a promise. |
 | Lists | Reassign the array and supply a unique key with `<For each={items} by={item => item.id}>`. |
 | Host frameworks | [Embed a compiled component](docs/embedding.md) in HTML, React or Vue and update its props in place. |
+| Transactions | Group synchronous writes with [`transaction`](docs/api.md#choosing-an-entry) from `bingox/transaction` and commit once. |
+| Collections | Opt into [`reactiveMap` and `reactiveSet`](docs/deep.md#optional-map-and-set-collections) for key and iteration tracking. |
 | Background work | Use [`scheduleFrames`](docs/frame.md) from `bingox/frame` to split a loop over animation frames. |
 | DOM reads | Call `await nextTick()` after writing state. |
 | Cleanup | Register `onCleanup(fn)` inside components or effects. Call the disposer returned by `mount` to unmount a root. |
@@ -151,7 +153,7 @@ The local starter copies the workspace packages into `vendor/`. Later framework 
 | [runtime-dom](packages/runtime-dom/src/index.ts) | DOM bindings, component mounting, template cloning and keyed lists |
 | [compiler](packages/compiler/src/index.ts) | Babel transforms for state, scope analysis and JSX |
 | [vite-plugin](packages/vite-plugin/src/index.ts) | Vite integration and compiled source inspection |
-| [store](packages/store/src/index.ts) | Field and record subscriptions |
+| [store](packages/store/src/index.ts) | Field, record, readonly and optional collection subscriptions |
 | [router](packages/router/src/index.ts) | [Hash and History routes, nested layouts, async guards and server matching](docs/router.md) |
 | [create-bingox](packages/create-bingox/index.mjs) | Standalone TypeScript and Vite starter |
 | [playground](examples/playground/src/main.tsx) | Interactive examples built with BingoX |

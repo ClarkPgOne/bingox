@@ -79,7 +79,7 @@ await run(async (target, name) => {
             'draft-context',
             'preedit',
           ]
-        : ['deep', 'debug']
+        : ['deep', 'collections', 'debug']
       await build({
         absWorkingDir: dirname(packages),
         entryPoints: modules.map((name) => join(src, name + '.js')),

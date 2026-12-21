@@ -18,6 +18,7 @@ const stable = [
   './forms',
   './frame',
   './server',
+  './transaction',
   './island',
   './hydrate',
   './embed',

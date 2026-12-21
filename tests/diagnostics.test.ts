@@ -94,3 +94,12 @@ it('points to the offending JSX attribute on a separate line', () => {
   )
   expect(diagnostic).toMatchObject({ code: 'BINGO_BINDING', line: 4, column: 4 })
 })
+
+it('keeps an attached diagnostic stable when a toolchain re-reads it', () => {
+  const { error, diagnostic } = fail('const Page = () => <input bind:bad={name}/>')
+  expect(toDiagnostic(error)).toEqual(diagnostic)
+  expect(toDiagnostic(error, 'virtual:page.tsx')).toEqual({
+    ...diagnostic,
+    filename: 'virtual:page.tsx',
+  })
+})

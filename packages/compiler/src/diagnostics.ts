@@ -111,6 +111,9 @@ export function compilerError(path: NodePath, code: Rule) {
 /** Return a JSON-safe report without a stack trace, code frame or source text. */
 export function toDiagnostic(error: unknown, filename?: string): CompilerDiagnostic {
   const failure = error as Failure | null
+  if (failure?.diagnostic) {
+    return { ...failure.diagnostic, ...(filename === undefined ? {} : { filename }) }
+  }
   const parse = failure?.code === 'BABEL_PARSE_ERROR'
   const key =
     failure?.[rule] ??

@@ -2,14 +2,42 @@ import { component, onCleanup, signal, untrack, type Child, type Signal } from '
 import {
   createMatcher,
   localURL,
+  route,
+  layout,
   type MatchedLayout,
   type RouteTree,
   type RouteMatch,
+  type RouteLoader,
 } from './match.js'
+import { parseLoaderPayload, type LoaderPayload } from './data.js'
+export {
+  loadRouteData,
+  loaderPayloadScript,
+  parseLoaderPayload,
+  readLoaderPayload,
+  serializeLoaderPayload,
+  type LoaderPayload,
+} from './data.js'
+
+export {
+  createRouteCache,
+  type CacheLoader,
+  type RouteCache,
+  type RouteCacheOptions,
+  type RouteCacheReadOptions,
+} from './cache.js'
+
 export {
   matchRoute,
+  route,
+  layout,
   type LayoutProps,
   type MatchedLayout,
+  type LayoutDefinition,
+  type RouteDefinition,
+  type RouteEntry,
+  type RouteLoadContext,
+  type RouteLoader,
   type RouteProps,
   type Routes,
   type RouteTree,
@@ -24,6 +52,8 @@ export interface RouterOptions<Decision extends GuardResult = GuardResult> {
   base?: string
   /** Return a local URL to redirect, false to cancel, or true/undefined to continue. */
   beforeEach?: (to: RouteMatch, from: RouteMatch | null, signal: AbortSignal) => Decision
+  /** A serialized or parsed server loader result used for the initial route only. */
+  loaderData?: LoaderPayload | string
 }
 
 type Navigation = boolean | Promise<boolean>
@@ -32,6 +62,12 @@ export interface Router<Result extends Navigation = Navigation> {
   readonly url: string | null
   readonly pending: boolean
   readonly error: unknown
+  /** The latest page loader result, if the active route defines one. */
+  readonly data: unknown
+  /** True while the active navigation is loading route data. */
+  readonly dataPending: boolean
+  /** The latest route data error, if loading failed. */
+  readonly dataError: unknown
   /** Completion of the latest navigation, including browser-initiated transitions. */
   readonly ready: Promise<boolean>
   href(url: string): string
@@ -44,10 +80,12 @@ interface PageSlot {
   page: RouteMatch['page']
   params: RouteMatch['params']
   query: Signal<URLSearchParams>
+  data: Signal<unknown>
 }
 interface LayoutSlot {
   shell: MatchedLayout
   props: Signal<RouteMatch>
+  data: Signal<unknown>
   child: Outlet
 }
 
@@ -58,8 +96,16 @@ function publish(outlet: Outlet, match: RouteMatch, editQuery = false, depth = 0
   const old = outlet.value
   if (!shell) {
     // A field editing this page's URL must not remount its own input.
-    if (editQuery && old && !('shell' in old)) old.query.value = match.query
-    else outlet.value = { page: match.page, params: match.params, query: signal(match.query) }
+    if (editQuery && old && !('shell' in old)) {
+      old.query.value = match.query
+      old.data.value = match.data
+    } else
+      outlet.value = {
+        page: match.page,
+        params: match.params,
+        query: signal(match.query),
+        data: signal(match.data),
+      }
     return
   }
   if (
@@ -71,11 +117,13 @@ function publish(outlet: Outlet, match: RouteMatch, editQuery = false, depth = 0
   ) {
     publish(old.child, match, editQuery, depth + 1)
     old.props.value = match
+    old.shell = shell
+    old.data.value = shell.data
     return
   }
   const child: Outlet = signal(null)
   publish(child, match, false, depth + 1)
-  outlet.value = { shell, props: signal(match), child }
+  outlet.value = { shell, props: signal(match), data: signal(shell.data), child }
 }
 
 function render(outlet: Outlet, active?: () => boolean): () => Child {
@@ -93,6 +141,9 @@ function render(outlet: Outlet, active?: () => boolean): () => Child {
         get query() {
           return slot.props.value.query
         },
+        get data() {
+          return slot.data.value
+        },
         children: render(slot.child, () => outlet.value === slot && (!active || active())),
       })
     }
@@ -103,6 +154,9 @@ function render(outlet: Outlet, active?: () => boolean): () => Child {
           get query() {
             return query.value
           },
+          get data() {
+            return slot.data.value
+          },
         })
       : null
   }
@@ -112,6 +166,82 @@ type Source = 'navigate' | 'browser' | 'query'
 type Target = string | null
 function isPromise(value: GuardResult): value is PromiseLike<GuardDecision> {
   return value != null && typeof (value as PromiseLike<GuardDecision>).then === 'function'
+}
+
+function isThenable<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
+  return value != null && typeof (value as PromiseLike<T>).then === 'function'
+}
+
+const cancelledLoad = Symbol('bingo-router-load-cancelled')
+
+function waitForLoad<T>(
+  result: PromiseLike<T>,
+  abort: AbortSignal,
+): Promise<T | typeof cancelledLoad> {
+  let cancel!: () => void
+  const cancelled = new Promise<typeof cancelledLoad>((resolve) => {
+    cancel = () => resolve(cancelledLoad)
+    abort.addEventListener('abort', cancel, { once: true })
+    if (abort.aborted) cancel()
+  })
+  return Promise.race([Promise.resolve(result), cancelled]).finally(() =>
+    abort.removeEventListener('abort', cancel),
+  )
+}
+
+type LoadStep = { loader: RouteLoader; layout: number | null }
+
+function loadMatch(
+  match: RouteMatch,
+  abort: AbortSignal,
+  active: () => boolean,
+): RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad> {
+  const steps: LoadStep[] = []
+  for (let i = 0; i < match.layouts.length; i++) {
+    const loader = match.layouts[i].load
+    if (loader) steps.push({ loader, layout: i })
+  }
+  if (match.load) steps.push({ loader: match.load, layout: null })
+  if (!steps.length) return match
+
+  const layouts = match.layouts.map((entry) => ({ ...entry }))
+  const begin = { ...match, layouts }
+  const walk = (
+    index: number,
+    current: RouteMatch,
+    parents: unknown[],
+  ): RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad> => {
+    if (!active()) return cancelledLoad
+    const step = steps[index]
+    if (!step) return current
+    const value = step.loader({
+      params: current.params,
+      query: current.query,
+      signal: abort,
+      parent: parents.length ? parents[parents.length - 1] : undefined,
+      parents: parents.slice(),
+    })
+    const next = (
+      result: unknown,
+    ): RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad> => {
+      if (result === cancelledLoad || !active()) return cancelledLoad
+      const nextMatch = { ...current }
+      if (step.layout === null) nextMatch.data = result
+      else nextMatch.layouts[step.layout].data = result
+      return walk(index + 1, nextMatch, [...parents, result])
+    }
+    return isThenable(value) ? waitForLoad(value, abort).then(next) : next(value)
+  }
+  return walk(0, begin, [])
+}
+
+function fromLoaderPayload(match: RouteMatch, payload: LoaderPayload) {
+  if (payload.url !== match.url || payload.layouts.length !== match.layouts.length) return
+  return {
+    ...match,
+    data: payload.data,
+    layouts: match.layouts.map((entry, index) => ({ ...entry, data: payload.layouts[index] })),
+  }
 }
 
 // Race the raw promise before attaching any closures that reference the
@@ -133,7 +263,9 @@ export function createRouter(
 ): Router<boolean>
 export function createRouter(routes: RouteTree, options?: RouterOptions): Router
 export function createRouter(routes: RouteTree, options: RouterOptions = {}): Router {
-  const { mode = 'hash', base = '/', beforeEach } = options
+  const { mode = 'hash', base = '/', beforeEach, loaderData } = options
+  let hydrationData = typeof loaderData === 'string' ? parseLoaderPayload(loaderData) : loaderData
+  let hydrationAttempted = false
   if (mode !== 'hash' && mode !== 'history') throw new Error('BingoX router: unknown mode')
   if (base.includes('?') || (mode === 'hash' && base !== '/')) {
     throw new Error('BingoX router: base requires a history path without a query')
@@ -145,6 +277,9 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   const outlet: Outlet = signal(null)
   const pending = signal(false)
   const error = signal<unknown>(null)
+  const data = signal<unknown>(undefined)
+  const dataPending = signal(false)
+  const dataError = signal<unknown>(null)
   let latest: Promise<boolean>
   let running: AbortController | undefined
   let externalPending: Target = null
@@ -249,13 +384,18 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     old?.abort()
     if (abort.aborted) return false
     pending.value = false
+    dataPending.value = false
     error.value = null
+    dataError.value = null
 
     function finish() {
-      running = undefined
-      externalPending = null
-      provisional = false
-      pending.value = false
+      if (running === controller) {
+        running = undefined
+        externalPending = null
+        provisional = false
+        pending.value = false
+        dataPending.value = false
+      }
     }
     // A hash write changes location before the browser sends hashchange.
     // Don't let an older guard overwrite a newer destination in that gap.
@@ -281,11 +421,12 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       rollback()
       throw reason
     }
-    function accept(destination: Target) {
+    function apply(destination: Target, loaded: RouteMatch | typeof cancelledLoad) {
       if (!currentRequest()) return false
       if (destination === null) {
         rollback()
       } else {
+        if (loaded === cancelledLoad) return false
         if (source === 'query' && previous !== null) {
           // Older query controls write a provisional URL. Newer controls
           // leave the accepted entry intact while authorization is pending.
@@ -299,14 +440,42 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
         } else if (external ? destination !== request : destination !== previous || replace)
           write(destination, replace)
         if (destination !== previous) {
-          const match = resolve(destination)
+          const match = loaded
           const editQuery = source === 'query' && previous?.split('?')[0] === match.path
           untrack(() => publish(outlet, match, editQuery))
           current.value = destination
+          data.value = match.data
         }
       }
       finish()
       return destination !== null
+    }
+    function accept(destination: Target): Navigation {
+      if (!currentRequest()) return false
+      if (destination === null) return apply(destination, cancelledLoad)
+      const match = resolve(destination)
+      const handoff = source === 'browser' && !hydrationAttempted ? hydrationData : undefined
+      if (source === 'browser') {
+        hydrationAttempted = true
+        hydrationData = undefined
+      }
+      const payload = handoff ? fromLoaderPayload(match, handoff) : undefined
+      let loaded: RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad>
+      try {
+        loaded = payload ?? loadMatch(match, abort, currentRequest)
+      } catch (reason) {
+        if (currentRequest()) dataError.value = reason
+        throw reason
+      }
+      if (!isThenable(loaded)) return apply(destination, loaded)
+      dataPending.value = true
+      pending.value = true
+      return loaded
+        .then((value) => apply(destination, value))
+        .catch((reason) => {
+          if (currentRequest()) dataError.value = reason
+          return failed(reason)
+        })
     }
     try {
       if (request === null) {
@@ -435,6 +604,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       running?.abort()
       running = undefined
       pending.value = false
+      dataPending.value = false
     }
   })
   start(read(), true, 'browser')
@@ -459,6 +629,15 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     },
     get error() {
       return error.value
+    },
+    get data() {
+      return data.value
+    },
+    get dataPending() {
+      return dataPending.value
+    },
+    get dataError() {
+      return dataError.value
     },
     href: (url: string) => link(localURL(url)),
     navigate: (url: string, replace = false) => start(localURL(url), replace, 'navigate'),

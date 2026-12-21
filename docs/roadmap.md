@@ -1,39 +1,39 @@
 # BingoX roadmap
 
-The [1.4 candidate](#14-candidate) includes the local 1.3.1 corrections and a repeatable order editor. The [release guide](release.md) covers installation, compatibility and measured performance.
+The [1.4.0 release](#140-release) includes the 1.3.1 fixes and a repeatable order editor. The [release guide](release.md) covers installation, compatibility and measured performance.
 
-| Milestone | Available | Remaining work |
-| --- | --- | --- |
-| 0.1–0.2 | Signals, computed values, cleanup, direct DOM, events, two-way input template slots, [optional dense form layout](form-grid.md), conditional content and keyed lists. | Verify [multiple selection and composition](forms.md) with physical keyboards and extend accessibility checks. |
-| 0.3 | JSX and TSX, local state, automatic array views, searches and explicit signal calculations, [automatic mode](automatic.md), static templates and selected component optimizations. | Extend inference only where semantics and diagnostics are clear. |
-| 0.4 | Vite, a portable TypeScript starter and [hot updates](guide.md#5-hot-updates) that preserve compatible state, focus and selection across local and imported JSX components, including siblings with unique literal keys. | Keyed rows and recursive descendants now use scoped identities. Ambiguous, duplicate or missing keys can prevent restoration. |
-| 0.5 | Runtime size checks, retention tests, [three-engine benchmarks](browser-performance.md) and [mobile touch emulation](mobile.md). | Meet both native timing targets consistently and validate on physical mobile devices. |
-| 0.6 | [Hash and History routing, nested layouts, asynchronous guards, redirects](router.md), store, lazy components and a [working inventory and order demo](../examples/playground/src/admin/Admin.tsx). | Test additional history traversal patterns. The demo uses tab storage. |
-| 0.7 | [Ordered streaming, hydration with opt-in public row keys, implicit table bodies, extended form bindings, nested asynchronous children, deferred activation and opt-in interaction replay](server.md), plus [static page generation](static.md). | Test mixed table sections. Out-of-order streaming patches remain open. |
-| 1.0 | [Nested state tracing](debug.md), an [experimental Chromium DevTools panel with per-connection filters](devtools.md), [HTML, React and Vue integration](embedding.md), [diagnostics and component metadata](diagnostics.md). Recursive JSX optimizations, keyed list reconciliation, nested routing, asynchronous navigation guards, improved hot updates, server interaction replay and [paired performance checks](performance-checks.md). | Expand host and browser coverage, investigate recursive tree setup costs and test WebKit form layout under continuous input. |
-| 1.1 | [Component communication](communication.md), reactive destructuring, typed model pairs and events, nested context, public handles, refs, scoped slots, [context tracing](communication-debug.md), [client error boundaries](errors.md) and [communication metadata](diagnostics.md#communication-metadata). | Extend [upgrade coverage](migration.md) to more applications and repeat the [application checks](application-checks.md) on physical devices. |
-| 1.2 | [Interactive state](interactive-state.md) covers asynchronous actions, number and money bindings, draft restoration and incremental totals. Performance reports include paired timings and same-build controls. | Complete the [physical keyboard checks](mobile.md#physical-validation) on Android Chrome and iOS Safari. Continue monitoring short measurements with same-build controls. |
-| 1.3 | [Form state](forms.md), [scoped draft controls](interactive-state.md), guarded query edits and [starter upgrades](starter-upgrade.md). | Repeat the [release checks](#release-checks) on future builds and complete the device checklist. |
+| Milestone | Available                                                                                                                                                                                                                                                                                                                                                                                                                                    | Remaining work                                                                                                                                                            |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.1–0.2   | Signals, computed values, cleanup, direct DOM, events, two-way input template slots, [optional dense form layout](form-grid.md), conditional content and keyed lists.                                                                                                                                                                                                                                                                        | Verify [multiple selection and composition](forms.md) with physical keyboards and extend accessibility checks.                                                            |
+| 0.3       | JSX and TSX, local state, automatic array views, searches and explicit signal calculations, [automatic mode](automatic.md), static templates and selected component optimizations.                                                                                                                                                                                                                                                           | Extend inference only where semantics and diagnostics are clear.                                                                                                          |
+| 0.4       | Vite, a portable TypeScript starter and [hot updates](guide.md#5-hot-updates) that preserve compatible state, focus and selection across local and imported JSX components, including siblings with unique literal keys.                                                                                                                                                                                                                     | Keyed rows and recursive descendants now use scoped identities. Ambiguous, duplicate or missing keys can prevent restoration.                                             |
+| 0.5       | Runtime size checks, retention tests, [three-engine benchmarks](browser-performance.md) and [mobile touch emulation](mobile.md).                                                                                                                                                                                                                                                                                                             | Meet both native timing targets consistently and validate on physical mobile devices.                                                                                     |
+| 0.6       | [Hash and History routing, nested layouts, asynchronous guards, redirects](router.md), store, lazy components and a [working inventory and order demo](../examples/playground/src/admin/Admin.tsx).                                                                                                                                                                                                                                          | Test additional history traversal patterns. The demo uses tab storage.                                                                                                    |
+| 0.7       | [Ordered streaming, hydration with opt-in public row keys, implicit table bodies, extended form bindings, nested asynchronous children, deferred activation and opt-in interaction replay](server.md), plus [static page generation](static.md).                                                                                                                                                                                             | Test mixed table sections. Out-of-order streaming patches remain open.                                                                                                    |
+| 1.0       | [Nested state tracing](debug.md), an [experimental Chromium DevTools panel with per-connection filters](devtools.md), [HTML, React and Vue integration](embedding.md), [diagnostics and component metadata](diagnostics.md). Recursive JSX optimizations, keyed list reconciliation, nested routing, asynchronous navigation guards, improved hot updates, server interaction replay and [paired performance checks](performance-checks.md). | Expand host and browser coverage, investigate recursive tree setup costs and test WebKit form layout under continuous input.                                              |
+| 1.1       | [Component communication](communication.md), reactive destructuring, typed model pairs and events, nested context, public handles, refs, scoped slots, [context tracing](communication-debug.md), [client error boundaries](errors.md) and [communication metadata](diagnostics.md#communication-metadata).                                                                                                                                  | Extend [upgrade coverage](migration.md) to more applications and repeat the [application checks](application-checks.md) on physical devices.                              |
+| 1.2       | [Interactive state](interactive-state.md) covers asynchronous actions, number and money bindings, draft restoration and incremental totals. Performance reports include paired timings and same-build controls.                                                                                                                                                                                                                              | Complete the [physical keyboard checks](mobile.md#physical-validation) on Android Chrome and iOS Safari. Continue monitoring short measurements with same-build controls. |
+| 1.3       | [Form state](forms.md), [scoped draft controls](interactive-state.md), guarded query edits and [starter upgrades](starter-upgrade.md).                                                                                                                                                                                                                                                                                                       | Repeat the [release checks](#release-checks) on future builds and complete the device checklist.                                                                          |
 
-## 1.4 candidate
+## 1.4.0 release
 
 **Finish an edit safely, even when the form or route changes.** A customer should be able to discard an order draft, start over, edit line items, wait for a server check and navigate back without losing work. Keep the existing synchronous form API and the small core. The [stable release](release.md) uses the existing public API. [1.4.0](https://www.npmjs.com/package/bingox/v/1.4.0) is the current published version.
 
-### Local 1.3.1 corrections
+### 1.3.1 fixes included in 1.4.0
 
-The 1.3.1 fixes included in 1.4.0 address the five 1.3.0 failures below without changing public APIs. Its regression tests also run on the 1.4 branch.
+The 1.3.1 fixes address the five 1.3.0 failures below without changing public APIs. Their regression tests run against the 1.4.0 release baseline.
 
-| Case | Observed behavior | Acceptance test |
-| --- | --- | --- |
-| P0 · [Draft persistence](interactive-state.md#save-or-discard-a-draft) | Edit, discard, type a different note and reload without unmounting. The note reverts to its initial value in both session and local storage. | Preserve subscriptions during discard. The second edit survives reload, the discarded value stays absent and a stale receipt cannot overwrite another tab. Include ordinary reset and reopening as controls. |
-| P0 · [Navigation](router.md#guards-and-redirects) | Two history entries have the same URL. Back during a guarded programmatic navigation lets the old approval truncate Forward. | Abort the superseded guard, resolve the old navigation to `false` and preserve both host states. Cover history and hash modes, delayed hash events and pending query edits. |
+| Case                                                                   | Observed behavior                                                                                                                                               | Acceptance test                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P0 · [Draft persistence](interactive-state.md#save-or-discard-a-draft) | Edit, discard, type a different note and reload without unmounting. The note reverts to its initial value in both session and local storage.                    | Preserve subscriptions during discard. The second edit survives reload, the discarded value stays absent and a stale receipt cannot overwrite another tab. Include ordinary reset and reopening as controls.             |
+| P0 · [Navigation](router.md#guards-and-redirects)                      | Two history entries have the same URL. Back during a guarded programmatic navigation lets the old approval truncate Forward.                                    | Abort the superseded guard, resolve the old navigation to `false` and preserve both host states. Cover history and hash modes, delayed hash events and pending query edits.                                              |
 | P0 · [Upgrade checks](starter-upgrade.md#understand-the-safety-checks) | A linked widget can require exactly 1.2.0 through a regular or optional dependency. The CLI accepts an upgrade that leaves the widget using an invalid runtime. | Resolve the dependency that the widget actually uses. Reject incompatible targets before writing. Keep compatible ranges working. Check both install modes, nested copies, lockfile integrity and `npm ls bingox --all`. |
-| P1 · Workspace detection | With overlapping include, exclude and re-include patterns, the CLI can treat a workspace member as a standalone starter. | Compare membership with npm on real fixture directories. Refuse ambiguous cases. Verify that inspection, preview and blocked application leave every project file unchanged. |
-| P1 · [Dynamic form state](forms.md#track-form-state) | Adding or removing a required field can leave a Save button out of sync with native validity. | Update the rendered validity, errors and disabled state when controls enter, leave or change form ownership. Include external controls and both rendering modes. Avoid page-wide rescans. |
+| P1 · Workspace detection                                               | With overlapping include, exclude and re-include patterns, the CLI can treat a workspace member as a standalone starter.                                        | Compare membership with npm on real fixture directories. Refuse ambiguous cases. Verify that inspection, preview and blocked application leave every project file unchanged.                                             |
+| P1 · [Dynamic form state](forms.md#track-form-state)                   | Adding or removing a required field can leave a Save button out of sync with native validity.                                                                   | Update the rendered validity, errors and disabled state when controls enter, leave or change form ownership. Include external controls and both rendering modes. Avoid page-wide rescans.                                |
 
 ### Stage 1. Protect existing applications
 
-The suite checks all four published releases in both installation modes. The [starter checks](starter-upgrade.md) also recognize the local 1.3.1 vendor snapshot.
+The suite checks all four published releases in both installation modes. The [starter checks](starter-upgrade.md) also recognize the 1.3.1 vendor snapshot included in 1.4.0.
 
 - The upgrade suite pins the public 1.3.0 runtime and starter archives and compiles a typed consumer of `createForm` and `useDraft`. The 1.4.0 patch is the published baseline after registry verification.
 - Prove upgrade, rollback and clean installation for every published stable baseline since 1.0.0. Exercise linked and copied packages, both prop modes, user-modified files and interrupted writes. Keep the [manual migration](migration.md#manual-replacement) available for custom apps.
@@ -57,11 +57,64 @@ Compare one edit in 50 and 1,000 controls with the Stage 1 baseline. Measure mod
 
 ### Stage 4. Qualify the release
 
-GitHub CI, physical keyboard checks and publication remain separate from release verification.
+The 1.4.0 release passed GitHub CI and publication checks. Physical device evidence remains a separate compatibility track.
 
 - Run the packaged editor on Chromium, Firefox and WebKit with client rendering and hydration. Include the [device checklist](mobile.md#physical-validation) for Android Chrome and iOS Safari. Record real device results separately from touch simulation.
 - Keep both core builds within 4,608 gzip bytes. Measure optional entry points separately. Compare all 18 pinned [performance scenarios](performance-checks.md) against 1.3.0 and the latest patch with same-version controls. Investigate conflicting estimates before changing runtime code.
 - Run the [release checks](#release-checks), inspect migration and rollback instructions, then verify CI and both installation archives on the exact release revision. Keep the 1.5× native mount target as a separate research goal.
+
+## 1.5 plan
+
+BingoX 1.5 focuses on application-level data flow while preserving the 1.4.0 runtime, compiler and starter APIs. The release moves route data loading, server data handoff and portable cache behavior into explicit opt-in modules. Rendering performance and the 4,608-byte core budget remain release gates.
+
+### Current development baseline
+
+The first development stage now includes the opt-in route loader contract. `route` and `layout` loaders receive params, query, an abort signal and parent results. Superseded and disposed loads are canceled, stale results are discarded, and loader failures preserve the last accepted route. The second stage adds a bounded, escaped loader payload for the first client navigation and an adapter-neutral in-memory cache with stale-while-revalidate fallback. These changes are on the development branch and are not part of the published 1.4.0 package.
+
+### Phase 1 · Baseline and compatibility
+
+- Refresh the roadmap, mobile checklist and interactive-state examples for the published 1.4.0 baseline.
+- Keep the 1.0.0 through 1.4.0 upgrade matrix, linked and copied installs, both prop modes and all three pinned browser engines.
+- Add route disposal, SSR abort, hydration mismatch and long-session memory fixtures before adding new runtime behavior.
+- Keep physical Android Chrome and iOS Safari checks marked pending until real hardware evidence exists.
+
+### Phase 2 · Route data loading
+
+- Add an opt-in route loader contract with params, query, an AbortSignal, loading state, retry and route-level errors.
+- Cancel superseded loads when navigation changes, a route is disposed or a newer request replaces the same key.
+- Share the loader contract between nested routes, client navigation and server rendering without exposing request-only values to the browser.
+- Test duplicate navigation, stale responses, nested dependencies and recovery after an offline failure.
+
+### Phase 3 · SSR data handoff and portable revalidation
+
+- Serialize approved loader results into a request-scoped hydration payload with escaping and size limits.
+- Reuse that payload during hydration so the first client render does not repeat completed requests.
+- Add an adapter-neutral cache interface with time-based revalidation, stale-while-revalidate behavior, explicit invalidation and stale-content fallback after a failed refresh.
+- Keep cache storage and deployment integration outside the core package. Verify Node and static-host adapters separately.
+
+### Phase 4 · Reactive state semantics
+
+- The optional `bingox/transaction` entry provides nested synchronous transactions, one outer commit, synchronous reads and normal microtask recovery after callback failures. Continue evaluating a root export only if it fits the core budget.
+- `@bingox/store` now provides deeply readonly views through `readonly` and proxy unwrapping through `toRaw`. A readonly view of a reactive source stays connected to source updates, while a view of raw data remains detached.
+- `reactiveMap` and `reactiveSet` are opt-in collection adapters outside the core entry. They track key, membership and iteration reads, reuse wrappers, and release key dependencies after their readers stop.
+
+### Phase 5 · Compiler and tooling
+
+- Automatic mode now infers pure expression-bodied array calculations with simple object and array destructuring, including nested aliases. Defaults, rest elements, computed patterns, blocks and custom calls remain setup-time fallbacks.
+- Compiler failures expose JSON-safe diagnostics through `toDiagnostic`, and the Vite plugin can forward them with `onDiagnostic` before Vite formats the error.
+- Continue evaluating opt-in JSX spread lowering with explicit precedence and ownership rules.
+- Continue improving starter workspace detection, HMR recovery warnings and DevTools ownership and performance inspection.
+
+### v1.5 acceptance gates
+
+- Core gzip remains at or below 4,608 bytes.
+- Existing v1.4.0 tests, upgrade and rollback fixtures, three-browser checks and retention checks remain green.
+- New loader, SSR handoff and cache tests cover cancellation, stale data, disposal and failed refresh.
+- The 1.5 release does not require the unresolved 1.5× native mount research target to be met. Any performance change must include paired samples and a memory result.
+
+### Deferred beyond 1.5
+
+Out-of-order streaming patches, a new renderer, full TypeScript language-service integration, Firefox and WebKit DevTools adapters, and automatic proxying of every built-in collection remain later investigations.
 
 ## 1.3 release scope
 
@@ -71,12 +124,12 @@ GitHub CI, physical keyboard checks and publication remain separate from release
 
 Keep a regression test for each correction. The first three were reproduced with the packaged 1.2.0 starter in Chromium, Firefox and WebKit.
 
-| Priority | Case | Acceptance test |
-| --- | --- | --- |
-| P0 | A debounced limit changes from 10 to 5 while quantity is 9. Enter and `requestSubmit()` can reach the save handler before the quantity becomes invalid. | Settle pending writes and dependent validity for the submitting form before a handler sees values. Test both field orders, number and money, mount and hydration. Invalid submissions make zero calls. A corrected submission makes one. Include button clicks and a second independent form. |
-| P0 | `bind:number` rejects the typed integer `9007199254740992` but accepts it on initial render or external assignment. | Apply the same safe-integer rule on each path, including hydration. Cover positive and negative limits and recovery to valid decimals. |
-| P0 | An asynchronous query guard is pending when the user goes Back. Forward can then show the unapproved query. | Preserve the accepted URL, fragment, host history state and visible field across Back, Forward, rejection, supersession and disposal. Test both hash and history routing. |
-| P1 | Synchronous server rendering can report only the cleanup error when rendering also fails. | Preserve the primary failure consistently with the asynchronous renderer. Run cleanup once and surface a cleanup-only failure. |
+| Priority | Case                                                                                                                                                    | Acceptance test                                                                                                                                                                                                                                                                               |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0       | A debounced limit changes from 10 to 5 while quantity is 9. Enter and `requestSubmit()` can reach the save handler before the quantity becomes invalid. | Settle pending writes and dependent validity for the submitting form before a handler sees values. Test both field orders, number and money, mount and hydration. Invalid submissions make zero calls. A corrected submission makes one. Include button clicks and a second independent form. |
+| P0       | `bind:number` rejects the typed integer `9007199254740992` but accepts it on initial render or external assignment.                                     | Apply the same safe-integer rule on each path, including hydration. Cover positive and negative limits and recovery to valid decimals.                                                                                                                                                        |
+| P0       | An asynchronous query guard is pending when the user goes Back. Forward can then show the unapproved query.                                             | Preserve the accepted URL, fragment, host history state and visible field across Back, Forward, rejection, supersession and disposal. Test both hash and history routing.                                                                                                                     |
+| P1       | Synchronous server rendering can report only the cleanup error when rendering also fails.                                                               | Preserve the primary failure consistently with the asynchronous renderer. Run cleanup once and surface a cleanup-only failure.                                                                                                                                                                |
 
 ### Phase 1. Protect existing applications
 
@@ -114,12 +167,12 @@ Run these checks against the candidate before considering promotion. See the [re
 
 ### P1. Interactive state
 
-| Work | Public API | Acceptance check |
-| --- | --- | --- |
-| 1. Save and cancel | `bingox/async`, button actions | Exercise exclusive, latest, queue and parallel requests. Check duplicate submission, rejection, retry and disposal. A stale response must never overwrite a newer record. |
-| 2. Edit and navigate | `bingox/forms`, `createForm`, numeric and money bindings, codecs, debounce and `queryParam` | Test IME composition, invalid drafts, blur and submit, hydration, hash and history navigation, and rejected guards. A delayed write must stay with its original record. |
-| 3. Restore drafts | `bingox/memory`, `Remember`, `remember` and `useDraft` | Isolate accounts, records and schema versions. Test expiry, corrupt input, unavailable storage and scroll restoration. Keep secrets out of storage and URLs. Avoid adding draft lookups to ordinary signal creation. |
-| 4. Recompute totals | `bingox/compute`, `sumBy`, `countBy`, `avgBy` and `groupBy` | Compare 10,000 rows with a full recomputation after edits, moves, duplicate contributions and removal. Include empty and fractional inputs. Verify removed rows release subscriptions. |
+| Work                 | Public API                                                                                  | Acceptance check                                                                                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Save and cancel   | `bingox/async`, button actions                                                              | Exercise exclusive, latest, queue and parallel requests. Check duplicate submission, rejection, retry and disposal. A stale response must never overwrite a newer record.                                            |
+| 2. Edit and navigate | `bingox/forms`, `createForm`, numeric and money bindings, codecs, debounce and `queryParam` | Test IME composition, invalid drafts, blur and submit, hydration, hash and history navigation, and rejected guards. A delayed write must stay with its original record.                                              |
+| 3. Restore drafts    | `bingox/memory`, `Remember`, `remember` and `useDraft`                                      | Isolate accounts, records and schema versions. Test expiry, corrupt input, unavailable storage and scroll restoration. Keep secrets out of storage and URLs. Avoid adding draft lookups to ordinary signal creation. |
+| 4. Recompute totals  | `bingox/compute`, `sumBy`, `countBy`, `avgBy` and `groupBy`                                 | Compare 10,000 rows with a full recomputation after edits, moves, duplicate contributions and removal. Include empty and fractional inputs. Verify removed rows release subscriptions.                               |
 
 Run `npm run test:interactions` for the editor and navigation checks. The [packaged order editor](../examples/order-editor/Orders.tsx) adds a full order lifecycle to `npm run test:delivery`, including server rendering and hydration in the generated app.
 

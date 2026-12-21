@@ -49,6 +49,23 @@ dispose()
 
 The first output is 10. After the two synchronous changes are batched, the output is 18. Reading `total.value` immediately after invalidation recomputes it. `nextTick()` waits for queued updates. Subscriptions created synchronously in a component are disposed on unmount. Outside a component, use `createRoot` to release them together as shown above.
 
+## Synchronous transactions
+
+`transaction` is an optional entry point because it does not belong in the core root bundle. It groups nested synchronous writes and flushes effects once after the outer callback returns. A thrown callback leaves the scheduled work for the normal microtask drain instead of committing a partial synchronous transaction.
+
+```ts
+import { transaction } from 'bingox/transaction'
+import { signal } from 'bingox'
+
+const first = signal(0)
+const second = signal(0)
+
+transaction(() => {
+  first.value = 1
+  second.value = 2
+})
+```
+
 ## Updating a whole record
 
 If a row displays one computed result or always refreshes as a whole, subscribe to the record. `mutable` keeps the original object. Inside a synchronous `mutate` callback, you can change data at any depth. Each click below notifies only subscribers to this record.
@@ -84,6 +101,37 @@ Run `npm run bench:cache` to compare retained heap after mounting 10,000 subscri
 
 Run `npm run bench:cache -- --fresh` for a second check with a new Node process per sample. This removes carryover from previous trials, including any retained proxy cache capacity. It also includes first-use allocations. Compare builds within the same mode. Results go to `test-results/subscription-cache-fresh.json`.
 
+`readonly` creates a deeply readonly view without changing the source. It accepts either a raw object or a reactive proxy. A view made from a reactive proxy continues to update when the source changes, while writes through the view are ignored. `toRaw` unwraps either kind of proxy and follows nested proxies back to the original object.
+
+```ts
+import { reactive, readonly, toRaw } from '@bingox/store'
+
+const source = reactive({ profile: { name: 'Ada' } })
+const view = readonly(source)
+
+view.profile.name = 'Grace' // ignored
+source.profile.name = 'Grace'
+console.log(view.profile.name, toRaw(view.profile) === toRaw(source.profile))
+```
+
+## Optional Map and Set collections
+
+The default `reactive` proxy keeps native `Map` and `Set` values unchanged. Use the opt-in collection helpers when key, membership and iteration changes should notify effects. They live in `@bingox/store`, outside the core runtime and its size budget.
+
+```ts
+import { effect, nextTick } from 'bingox'
+import { reactiveMap, reactiveSet } from '@bingox/store'
+
+const prices = reactiveMap(new Map([['coffee', 5]]))
+const selected = reactiveSet(new Set<string>())
+effect(() => console.log(prices.get('coffee'), [...selected]))
+prices.set('coffee', 6)
+selected.add('coffee')
+await nextTick()
+```
+
+`get` and `has` subscribe to a key. `size`, iteration and `forEach` subscribe to the collection shape. `set`, `add`, `delete` and `clear` notify the affected key and iteration readers. Object values are wrapped with the same lazy proxy as `reactive`. Callers can keep the original native collection for APIs that require a genuine `Map` or `Set`; the wrapper is intentionally opt-in.
+
 ## Tracking scope and cost
 
 - BingoX wraps plain objects and arrays when a branch is first read. It never traverses the whole tree during proxy creation. Aliases share a proxy and circular references work. A single `WeakMap` entry maps each original object to its proxy. BingoX recognizes the underlying object as needed when you pass a proxy back in or assign it to another field. It adds no fields or symbols to the original data.
@@ -95,4 +143,4 @@ Run `npm run bench:cache -- --fresh` for a second check with a new Node process 
 
 ## Limits
 
-Assign and delete through the proxy. Writing directly to the original object, changing its prototype or calling `Object.defineProperty` bypasses normal notifications. Dates, `Map`, `Set` and ordinary class instances retain their original identities. Replace the containing property to update the view. Non-configurable, non-writable data properties must also return their original values, so branches under frozen objects with those descriptors remain unwrapped.
+Assign and delete through the proxy. Writing directly to the original object, changing its prototype or calling `Object.defineProperty` bypasses normal notifications. Dates, native `Map`, native `Set` and ordinary class instances retain their original identities. Use the opt-in collection helpers above when collection mutations should be reactive. Replace a native value through its containing property to update the view. Non-configurable, non-writable data properties must also return their original values, so branches under frozen objects with those descriptors remain unwrapped. Readonly views follow the same Proxy invariant for those frozen branches.

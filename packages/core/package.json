@@ -47,6 +47,10 @@
       "types": "./dist/server.d.ts",
       "import": "./dist/server.js"
     },
+    "./transaction": {
+      "types": "./dist/transaction.d.ts",
+      "import": "./dist/transaction.js"
+    },
     "./island": {
       "types": "./dist/island.d.ts",
       "import": "./dist/island.js"

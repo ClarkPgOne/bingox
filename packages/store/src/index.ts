@@ -1,6 +1,8 @@
 import { createDependency, signal, type Signal } from 'bingox'
 import { reactive } from './deep.js'
 
+export { reactive, readonly, toRaw } from './deep.js'
+
 /** A flat record with one dependency per field. Replace nested objects instead of mutating them. */
 export function createStore<T extends Record<string, unknown>>(initial: T) {
   const state = {} as T
@@ -23,8 +25,6 @@ export function createStore<T extends Record<string, unknown>>(initial: T) {
   }
   return { state: Object.freeze(state), patch, reset: () => patch(defaults) }
 }
-
-export { reactive }
 
 // The compiler emits this helper only for replaceable object/array literals.
 // Keep replacements observable and preserve the canonical proxy for aliases.
@@ -63,3 +63,5 @@ class MutableRecord<T extends object> {
 export function mutable<T extends object>(data: T) {
   return new MutableRecord(data)
 }
+
+export { reactiveMap, reactiveSet, type ReactiveMap, type ReactiveSet } from './collections.js'

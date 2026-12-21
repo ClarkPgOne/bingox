@@ -1,6 +1,6 @@
 # Interactive state
 
-Use the [1.3.0 starter](getting-started.md#create-an-app) for actions, smart bindings, [form state](forms.md#track-form-state), [draft controls](#save-or-discard-a-draft) and incremental calculations. For an existing app, [preview the upgrade](starter-upgrade.md) before replacing its four local packages.
+Use the [1.4.0 starter](getting-started.md#create-an-app) for actions, smart bindings, [form state](forms.md#track-form-state), [draft controls](#save-or-discard-a-draft) and incremental calculations. For an existing app, [preview the upgrade](starter-upgrade.md) before replacing its four local packages.
 
 In the framework checkout, run `npm run dev` and select **Quote** to edit a print order. Change the poster price to 14.50 and the quantity to 3. The total becomes $58.50. Switch examples and return to restore the draft. **Save in tab** writes a separate snapshot to session storage after a simulated delay.
 

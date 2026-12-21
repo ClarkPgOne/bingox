@@ -37,6 +37,33 @@ export function collection(node: t.Node) {
   return t.isArrayExpression(value) || t.isObjectExpression(value) ? value : undefined
 }
 
+// Return callback bindings only for destructuring that has no defaults, rest
+// elements or computed keys. Such patterns have predictable reads.
+function simplePatternNames(pattern: t.Node): string[] | undefined {
+  if (t.isIdentifier(pattern)) return [pattern.name]
+  if (t.isObjectPattern(pattern)) {
+    const names: string[] = []
+    for (const property of pattern.properties) {
+      if (!t.isObjectProperty(property) || property.computed) return
+      const nested = simplePatternNames(property.value)
+      if (!nested) return
+      names.push(...nested)
+    }
+    return names
+  }
+  if (t.isArrayPattern(pattern)) {
+    const names: string[] = []
+    for (const element of pattern.elements) {
+      if (!element) continue
+      const nested = simplePatternNames(element)
+      if (!nested) return
+      names.push(...nested)
+    }
+    return names
+  }
+  return
+}
+
 // Direct overrides can turn a normally pure array operation into a setup
 // side effect. Do not move those calls into a lazy calculation.
 function methodWrite(ref: NodePath, method: string) {
@@ -218,8 +245,9 @@ export function inferCalculation(
     if (!t.isArrowFunctionExpression(fn) || fn.async || t.isBlockStatement(fn.body)) return false
     const shadowed = new Set(params)
     for (const p of fn.params) {
-      if (!t.isIdentifier(p)) return false
-      shadowed.add(p.name)
+      const names = simplePatternNames(p)
+      if (!names) return false
+      for (const name of names) shadowed.add(name)
     }
     return (!reduce || read(initial, params)) && read(fn.body, shadowed)
   }

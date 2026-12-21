@@ -63,6 +63,7 @@ it('builds a portable app and refuses to overwrite an existing directory', () =>
     'frame',
     'island',
     'server',
+    'transaction',
     'hydrate',
     'embed',
     'debug',
@@ -73,6 +74,7 @@ it('builds a portable app and refuses to overwrite an existing directory', () =>
     expect(existsSync(join(target, 'vendor/core', entry.import))).toBe(true)
   }
   expect(existsSync(join(target, 'vendor/vite-plugin/index.js'))).toBe(true)
+  expect(existsSync(join(target, 'vendor/store/collections.js'))).toBe(true)
   const source = join(target, 'src/main.tsx')
   const original = readFileSync(source, 'utf8')
   expect(original).toContain('count++')

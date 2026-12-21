@@ -245,7 +245,11 @@ it.each([
 })
 
 it('passes the option and located errors through the Vite transform', () => {
-  const plugin = bingo({ automatic: true })
+  const diagnostics: unknown[] = []
+  const plugin = bingo({
+    automatic: true,
+    onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+  })
   const transform = plugin.transform as (src: string, id: string) => { code: string } | null
   expect(transform(sample, '/App.tsx')?.code).toContain('deepSignal')
   expect(transform(sample, '/App.tsx?raw')).toBeNull()
@@ -259,6 +263,9 @@ it('passes the option and located errors through the Vite transform', () => {
     expect.objectContaining({ message: expect.stringMatching(/BINGO_BINDING[\s\S]*writable/) }),
     { line: 2, column: 1 },
   )
+  expect(diagnostics).toEqual([
+    expect.objectContaining({ code: 'BINGO_BINDING', filename: '/App.tsx', line: 2, column: 1 }),
+  ])
 })
 
 it('tracks filtered, projected and short-circuit reads through edits and replacements', async () => {
@@ -319,7 +326,6 @@ it('keeps side effects, unknown receivers and shadowed array methods out of calc
     const fake = other.map(x => x)
     const computed = rows['map'](x => x)
     const provided = rows.map(x => x, context)
-    const destructured = rows.find(({ x }) => x)
     const asyncValue = rows.map(async x => x)
     const inBlock = rows.every(x => { return x })
     const sorted = rows.sort((a,b) => a - b)
@@ -423,4 +429,22 @@ it('limits new array inference to safe receivers and read-only arguments', () =>
       `function App(){'use bingox';const list=[1];list[key]=custom;const x=list.at(0);return <i>{x}</i>}`,
     ).code,
   ).not.toContain('_bg_computed')
+})
+
+it('infers safe object and array destructuring in pure callbacks', () => {
+  const { code } = compile(`
+    function View(){
+      'use bingox'
+      const rows = [{ price: 2, meta: { tax: 1 } }]
+      const points = [[3]]
+      const arrayValue = points.map(([value]) => value * 2)
+      const doubled = rows.map(({ price }) => price * 2)
+      const taxed = rows.map(({ meta: { tax: rate } }) => rate + 1)
+      const first = rows.find(({ price }) => price > 0)
+      const blocked = rows.map(({ price = fallback }) => price)
+      return <p>{arrayValue[0]}:{doubled[0]}:{taxed[0]}:{first?.price}:{blocked[0]}</p>
+    }
+  `)
+  expect(code.match(/_bg_computed\(/g)).toHaveLength(4)
+  expect(code).toContain('const blocked = rows.map')
 })

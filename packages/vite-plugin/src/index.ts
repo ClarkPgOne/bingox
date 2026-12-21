@@ -4,6 +4,14 @@ import type { Plugin } from 'vite'
 import { compile, toDiagnostic } from '@bingox/compiler'
 import { hotId, hotSource } from './hot.js'
 
+interface PluginDiagnostic {
+  code: string
+  message: string
+  hint: string
+  filename: string
+  line?: number
+  column?: number
+}
 function draftFilename(root: string, filename: string) {
   if (!root || /^\/@(?:id|fs)\//.test(filename)) return filename
   const paths = /^[a-z]:\//i.test(root) || root.startsWith('//') ? win32 : posix
@@ -26,6 +34,8 @@ export default function bingo(
     server?: boolean
     hydrate?: boolean | ((filename: string) => boolean)
     debug?: boolean | ((filename: string) => boolean)
+    /** Receive a structured compiler error before Vite formats it. */
+    onDiagnostic?: (diagnostic: PluginDiagnostic) => void
   } = {},
 ): Plugin {
   let hot = false
@@ -84,6 +94,7 @@ export default function bingo(
           )
       } catch (error) {
         const d = toDiagnostic(error, filename)
+        options.onDiagnostic?.(d)
         this.error(
           { message: '[' + d.code + '] ' + d.message + '\n' + d.hint },
           d.line === undefined ? undefined : { line: d.line, column: d.column ?? 0 },

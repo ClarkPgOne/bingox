@@ -88,6 +88,92 @@ function App() {
 - Layout props expose the current page's parameters and query using getters. Read `props.params` and `props.query` inside JSX or a reactive calculation to follow child and query changes. For a snapshot, assign a property directly during setup. The v1.1 compiler supports [live destructured props](communication.md#live-props-and-defaults). The child outlet itself can be destructured. Leave it as a child expression so it can react to navigation.
 - Each router compiles its table at creation. Avoid mutating the table afterwards. Give parameters distinct, nonempty names across each full path and define each full page path only once. Duplicate paths and circular tables throw during setup.
 
+## Route loaders
+
+Use `route` and `layout` when a page needs request-aware data. A loader receives decoded `params`, the current `query`, an `AbortSignal`, and the results from outer layout loaders. Loaders run from the outermost layout to the page. The router cancels a superseded or disposed load and never publishes its result.
+
+```tsx
+import { createRouter, layout, route, type RouteTree } from '@bingox/router'
+
+const routes: RouteTree = {
+  '/teams/:team': layout(
+    ({ data, children }) => (
+      <section>
+        <h1>{(data as { name: string }).name}</h1>
+        {children}
+      </section>
+    ),
+    {
+      members: route(
+        ({ data }) => <MemberList members={data as Member[]} />,
+        async ({ params, signal, parent }) => {
+          const team = parent as { id: string }
+          const response = await fetch(`/api/teams/${team.id}/members`, { signal })
+          return response.json()
+        },
+      ),
+    },
+    async ({ params, signal }) => {
+      const response = await fetch(`/api/teams/${params.team}`, { signal })
+      return response.json()
+    },
+  ),
+}
+
+const router = createRouter(routes)
+router.dataPending // reactive loading state for the active page
+router.dataError // latest loader failure, if any
+router.data // latest page loader result
+```
+
+`layout` exposes its own loader result as `props.data`, while a page receives its result as `props.data`. A page loader can read the nearest layout value through `parent` and all outer values through `parents`. Loader failures reject the navigation, preserve the previously accepted URL and page, and are available as `router.dataError`. Keep authentication and request-only secrets in the loader or server adapter.
+
+## SSR data handoff
+
+Resolve route loaders on the server with `loadRouteData`, emit the result as an inert JSON script, and pass the parsed payload to the first client router. The client reuses the payload only when its URL and layout count match, so hydration does not repeat completed requests. The serializer escapes HTML-sensitive characters and rejects payloads larger than 64 KiB.
+
+```ts
+import {
+  createRouter,
+  loadRouteData,
+  loaderPayloadScript,
+  readLoaderPayload,
+} from '@bingox/router'
+
+const payload = await loadRouteData(routes, request.url, request.signal)
+const html = loaderPayloadScript(payload)
+
+// In the browser after the server HTML is mounted
+const router = createRouter(routes, { loaderData: readLoaderPayload(document) })
+```
+
+A mismatched or absent payload falls back to the normal client loaders. A disposed or superseded loader remains cancelable. Keep the payload request-scoped and exclude secrets or user data that the browser should not receive.
+
+## Cache route data
+
+`createRouteCache` provides an adapter-neutral in-memory cache for loader results and basic incremental static regeneration. It keeps the cache outside the core runtime, so a server adapter can add persistence or deployment invalidation without changing the browser bundle.
+
+```ts
+import { createRouteCache } from '@bingox/router'
+
+const cache = createRouteCache({ maxAge: 30_000, staleWhileRevalidate: 60_000 })
+
+export async function loadCatalog(signal: AbortSignal) {
+  const key = 'catalog:current'
+  return cache.get(key, async () => {
+    const response = await fetch('/api/catalog', { signal })
+    if (!response.ok) throw new Error('Catalog unavailable')
+    return response.json()
+  })
+}
+
+cache.invalidate('catalog:current')
+await cache.revalidate('catalog:current', () => fetch('/api/catalog').then((response) => response.json()))
+```
+
+A fresh value is returned immediately. During the stale-while-revalidate window, `get` returns the previous value and starts one background refresh. A failed refresh keeps the last good value available and extends its stale fallback window. `revalidate` always starts a refresh unless the same key is already loading. `invalidate` and `clear` discard late results from requests they supersede. The cache is process-local and has no persistence, cross-request sharing, or distributed invalidation by itself.
+Call `invalidate` after a mutation and `clear` when a deployment or tenant boundary changes. Cache keys must include every parameter that affects the result. The cache does not serialize data into SSR HTML. Pair it with a request-scoped server cache before sharing data between users.
+
 ## Editing query parameters
 
 Use [`queryParam`](interactive-state.md#input-bindings-and-query-parameters) with the same `mode` as your router. The 1.2 starter introduced this binding. For 1.1, read `props.query` and navigate with the desired query string.

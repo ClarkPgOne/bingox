@@ -1,25 +1,63 @@
 import type { Child, Component } from 'bingox'
 
-export type RouteProps = { params: Record<string, string>; query: URLSearchParams }
-export type Routes = Record<string, Component<RouteProps>>
+export type RouteLoadContext = {
+  params: Record<string, string>
+  query: URLSearchParams
+  signal: AbortSignal
+  /** The nearest parent loader result, if one exists. */
+  parent: unknown
+  /** All ancestor loader results, ordered from the outer layout inward. */
+  parents: readonly unknown[]
+}
+export type RouteLoader<T = unknown> = (context: RouteLoadContext) => T | PromiseLike<T>
+export type RouteProps = { params: Record<string, string>; query: URLSearchParams; data?: unknown }
+export type Routes = Record<string, RouteEntry>
 export interface LayoutProps extends RouteProps {
   /** A reactive outlet. Render once inside the layout. */
   children: () => Child
 }
+export interface RouteDefinition {
+  component: Component<RouteProps>
+  load?: RouteLoader
+}
+export interface LayoutDefinition {
+  layout: Component<LayoutProps>
+  children: RouteTree
+  load?: RouteLoader
+}
+export type RouteEntry = Component<RouteProps> | RouteDefinition | LayoutDefinition
 export interface RouteTree {
-  [path: string]: Component<RouteProps> | { layout: Component<LayoutProps>; children: RouteTree }
+  [path: string]: RouteEntry
 }
 export interface MatchedLayout {
   pattern: string
   path: string
   layout: Component<LayoutProps>
+  load?: RouteLoader
+  data?: unknown
 }
 export interface RouteMatch extends RouteProps {
   url: string
   path: string
   pattern: string | null
   page: Component<RouteProps> | undefined
+  load?: RouteLoader
+  data?: unknown
   layouts: readonly MatchedLayout[]
+}
+
+/** Define a page with an optional request-aware loader. */
+export function route(component: Component<RouteProps>, load?: RouteLoader): RouteDefinition {
+  return { component, load }
+}
+
+/** Define a nested layout with an optional request-aware loader. */
+export function layout(
+  shell: Component<LayoutProps>,
+  children: RouteTree,
+  load?: RouteLoader,
+): LayoutDefinition {
+  return { layout: shell, children, load }
 }
 
 // Resolve dot segments before adding the deployment prefix. Avoid hrefs that can
@@ -39,8 +77,17 @@ type Route = {
   parts: string[]
   layouts: Layout[]
   page: Component<RouteProps>
+  load?: RouteLoader
 }
 const partsOf = (path: string) => (path === '/' ? [] : path.slice(1).split('/'))
+
+function isLayoutDefinition(value: RouteEntry): value is LayoutDefinition {
+  return typeof value === 'object' && value !== null && 'layout' in value
+}
+
+function isRouteDefinition(value: RouteEntry): value is RouteDefinition {
+  return typeof value === 'object' && value !== null && 'component' in value
+}
 
 function capture(parts: string[], segments: string[]) {
   const params: Record<string, string> = Object.create(null)
@@ -88,27 +135,41 @@ export function createMatcher(routes: RouteTree) {
         if (new Set(names).size !== names.length)
           throw new Error('BingoX router: duplicate route parameter in ' + path)
       }
-      if (typeof value === 'function') {
+      const page =
+        typeof value === 'function' ? value : isRouteDefinition(value) ? value.component : null
+      if (typeof page === 'function') {
         if (key === '*') {
           fallback.push({
             pattern: parent ? parent + '/*' : '*',
             parts: partsOf(parent || '/'),
             layouts,
-            page: value,
+            page,
+            load: isRouteDefinition(value) ? value.load : undefined,
           })
           continue
         }
         if (pages.has(path)) throw new Error('BingoX router: duplicate route ' + path)
-        const record = { pattern: path, parts: partsOf(path), layouts, page: value }
+        const record = {
+          pattern: path,
+          parts: partsOf(path),
+          layouts,
+          page,
+          load: isRouteDefinition(value) ? value.load : undefined,
+        }
         pages.set(path, record)
         if (record.parts.some((p) => p.startsWith(':'))) dynamic.push(record)
       } else {
-        if (key === '*' || !value || typeof value.layout !== 'function')
+        if (key === '*' || !isLayoutDefinition(value) || typeof value.layout !== 'function')
           throw new Error('BingoX router: expected a page or layout for ' + path)
         const prefix = path.replace(/\/$/, '')
         visit(value.children, prefix, [
           ...layouts,
-          { layout: value.layout, pattern: prefix || '/', depth: partsOf(prefix || '/').length },
+          {
+            layout: value.layout,
+            load: value.load,
+            pattern: prefix || '/',
+            depth: partsOf(prefix || '/').length,
+          },
         ])
       }
     }
@@ -128,10 +189,12 @@ export function createMatcher(routes: RouteTree) {
       params,
       query,
       page: record?.page,
+      load: record?.load,
       layouts:
-        record?.layouts.map(({ pattern, layout, depth }) => ({
+        record?.layouts.map(({ pattern, layout, load, depth }) => ({
           pattern,
           layout,
+          load,
           path: '/' + segments.slice(0, depth).join('/'),
         })) ?? [],
     })

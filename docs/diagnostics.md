@@ -28,31 +28,47 @@ Every `CompilerDiagnostic` has a string `code`, a short `message`, a suggested `
 
 The original compiler error retains its Babel code, message, stack and source frame. Its `diagnostic` property holds the structured report. Serialize the report alone to omit the stack and frame from logs. The compiler does not apply suggested edits or perform TypeScript type checking.
 
+## Vite plugin integration
+
+The Vite plugin can forward the same JSON-safe report to an editor, build dashboard or test reporter before it formats the error for Vite. The callback runs only when a JSX or TSX transform fails. The original transform error still reaches Vite after the callback returns.
+
+```ts
+import bingo from '@bingox/vite-plugin'
+
+const plugin = bingo({
+  onDiagnostic(report) {
+    console.error(`${report.filename}:${report.line ?? 1}:${(report.column ?? 0) + 1}`, report.code)
+  },
+})
+```
+
+Keep the callback side effect free and use `report.code` for filtering. The callback receives the source filename used by Vite, while direct compiler calls can override the filename passed to `toDiagnostic`.
+
 ## Codes
 
-| Code | Suggested repair |
-| --- | --- |
-| `BINGO_FORM_BINDING` | Use one [extended form binding](forms.md) on a compatible control without a competing value. |
-| `BINGO_COMPONENT_BINDING` | Bind a writable target to one model name and remove competing props or update listeners. |
-| `BINGO_PROP_BINDING` | Treat props as read-only. Emit an update or use a writable signal. |
-| `BINGO_CONTEXT_READ` | Declare a read as `const value = Token.use()` and request updates with `Token.useSetter()` when the provider grants them. |
-| `BINGO_COMMUNICATION` | Call `emit` or `expose` in a component with zero or one props parameter. |
-| `BINGO_EXPOSE` | Expose one handle directly in the component setup body. |
-| `BINGO_ACTION` | Supply an [action handle](interactive-state.md#run-an-action) in braces on a button. Remove competing `onClick` and `aria-busy` attributes. |
-| `BINGO_STATE_MACRO` | Use a component-level `let` for `remember` or `queryParam` and a `const` for [aggregates](interactive-state.md#incremental-calculations) with a collection and selector. |
-| `BINGO_PASSWORD_STATE` | Keep a password in a separate local `let` outside remembered or URL state. |
-| `BINGO_BINDING` | Use `bind:value` or `bind:checked` with a component-local `let` or a writable property. |
-| `BINGO_DERIVED_BINDING` | Bind the input to writable source state or display the derived value with `value={total}`. |
-| `BINGO_DERIVED_WRITE` | Change the inputs of the calculation instead of assigning to its result. |
-| `BINGO_DESTRUCTURE` | Destructure into temporary names, then assign to reactive variables individually. |
-| `BINGO_SPREAD` | Replace JSX spread attributes with explicit attributes. |
-| `BINGO_ATTRIBUTE` | Supply a value for an empty attribute expression. |
-| `BINGO_EVENT` | Pass a callback in braces to a camelCase event such as `onClick`. |
-| `BINGO_REF` | Pass a callback such as `ref={captureNode}`. |
-| `BINGO_TAG` | Use a supported tag or component name. |
-| `BINGO_CHILD` | Render child expressions in braces without a JSX spread. |
-| `BINGO_SYNTAX` | Check the parser location, matching JSX tags and delimiters. |
-| `BINGO_COMPILE` | Inspect the underlying compiler error and plugin configuration. |
+| Code                      | Suggested repair                                                                                                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `BINGO_FORM_BINDING`      | Use one [extended form binding](forms.md) on a compatible control without a competing value.                                                                             |
+| `BINGO_COMPONENT_BINDING` | Bind a writable target to one model name and remove competing props or update listeners.                                                                                 |
+| `BINGO_PROP_BINDING`      | Treat props as read-only. Emit an update or use a writable signal.                                                                                                       |
+| `BINGO_CONTEXT_READ`      | Declare a read as `const value = Token.use()` and request updates with `Token.useSetter()` when the provider grants them.                                                |
+| `BINGO_COMMUNICATION`     | Call `emit` or `expose` in a component with zero or one props parameter.                                                                                                 |
+| `BINGO_EXPOSE`            | Expose one handle directly in the component setup body.                                                                                                                  |
+| `BINGO_ACTION`            | Supply an [action handle](interactive-state.md#run-an-action) in braces on a button. Remove competing `onClick` and `aria-busy` attributes.                              |
+| `BINGO_STATE_MACRO`       | Use a component-level `let` for `remember` or `queryParam` and a `const` for [aggregates](interactive-state.md#incremental-calculations) with a collection and selector. |
+| `BINGO_PASSWORD_STATE`    | Keep a password in a separate local `let` outside remembered or URL state.                                                                                               |
+| `BINGO_BINDING`           | Use `bind:value` or `bind:checked` with a component-local `let` or a writable property.                                                                                  |
+| `BINGO_DERIVED_BINDING`   | Bind the input to writable source state or display the derived value with `value={total}`.                                                                               |
+| `BINGO_DERIVED_WRITE`     | Change the inputs of the calculation instead of assigning to its result.                                                                                                 |
+| `BINGO_DESTRUCTURE`       | Destructure into temporary names, then assign to reactive variables individually.                                                                                        |
+| `BINGO_SPREAD`            | Replace JSX spread attributes with explicit attributes.                                                                                                                  |
+| `BINGO_ATTRIBUTE`         | Supply a value for an empty attribute expression.                                                                                                                        |
+| `BINGO_EVENT`             | Pass a callback in braces to a camelCase event such as `onClick`.                                                                                                        |
+| `BINGO_REF`               | Pass a callback such as `ref={captureNode}`.                                                                                                                             |
+| `BINGO_TAG`               | Use a supported tag or component name.                                                                                                                                   |
+| `BINGO_CHILD`             | Render child expressions in braces without a JSX spread.                                                                                                                 |
+| `BINGO_SYNTAX`            | Check the parser location, matching JSX tags and delimiters.                                                                                                             |
+| `BINGO_COMPILE`           | Inspect the underlying compiler error and plugin configuration.                                                                                                          |
 
 These codes cover compilation. A runtime exception from a component, a failed request or an asynchronous effect is outside this API.
 
