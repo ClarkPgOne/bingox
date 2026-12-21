@@ -111,6 +111,11 @@ it('builds the large application starter with the expected module layout', () =>
     expect(existsSync(join(target, 'src', directory))).toBe(true)
   }
   expect(existsSync(join(target, 'large'))).toBe(false)
+  const versions = ['core', 'router', 'store', 'vite-plugin'].map(
+    (name) =>
+      JSON.parse(readFileSync(join(target, 'vendor', name, 'package.json'), 'utf8')).version,
+  )
+  expect(new Set(versions).size).toBe(1)
   // Link the generated vendor snapshot and locked workspace tools. The npm
   // archive install is covered by test:npm, while this unit test stays offline
   // even when the runner has an empty npm cache.
@@ -124,10 +129,16 @@ it('builds the large application starter with the expected module layout', () =>
   ]) {
     cpSync(join(target, 'vendor', source), join(modules, name), { recursive: true })
   }
-  for (const name of ['vite', 'typescript', '@babel', '@types']) {
+  const tools = {
+    vite: 'node_modules/vite',
+    typescript: 'node_modules/typescript',
+    '@babel': 'packages/compiler/node_modules/@babel',
+    '@types': 'node_modules/@types',
+  }
+  for (const [name, source] of Object.entries(tools)) {
     const destination = join(modules, name)
     mkdirSync(join(destination, '..'), { recursive: true })
-    symlinkSync(resolve('node_modules', name), destination, 'dir')
+    symlinkSync(resolve(source), destination, 'dir')
   }
   const built = spawnSync('npm', ['run', 'build'], { cwd: target, encoding: 'utf8' })
   expect(built.status, built.stdout + built.stderr).toBe(0)

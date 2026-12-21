@@ -31,9 +31,12 @@ const archives = baseline || resolve('dist/development/npm', version)
 // Tables list additions newest first. A published baseline must still have
 // exactly its original entries, values and types, even after promotion.
 const consumers = baseline ? consumersThrough(version) : Object.values(baselines)
-const tables = marked
+const allTables = marked
   .lexer(readFileSync('docs/api.md', 'utf8'))
   .filter((t) => t.type === 'table' && t.header[0].text === 'Module')
+// The 1.6 table documents the development surface before promotion. Keep it
+// out of the historical inventory until package.json moves to 1.6.
+const tables = json('package.json').version.startsWith('1.5.') ? allTables.slice(1) : allTables
 // Count distinct API surfaces. 1.4 retains the 1.3 inventory, so its
 // tarballs must still match every name and type in the same four tables.
 function surface(version) {
@@ -60,6 +63,26 @@ for (const table of tables.slice(-count)) {
 // compatibility tables until the first stable release that contains them.
 if (!baseline) {
   const candidate = {
+    'bingox/server': {
+      values: [
+        'asyncComponent',
+        'component',
+        'computed',
+        'defer',
+        'element',
+        'fragment',
+        'listBlock',
+        'renderToStream',
+        'renderToString',
+        'renderToStringAsync',
+        'signal',
+      ],
+      types: ['RenderErrorContext', 'RenderErrorHandler', 'RenderOptions', 'StreamSection'],
+    },
+    'bingox/hydrate': {
+      values: ['component', 'computed', 'element', 'fragment', 'hydrate', 'listBlock', 'signal'],
+      types: ['HydrationMismatch', 'HydrationOptions', 'RenderErrorContext', 'RenderErrorHandler'],
+    },
     'bingox/transaction': { values: ['transaction'], types: [] },
     '@bingox/router': {
       values: [
@@ -86,6 +109,8 @@ if (!baseline) {
         'RouteCacheReadOptions',
         'RouteDefinition',
         'RouteEntry',
+        'RouteErrorProps',
+        'RouteErrorView',
         'RouteLoadContext',
         'RouteLoader',
         'RouteMatch',

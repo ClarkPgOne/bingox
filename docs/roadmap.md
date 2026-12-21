@@ -123,11 +123,15 @@ BingoX 1.6 focuses on framework foundations for large applications. The release 
 - Allow route cache policies and preload hooks to be configured per route.
 - Cancel obsolete preloads and make failed preloads retryable.
 
+The first phase is implemented on `codex/dev`. It keeps explicit preload hooks and does not infer dynamic imports from route declarations.
+
 ### Phase 2 · Error isolation and recovery
 
 - Add route and module error boundaries with retry and local recovery.
 - Preserve accepted route state after a failed loader or asynchronous component.
 - Keep SSR and hydration failures observable with structured error context.
+
+The second phase is implemented on `codex/dev`. Loader failures can render a route-local recovery view and retry the failed navigation. Lazy module failures expose a retry callback, while server rendering and hydration report structured error context without changing thrown-error semantics.
 
 ### Phase 3 · Stable plugin contracts
 

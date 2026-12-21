@@ -206,3 +206,33 @@ it('shares a lazy retry after rejection and keeps a loaded view across remounts'
     cached()
   }
 })
+
+it('retries a failed lazy import from its current error view', async () => {
+  const host = document.createElement('main')
+  const failure = new Error('offline')
+  let attempts = 0
+  let retry!: () => void
+  const Async = lazy(
+    async () => {
+      if (++attempts === 1) throw failure
+      return { default: () => <b>ready</b> }
+    },
+    {
+      fallback: () => 'loading',
+      error: (reason, again) => {
+        retry = again
+        return <button onClick={again}>{String(reason)}</button>
+      },
+    },
+  )
+  const stop = mount(() => <Async />, host)
+  try {
+    await vi.waitFor(() => expect(host.textContent).toBe('Error: offline'))
+    expect(retry).toBeTypeOf('function')
+    host.querySelector('button')!.click()
+    await vi.waitFor(() => expect(host.textContent).toBe('ready'))
+    expect(attempts).toBe(2)
+  } finally {
+    stop()
+  }
+})

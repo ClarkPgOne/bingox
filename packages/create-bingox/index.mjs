@@ -88,6 +88,7 @@ await run(async (target, name, template) => {
             'row-key',
             'readonly-context',
             'draft-context',
+            'error-context',
             'preedit',
           ]
         : ['deep', 'collections', 'debug']

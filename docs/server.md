@@ -19,7 +19,11 @@ Pass `{ server: true, hydrate: true }` to the Vite plugin for an app with separa
 import { renderToString } from 'bingox/server'
 
 export function render(name: string) {
-  return renderToString(() => <main><h1>{name}</h1></main>)
+  return renderToString(() => (
+    <main>
+      <h1>{name}</h1>
+    </main>
+  ))
 }
 ```
 
@@ -63,12 +67,21 @@ const Stock = asyncComponent(
     if (!response.ok) throw new Error('Stock unavailable')
     return response.text()
   },
-  (count, props) => <strong>{props.sku} has {count} units</strong>,
+  (count, props) => (
+    <strong>
+      {props.sku} has {count} units
+    </strong>
+  ),
 )
 
 export function productPage(sku: string, signal: AbortSignal) {
   return renderToStringAsync(
-    () => <main><h1>Inventory</h1><Stock sku={sku} /></main>,
+    () => (
+      <main>
+        <h1>Inventory</h1>
+        <Stock sku={sku} />
+      </main>
+    ),
     { signal, keyed: true },
   )
 }
@@ -150,6 +163,17 @@ export default function activate(host: Element) {
 ```
 
 `hydrate(view, host, options)` accepts a host element or selector and returns an idempotent disposer. Mount and hydration share container ownership. Disposing a root removes its listeners, subscriptions and content. A later root can take over the container.
+
+Use `onError` when the application needs structured telemetry for server or hydration failures. The callback receives `{ phase, kind, error, target, difference }`. Server rendering reports `phase: 'server'` with `kind: 'render'` or `kind: 'cleanup'`. Hydration reports `phase: 'hydrate'` with `kind: 'render'` for a thrown view and `kind: 'mismatch'` for each structural repair. A mismatch has no thrown `error`; inspect its `difference` or keep using `onMismatch` for repair-specific handling. Observer exceptions are ignored so the original rendering failure remains the thrown error.
+
+```ts
+const html = renderToString(() => <Page />, {
+  onError: ({ phase, kind, error }) => logger.warn('BingoX render failure', { phase, kind, error }),
+})
+const stop = hydrate(() => <Page />, '#app', {
+  onError: ({ kind, difference }) => reportHydration({ kind, difference }),
+})
+```
 
 - Matching HTML elements are reused in document order. The runtime can split a merged text node, attach dynamic bindings, update attributes, insert missing elements and remove unexpected content. The optional callback reports structural and text repairs with `kind`, `parent`, `actual` and an optional `expected`. Normal attribute updates do not trigger it.
 - An edited two-way text field, textarea or checkbox seeds its binding from the live control. A matching field keeps its focus and selection. A replaced control starts fresh. Use stable IDs, names and ordinary input types. Changes to these fields between server output and activation prevent draft reuse, including when they come from reactive expressions. File inputs cannot use `bind:value`.

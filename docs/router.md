@@ -144,6 +144,35 @@ router.data // latest page loader result
 
 `layout` exposes its own loader result as `props.data`, while a page receives its result as `props.data`. A page loader can read the nearest layout value through `parent` and all outer values through `parents`. Loader failures reject the navigation, preserve the previously accepted URL and page, and are available as `router.dataError`. Keep authentication and request-only secrets in the loader or server adapter.
 
+### Loader error views and retry
+
+Use the `error` option on `route` or `layout` to render a local recovery view when its loader fails. The nearest matching layout error view wins over a page-independent `errorView` supplied to `createRouter`. The failed URL is kept in the error props while the last accepted page and browser history remain unchanged.
+
+```tsx
+const reports = route(
+  ({ data }) => <ReportTable value={data} />,
+  ({ signal }) => fetch('/api/reports', { signal }).then((response) => response.json()),
+  {
+    error: ({ error, retry }) => (
+      <aside role="alert">
+        <p>{String(error)}</p>
+        <button onClick={() => void retry()}>Try again</button>
+      </aside>
+    ),
+  },
+)
+
+const router = createRouter(routes, {
+  errorView: ({ error, retry }) => (
+    <p role="alert">
+      {String(error)} <button onClick={() => void retry()}>Retry</button>
+    </p>
+  ),
+})
+```
+
+`retry` starts a fresh guarded navigation for the failed URL and resolves to the same boolean result as `navigate`. A newer navigation or disposal invalidates the callback. Without an error view, the existing behavior is preserved: `navigate` rejects, `router.dataError` is set and the previous page stays mounted.
+
 ## SSR data handoff
 
 Resolve route loaders on the server with `loadRouteData`, emit the result as an inert JSON script, and pass the parsed payload to the first client router. The client reuses the payload only when its URL and layout count match, so hydration does not repeat completed requests. The serializer escapes HTML-sensitive characters and rejects payloads larger than 64 KiB.

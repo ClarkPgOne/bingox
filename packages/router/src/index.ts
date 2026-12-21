@@ -10,6 +10,8 @@ import {
   type RouteLoader,
   type RoutePreload,
   type RouteOptions,
+  type RouteErrorProps,
+  type RouteErrorView,
 } from './match.js'
 import { parseLoaderPayload, type LoaderPayload } from './data.js'
 export {
@@ -42,6 +44,8 @@ export {
   type RouteLoader,
   type RoutePreload,
   type RouteOptions,
+  type RouteErrorProps,
+  type RouteErrorView,
   type RouteProps,
   type Routes,
   type RouteTree,
@@ -58,6 +62,8 @@ export interface RouterOptions<Decision extends GuardResult = GuardResult> {
   beforeEach?: (to: RouteMatch, from: RouteMatch | null, signal: AbortSignal) => Decision
   /** A serialized or parsed server loader result used for the initial route only. */
   loaderData?: LoaderPayload | string
+  /** Fallback for route loader failures when a route does not define its own error view. */
+  errorView?: RouteErrorView
 }
 
 type Navigation = boolean | Promise<boolean>
@@ -93,6 +99,13 @@ interface LayoutSlot {
   props: Signal<RouteMatch>
   data: Signal<unknown>
   child: Outlet
+}
+
+type RouteFailure = {
+  error: unknown
+  match: RouteMatch
+  view: RouteErrorView
+  retry: () => Promise<boolean>
 }
 
 // Update only the first changed outlet. Mounted ancestors keep their scopes and
@@ -269,7 +282,7 @@ export function createRouter(
 ): Router<boolean>
 export function createRouter(routes: RouteTree, options?: RouterOptions): Router
 export function createRouter(routes: RouteTree, options: RouterOptions = {}): Router {
-  const { mode = 'hash', base = '/', beforeEach, loaderData } = options
+  const { mode = 'hash', base = '/', beforeEach, loaderData, errorView } = options
   let hydrationData = typeof loaderData === 'string' ? parseLoaderPayload(loaderData) : loaderData
   let hydrationAttempted = false
   if (mode !== 'hash' && mode !== 'history') throw new Error('BingoX router: unknown mode')
@@ -286,6 +299,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   const data = signal<unknown>(undefined)
   const dataPending = signal(false)
   const dataError = signal<unknown>(null)
+  const routeFailure = signal<RouteFailure | null>(null)
   let latest: Promise<boolean>
   let running: AbortController | undefined
   let externalPending: Target = null
@@ -295,6 +309,14 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   let evaluating = false
   let disposed = false
   const preloads = new Map<string, Promise<boolean>>()
+
+  function failureView(match: RouteMatch) {
+    if (match.error) return match.error
+    for (let index = match.layouts.length - 1; index >= 0; index--) {
+      if (match.layouts[index].error) return match.layouts[index].error
+    }
+    return errorView
+  }
 
   function read() {
     let path: string
@@ -394,6 +416,9 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     dataPending.value = false
     error.value = null
     dataError.value = null
+    // A new navigation dismisses a previous route error immediately. The
+    // accepted page remains mounted until the new route succeeds.
+    routeFailure.value = null
 
     function finish() {
       if (running === controller) {
@@ -434,6 +459,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
         rollback()
       } else {
         if (loaded === cancelledLoad) return false
+        routeFailure.value = null
         if (source === 'query' && previous !== null) {
           // Older query controls write a provisional URL. Newer controls
           // leave the accepted entry intact while authorization is pending.
@@ -467,11 +493,34 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
         hydrationData = undefined
       }
       const payload = handoff ? fromLoaderPayload(match, handoff) : undefined
+      const reportFailure = (reason: unknown) => {
+        const view = failureView(match)
+        if (!view || !currentRequest()) return
+        let failure!: RouteFailure
+        failure = {
+          error: reason,
+          match,
+          view,
+          retry: () => {
+            if (disposed || routeFailure.value !== failure) return Promise.resolve(false)
+            routeFailure.value = null
+            try {
+              return Promise.resolve(start(match.url, true, 'navigate'))
+            } catch (retryError) {
+              return Promise.reject(retryError)
+            }
+          },
+        }
+        routeFailure.value = failure
+      }
       let loaded: RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad>
       try {
         loaded = payload ?? loadMatch(match, abort, currentRequest)
       } catch (reason) {
-        if (currentRequest()) dataError.value = reason
+        if (currentRequest()) {
+          dataError.value = reason
+          reportFailure(reason)
+        }
         throw reason
       }
       if (!isThenable(loaded)) return apply(destination, loaded)
@@ -480,7 +529,10 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       return loaded
         .then((value) => apply(destination, value))
         .catch((reason) => {
-          if (currentRequest()) dataError.value = reason
+          if (currentRequest()) {
+            dataError.value = reason
+            reportFailure(reason)
+          }
           return failed(reason)
         })
     }
@@ -646,6 +698,18 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     window.addEventListener('bingox:query', sync)
     if (beforeEach) window.addEventListener('bingox:query-intent', intent)
   }
+  const routeView = render(outlet)
+  const viewWithErrors = () => {
+    const failure = routeFailure.value
+    if (!failure) return routeView()
+    return component(failure.view, {
+      error: failure.error,
+      retry: failure.retry,
+      params: failure.match.params,
+      query: failure.match.query,
+      data: failure.match.data,
+    })
+  }
   return {
     get path() {
       return current.value?.split('?')[0] ?? ''
@@ -674,6 +738,6 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     href: (url: string) => link(localURL(url)),
     navigate: (url: string, replace = false) => start(localURL(url), replace, 'navigate'),
     preload,
-    View: () => render(outlet),
+    View: () => viewWithErrors,
   }
 }

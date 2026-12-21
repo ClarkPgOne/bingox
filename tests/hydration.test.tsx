@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { effect, mount, nextTick, onCleanup, For, signal } from 'bingox'
-import { hydrate, type HydrationMismatch } from 'bingox/hydrate'
+import { hydrate, element as hydrateElement, type HydrationMismatch } from 'bingox/hydrate'
 import { element, listBlock, renderToString } from 'bingox/server'
 import { compile } from '@bingox/compiler'
 import bingo from '@bingox/vite-plugin'
@@ -1066,4 +1066,41 @@ it('rejects scalar multiple select bindings during hydration', () => {
       hostWith(''),
     ),
   ).toThrow(/multiple selects/)
+})
+
+it('reports structured hydration mismatches and render failures', () => {
+  const host = hostWith('<span>server</span>')
+  const mismatch = vi.fn()
+  const errors: Array<{ phase: string; kind: string; difference?: unknown; error?: unknown }> = []
+  const dispose = hydrate(() => hydrateElement('div', null, ['client']), host, {
+    onMismatch: mismatch,
+    onError: (context) => errors.push(context),
+  })
+  expect(mismatch).toHaveBeenCalled()
+  expect(errors).toHaveLength(mismatch.mock.calls.length)
+  expect(errors[0].phase).toBe('hydrate')
+  expect(errors[0].kind).toBe('mismatch')
+  expect(errors[0].difference).toBe(mismatch.mock.calls[0][0])
+  expect(errors[0].error).toBeUndefined()
+  dispose()
+
+  const failure = new Error('hydrate context')
+  const failed = hostWith('')
+  const reported = vi.fn()
+  expect(() =>
+    hydrate(
+      () => {
+        throw failure
+      },
+      failed,
+      { onError: reported },
+    ),
+  ).toThrow(failure)
+  expect(reported).toHaveBeenCalledOnce()
+  expect(reported.mock.calls[0][0]).toMatchObject({
+    phase: 'hydrate',
+    kind: 'render',
+    target: failed,
+    error: failure,
+  })
 })

@@ -1,10 +1,14 @@
 import { createRoot, For, scopeContext, untrack } from './index.js'
 import { listStart, listEnd, rowStart, rowEnd, rowKey } from './row-key.js'
+import { reportRenderError, type RenderErrorHandler } from './error-context.js'
 export { signal, computed } from './index.js'
+export type { RenderErrorContext, RenderErrorHandler } from './error-context.js'
 
 export interface RenderOptions {
   /** Write public row keys into HTML comments for matching during hydration. */
   keyed?: boolean
+  /** Observe rendering and cleanup failures without changing the thrown error. */
+  onError?: RenderErrorHandler
 }
 
 let keyed = false
@@ -23,7 +27,7 @@ type Selection = { value: string; matched: boolean } | Set<string>
 // carrying it through fragments and lists without replaying user expressions.
 type Snapshot = string | ((selection?: Selection) => string)
 type Body = Snapshot | PendingBody
-type Request = { keyed: boolean; signal?: AbortSignal }
+type Request = { keyed: boolean; signal?: AbortSignal; onError?: RenderErrorHandler }
 
 // Delay only the affected subtree. The synchronous renderer never starts a loader.
 class PendingBody {
@@ -140,13 +144,19 @@ export function renderToString(view: () => unknown, options?: RenderOptions): st
     }
   }, true)
   try {
-    if ('error' in task) throw task.error
+    if ('error' in task) {
+      reportRenderError(options?.onError, { phase: 'server', kind: 'render', error: task.error })
+      throw task.error
+    }
     return task.html
   } finally {
     try {
       task.release()
     } catch (error) {
-      if (!('error' in task)) throw error
+      if (!('error' in task)) {
+        reportRenderError(options?.onError, { phase: 'server', kind: 'cleanup', error })
+        throw error
+      }
     }
   }
 }
@@ -164,18 +174,33 @@ async function renderSection(view: View, request: Request): Promise<Snapshot> {
   // Keep the parent scope alive through all nested loads and views. Cleanup can
   // reject an otherwise successful render, never a previously failed one.
   let completed = false
+  let reported = false
+  const report = (kind: 'render' | 'cleanup', error: unknown) => {
+    if (reported) return
+    reported = true
+    reportRenderError(request.onError, { phase: 'server', kind, error })
+  }
   try {
-    if ('error' in task) throw task.error
+    if ('error' in task) {
+      report('render', task.error)
+      throw task.error
+    }
     request.signal?.throwIfAborted()
     const result = task.body instanceof PendingBody ? await task.body.resolve(request) : task.body
     request.signal?.throwIfAborted()
     completed = true
     return result
+  } catch (error) {
+    report('render', error)
+    throw error
   } finally {
     try {
       task.release()
     } catch (error) {
-      if (completed) throw error
+      if (completed) {
+        report('cleanup', error)
+        throw error
+      }
     }
   }
 }
@@ -185,10 +210,19 @@ export async function renderToStringAsync(
   view: View,
   options?: RenderOptions & { signal?: AbortSignal },
 ): Promise<string> {
-  const request = { keyed: options?.keyed === true, signal: options?.signal }
+  const request = {
+    keyed: options?.keyed === true,
+    signal: options?.signal,
+    onError: options?.onError,
+  }
   const body = await renderSection(view, request)
   request.signal?.throwIfAborted()
-  return output(body)
+  try {
+    return output(body)
+  } catch (error) {
+    reportRenderError(options?.onError, { phase: 'server', kind: 'render', error })
+    throw error
+  }
 }
 
 type View = () => unknown
@@ -255,25 +289,42 @@ export async function* renderToStream(
   let failed = false
   try {
     while (true) {
-      const step = await waitFor(signal, () => source.next())
-      signal?.throwIfAborted()
-      if (step.done) {
-        done = true
-        return
+      let reported = false
+      const onError = options?.onError
+        ? (context: Parameters<RenderErrorHandler>[0]) => {
+            reported = true
+            reportRenderError(options.onError, context)
+          }
+        : undefined
+      try {
+        const step = await waitFor(signal, () => source.next())
+        signal?.throwIfAborted()
+        if (step.done) {
+          done = true
+          return
+        }
+        const section = step.value
+        const view =
+          typeof section === 'function'
+            ? section
+            : await waitFor(signal, () =>
+                section instanceof DeferredSection ? section.resolve(signal) : section,
+              )
+        signal?.throwIfAborted()
+        if (typeof view !== 'function')
+          throw new TypeError('BingoX: a stream section must resolve to a synchronous view')
+        const chunk = await renderToStringAsync(view, {
+          keyed: options?.keyed,
+          signal,
+          onError,
+        })
+        signal?.throwIfAborted()
+        yield chunk
+      } catch (error) {
+        if (!reported)
+          reportRenderError(options?.onError, { phase: 'server', kind: 'render', error })
+        throw error
       }
-      const section = step.value
-      const view =
-        typeof section === 'function'
-          ? section
-          : await waitFor(signal, () =>
-              section instanceof DeferredSection ? section.resolve(signal) : section,
-            )
-      signal?.throwIfAborted()
-      if (typeof view !== 'function')
-        throw new TypeError('BingoX: a stream section must resolve to a synchronous view')
-      const chunk = await renderToStringAsync(view, { keyed: options?.keyed, signal })
-      signal?.throwIfAborted()
-      yield chunk
     }
   } catch (error) {
     failed = true

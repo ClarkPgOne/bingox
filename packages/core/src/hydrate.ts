@@ -20,8 +20,10 @@ import {
 import { preedit } from './preedit.js'
 import { formElement } from './forms.js'
 import { listStart, listEnd, rowStart, rowEnd, rowKey } from './row-key.js'
+import { reportRenderError, type RenderErrorHandler } from './error-context.js'
 
 export { signal, computed } from './index.js'
+export type { RenderErrorContext, RenderErrorHandler } from './error-context.js'
 
 export interface HydrationMismatch {
   kind: 'element' | 'text' | 'extra' | 'list'
@@ -32,6 +34,8 @@ export interface HydrationMismatch {
 
 export interface HydrationOptions {
   onMismatch?: (difference: HydrationMismatch) => void
+  /** Observe hydration and cleanup failures without replacing the thrown error. */
+  onError?: RenderErrorHandler
   /** Require row markers. If missing, never adopt fields by row position. */
   keyed?: boolean
 }
@@ -663,7 +667,11 @@ export function hydrate(
   options: HydrationOptions = {},
 ) {
   const host = typeof target === 'string' ? document.querySelector(target) : target
-  if (!host) throw new Error('BingoX: hydration target not found: ' + target)
+  if (!host) {
+    const error = new Error('BingoX: hydration target not found: ' + target)
+    reportRenderError(options.onError, { phase: 'hydrate', kind: 'render', error })
+    throw error
+  }
   return mount(() => {
     const previous = collecting
     collecting = true
@@ -671,12 +679,26 @@ export function hydrate(
       const report = options.onMismatch
       const position = new Position(
         host,
-        report ? (diff) => untrack(report, diff) : undefined,
+        report || options.onError
+          ? (diff) => {
+              if (options.onError)
+                reportRenderError(options.onError, {
+                  phase: 'hydrate',
+                  kind: 'mismatch',
+                  target: host,
+                  difference: diff,
+                })
+              if (report) untrack(report, diff)
+            }
+          : undefined,
         options.keyed,
       )
       consume(position, view())
       position.finish()
       return host
+    } catch (error) {
+      reportRenderError(options.onError, { phase: 'hydrate', kind: 'render', target: host, error })
+      throw error
     } finally {
       collecting = previous
     }

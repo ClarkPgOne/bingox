@@ -12,8 +12,15 @@ export type RouteLoadContext = {
 export type RouteLoader<T = unknown> = (context: RouteLoadContext) => T | PromiseLike<T>
 /** Load route code or other static resources without mounting the route. */
 export type RoutePreload = () => unknown | PromiseLike<unknown>
+/** Render a recoverable route failure without replacing the accepted page. */
+export type RouteErrorView = Component<RouteErrorProps>
+export interface RouteErrorProps extends RouteProps {
+  error: unknown
+  retry: () => Promise<boolean>
+}
 export interface RouteOptions {
   preload?: RoutePreload
+  error?: RouteErrorView
 }
 export type RouteProps = { params: Record<string, string>; query: URLSearchParams; data?: unknown }
 export type Routes = Record<string, RouteEntry>
@@ -25,12 +32,14 @@ export interface RouteDefinition {
   component: Component<RouteProps>
   load?: RouteLoader
   preload?: RoutePreload
+  error?: RouteErrorView
 }
 export interface LayoutDefinition {
   layout: Component<LayoutProps>
   children: RouteTree
   load?: RouteLoader
   preload?: RoutePreload
+  error?: RouteErrorView
 }
 export type RouteEntry = Component<RouteProps> | RouteDefinition | LayoutDefinition
 export interface RouteTree {
@@ -42,6 +51,7 @@ export interface MatchedLayout {
   layout: Component<LayoutProps>
   load?: RouteLoader
   preload?: RoutePreload
+  error?: RouteErrorView
   data?: unknown
 }
 export interface RouteMatch extends RouteProps {
@@ -51,6 +61,7 @@ export interface RouteMatch extends RouteProps {
   page: Component<RouteProps> | undefined
   load?: RouteLoader
   preload?: RoutePreload
+  error?: RouteErrorView
   data?: unknown
   layouts: readonly MatchedLayout[]
 }
@@ -61,7 +72,7 @@ export function route(
   load?: RouteLoader,
   options?: RouteOptions,
 ): RouteDefinition {
-  return { component, load, preload: options?.preload }
+  return { component, load, preload: options?.preload, error: options?.error }
 }
 
 /** Define a nested layout with an optional request-aware loader. */
@@ -71,7 +82,7 @@ export function layout(
   load?: RouteLoader,
   options?: RouteOptions,
 ): LayoutDefinition {
-  return { layout: shell, children, load, preload: options?.preload }
+  return { layout: shell, children, load, preload: options?.preload, error: options?.error }
 }
 
 // Resolve dot segments before adding the deployment prefix. Avoid hrefs that can
@@ -93,6 +104,7 @@ type Route = {
   page: Component<RouteProps>
   load?: RouteLoader
   preload?: RoutePreload
+  error?: RouteErrorView
 }
 const partsOf = (path: string) => (path === '/' ? [] : path.slice(1).split('/'))
 
@@ -161,6 +173,7 @@ export function createMatcher(routes: RouteTree) {
             page,
             load: isRouteDefinition(value) ? value.load : undefined,
             preload: isRouteDefinition(value) ? value.preload : undefined,
+            error: isRouteDefinition(value) ? value.error : undefined,
           })
           continue
         }
@@ -172,6 +185,7 @@ export function createMatcher(routes: RouteTree) {
           page,
           load: isRouteDefinition(value) ? value.load : undefined,
           preload: isRouteDefinition(value) ? value.preload : undefined,
+          error: isRouteDefinition(value) ? value.error : undefined,
         }
         pages.set(path, record)
         if (record.parts.some((p) => p.startsWith(':'))) dynamic.push(record)
@@ -185,6 +199,7 @@ export function createMatcher(routes: RouteTree) {
             layout: value.layout,
             load: value.load,
             preload: value.preload,
+            error: value.error,
             pattern: prefix || '/',
             depth: partsOf(prefix || '/').length,
           },
@@ -209,12 +224,14 @@ export function createMatcher(routes: RouteTree) {
       page: record?.page,
       load: record?.load,
       preload: record?.preload,
+      error: record?.error,
       layouts:
-        record?.layouts.map(({ pattern, layout, load, preload, depth }) => ({
+        record?.layouts.map(({ pattern, layout, load, preload, error, depth }) => ({
           pattern,
           layout,
           load,
           preload,
+          error,
           path: '/' + segments.slice(0, depth).join('/'),
         })) ?? [],
     })

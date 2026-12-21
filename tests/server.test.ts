@@ -405,3 +405,32 @@ it.each([1, 2, 3])(
     expect(thrown).toBe(primary)
   },
 )
+
+it('reports structured server render and cleanup contexts without changing failures', () => {
+  const events: Array<{ phase: string; kind: string; error?: unknown }> = []
+  const primary = new Error('render context')
+  expect(() =>
+    renderToString(
+      () => {
+        throw primary
+      },
+      { onError: (context) => events.push(context) },
+    ),
+  ).toThrow(primary)
+  expect(events).toHaveLength(1)
+  expect(events[0]).toMatchObject({ phase: 'server', kind: 'render', error: primary })
+
+  const cleanup = new Error('cleanup context')
+  expect(() =>
+    renderToString(
+      () => {
+        onCleanup(() => {
+          throw cleanup
+        })
+        return 'ok'
+      },
+      { onError: (context) => events.push(context) },
+    ),
+  ).toThrow(cleanup)
+  expect(events[1]).toMatchObject({ phase: 'server', kind: 'cleanup', error: cleanup })
+})
