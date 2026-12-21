@@ -357,6 +357,23 @@ it.each(['explicit', 'implicit'])(
   },
 )
 
+it('commits a mobile composition when compositionend has no trailing input event', async () => {
+  const note = signal('saved')
+  const host = document.createElement('div')
+  const stop = mount(() => <input bind:value={note.value} debounce={0} />, host)
+  const field = host.querySelector('input')!
+  field.focus()
+  field.dispatchEvent(new CompositionEvent('compositionstart', { data: '' }))
+  field.value = 'kana'
+  field.dispatchEvent(new InputEvent('input', { isComposing: true, data: 'kana' }))
+  expect(note.value).toBe('saved')
+  field.dispatchEvent(new CompositionEvent('compositionend', { data: 'kana' }))
+  await nextTick()
+  expect(note.value).toBe('kana')
+  expect(field.value).toBe('kana')
+  stop()
+})
+
 it('keeps formatted money valid when compositionend triggers blur before the input echo', () => {
   vi.useFakeTimers()
   const cents = signal(250)

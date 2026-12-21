@@ -27,7 +27,7 @@
     "test:hot": "npm run build:lib && node scripts/hot-smoke.mjs",
     "test:grid": "npm run build && node scripts/grid-smoke.mjs",
     "bench:form-grid": "npm run build:lib && node scripts/form-grid.mjs",
-    "test:touch": "npm run build && node scripts/touch-smoke.mjs",
+    "test:touch": "npm run build && node scripts/touch-smoke.mjs && node scripts/mobile-compat-smoke.mjs",
     "test:frames": "npm run build:lib && node scripts/frame-smoke.mjs",
     "test:regressions": "npm run build:lib && node scripts/regressions.mjs",
     "test:browser": "npm run build && node scripts/browser.mjs",
@@ -100,7 +100,8 @@
     "build:delivery": "npm run build:lib && npm run pack:release && node scripts/site.mjs --delivery && npm run build:editor && node scripts/delivery.mjs",
     "test:delivery": "npm run build:delivery && node scripts/test-release.mjs --build-app && node scripts/site-smoke.mjs && node scripts/editor-test.mjs && node scripts/static-smoke.mjs --all && node scripts/forms-smoke.mjs && node scripts/interaction-smoke.mjs && node scripts/form-state-smoke.mjs && node scripts/ime-smoke.mjs && npm run test:router && npm run test:hot && npm run test:server",
     "verify:v1.1": "node scripts/verify-browsers.mjs --v1.1",
-    "verify:v1": "node scripts/verify-browsers.mjs --v1 && node scripts/verify-tree.mjs --v1 && node scripts/verify-list-v1.mjs"
+    "verify:v1": "node scripts/verify-browsers.mjs --v1 && node scripts/verify-tree.mjs --v1 && node scripts/verify-list-v1.mjs",
+    "test:mobile": "npm run build:lib && node scripts/mobile-compat-smoke.mjs"
   },
   "devDependencies": {
     "@babel/core": "7.29.7",
