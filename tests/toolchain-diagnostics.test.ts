@@ -136,7 +136,7 @@ it('isolates observer failures from compiler output and diagnostics', () => {
 })
 
 it('runs lifecycle hooks in order with frozen contexts and build errors', () => {
-  const events: Array<{ kind: string; context: Record<string, unknown> }> = []
+  const events: Array<{ kind: string; context: unknown }> = []
   const plugin = bingo({
     expectedApiVersion: BINGO_PLUGIN_API_VERSION,
     onStart(context) {
@@ -198,5 +198,5 @@ it('fails fast on an incompatible API and isolates lifecycle observers', () => {
   })
   configure(plugin)
   expect(() => (plugin.buildStart as () => void)()).not.toThrow()
-  expect(() => (plugin.buildEnd as () => void)(undefined)).not.toThrow()
+  expect(() => (plugin.buildEnd as (error?: Error) => void)(undefined)).not.toThrow()
 })
