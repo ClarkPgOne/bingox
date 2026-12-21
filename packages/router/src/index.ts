@@ -8,6 +8,8 @@ import {
   type RouteTree,
   type RouteMatch,
   type RouteLoader,
+  type RoutePreload,
+  type RouteOptions,
 } from './match.js'
 import { parseLoaderPayload, type LoaderPayload } from './data.js'
 export {
@@ -38,6 +40,8 @@ export {
   type RouteEntry,
   type RouteLoadContext,
   type RouteLoader,
+  type RoutePreload,
+  type RouteOptions,
   type RouteProps,
   type Routes,
   type RouteTree,
@@ -72,6 +76,8 @@ export interface Router<Result extends Navigation = Navigation> {
   readonly ready: Promise<boolean>
   href(url: string): string
   navigate(url: string, replace?: boolean): Result
+  /** Preload route metadata and code without changing the current location. */
+  preload(url: string): Promise<boolean>
   View(): () => Child
 }
 
@@ -288,6 +294,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   let sequence = 0
   let evaluating = false
   let disposed = false
+  const preloads = new Map<string, Promise<boolean>>()
 
   function read() {
     let path: string
@@ -521,6 +528,31 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     return result
   }
 
+  function preload(url: string): Promise<boolean> {
+    if (disposed) return Promise.resolve(false)
+    const request = localURL(url)
+    const match = resolve(request)
+    if (!match.page) return Promise.resolve(false)
+    const existing = preloads.get(request)
+    if (existing) return existing
+    const jobs = [
+      ...match.layouts.map((entry) => entry.preload).filter((load): load is RoutePreload => !!load),
+      match.preload,
+    ]
+      .filter((load): load is RoutePreload => !!load)
+      .map((load) => Promise.resolve().then(load))
+    if (!jobs.length) return Promise.resolve(true)
+    let task!: Promise<boolean>
+    task = Promise.all(jobs)
+      .then(() => true)
+      .catch((reason) => {
+        if (preloads.get(request) === task) preloads.delete(request)
+        throw reason
+      })
+    preloads.set(request, task)
+    return task
+  }
+
   // A guarded field owns the draft, not the browser entry. Merge successive
   // fields on the same pending destination until the newest guard settles.
   function intent(change: Event) {
@@ -641,6 +673,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     },
     href: (url: string) => link(localURL(url)),
     navigate: (url: string, replace = false) => start(localURL(url), replace, 'navigate'),
+    preload,
     View: () => render(outlet),
   }
 }

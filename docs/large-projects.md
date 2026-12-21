@@ -1,0 +1,52 @@
+# Large application starter
+
+The `large` starter provides a framework-oriented layout for applications that grow across routes, features and shared services. It contains BingoX runtime packages and a Vite compiler configuration. It does not include a UI component library.
+
+## Create the starter
+
+From a BingoX v1.6 checkout, run the CLI with the `large` template:
+
+```sh
+node packages/create-bingox/index.mjs my-app --template large
+cd my-app
+npm install
+npm run dev
+```
+
+When the v1.6 package is published, the equivalent npm command is:
+
+```sh
+npm create bingox@1.6.0 my-app -- --template large
+```
+
+The default command keeps generating the small single-file starter:
+
+```sh
+npm create bingox my-app
+```
+
+## Directory layout
+
+```text
+src/
+├── app/                 application shells and providers
+├── routes/              route modules and route views
+├── features/            business capabilities grouped by feature
+├── components/          local reusable components
+├── services/            network and platform integrations
+├── stores/              shared reactive state
+└── shared/              framework-neutral helpers and constants
+```
+
+`src/main.tsx` mounts `app/App.tsx`. The generated app keeps the runtime, router, store and Vite plugin in `vendor/`, with matching versions and local file dependencies. Each application can later split route modules through the Vite build configuration without changing the framework runtime.
+
+## Project rules
+
+- Keep feature state close to the feature that owns it.
+- Put cross-feature state in `stores/` and stateless helpers in `shared/`.
+- Keep network and browser APIs behind `services/`.
+- Import route data and view components from `routes/` instead of reaching across feature internals.
+- Keep all four `vendor/` packages on one BingoX version.
+- Run `npm run build` and `npm run typecheck` before a release.
+
+The starter is an architectural baseline. Add application-specific authentication, error reporting, access control and observability at the app boundary.

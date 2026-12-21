@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, writeFile, readFile, readdir, cp } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, readdir, cp, rm } from 'node:fs/promises'
 import { run } from './destination.mjs'
 import { resolve, join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,13 +20,24 @@ const entries = Object.keys(coreManifest.exports)
 const manifest = (dir, data) =>
   writeFile(join(dir, 'package.json'), JSON.stringify(data, null, 2) + '\n')
 
-await run(async (target, name) => {
+await run(async (target, name, template) => {
   await cp(join(here, 'template'), target, { recursive: true })
+  if (template === 'large') {
+    await cp(join(target, 'large'), target, { recursive: true, force: true })
+    await rm(join(target, 'large'), { recursive: true, force: true })
+  } else if (name !== 'template') {
+    await rm(join(target, 'large'), { recursive: true, force: true })
+  }
   await manifest(target, {
     name,
     private: true,
     type: 'module',
-    scripts: { dev: 'vite', build: 'tsc --noEmit && vite build', preview: 'vite preview' },
+    scripts: {
+      dev: 'vite',
+      build: 'tsc --noEmit && vite build',
+      typecheck: 'tsc --noEmit',
+      preview: 'vite preview',
+    },
     dependencies: {
       bingox: 'file:vendor/core',
       '@bingox/router': 'file:vendor/router',

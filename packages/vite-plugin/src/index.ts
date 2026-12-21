@@ -4,13 +4,63 @@ import type { Plugin } from 'vite'
 import { compile, toDiagnostic } from '@bingox/compiler'
 import { hotId, hotSource } from './hot.js'
 
-interface PluginDiagnostic {
-  code: string
-  message: string
-  hint: string
-  filename: string
-  line?: number
-  column?: number
+/** Stable major version for the Vite plugin extension surface. */
+export const BINGO_PLUGIN_API_VERSION = 1 as const
+
+export interface BingoPluginDiagnostic {
+  readonly code: string
+  readonly message: string
+  readonly hint: string
+  readonly filename: string
+  readonly line?: number
+  readonly column?: number
+}
+
+/** Context shared by transform and diagnostic hooks. */
+export interface BingoPluginContext {
+  readonly id: string
+  readonly filename: string
+  readonly query: string
+  readonly moduleName: string
+  readonly projectRoot: string
+  readonly command: 'serve' | 'build'
+  readonly mode: string
+  readonly ssr: boolean
+  readonly compiled: boolean
+}
+
+/** Read-only information about one successful JSX or TSX transform. */
+export interface BingoTransformInfo extends BingoPluginContext {
+  readonly source: string
+  readonly code: string
+  readonly map: unknown
+}
+
+/** Callback invoked after a matching source module has compiled successfully. */
+export type BingoCompilerHook = (info: BingoTransformInfo) => void
+
+/** Callback invoked before Vite receives a structured compiler failure. */
+export type BingoDiagnosticHook = (
+  diagnostic: BingoPluginDiagnostic,
+  context: BingoPluginContext,
+) => void
+
+export interface BingoPluginOptions {
+  automatic?: boolean
+  /** Set to false to keep 1.0 setup snapshots for destructured component props. */
+  reactiveProps?: boolean
+  hot?: boolean
+  server?: boolean
+  hydrate?: boolean | ((filename: string) => boolean)
+  debug?: boolean | ((filename: string) => boolean)
+  /** Receive a structured compiler error before Vite formats it. */
+  onDiagnostic?: BingoDiagnosticHook
+  /** Observe successful transforms without changing generated output. */
+  onTransform?: BingoCompilerHook
+}
+
+export interface BingoPlugin extends Plugin {
+  readonly apiVersion: typeof BINGO_PLUGIN_API_VERSION
 }
 function draftFilename(root: string, filename: string) {
   if (!root || /^\/@(?:id|fs)\//.test(filename)) return filename
@@ -25,25 +75,18 @@ function draftFilename(root: string, filename: string) {
 }
 
 /** Run before Vite's TS transform. Preserve raw imports for source viewers. */
-export default function bingo(
-  options: {
-    automatic?: boolean
-    /** Set to false to keep 1.0 setup snapshots for destructured component props. */
-    reactiveProps?: boolean
-    hot?: boolean
-    server?: boolean
-    hydrate?: boolean | ((filename: string) => boolean)
-    debug?: boolean | ((filename: string) => boolean)
-    /** Receive a structured compiler error before Vite formats it. */
-    onDiagnostic?: (diagnostic: PluginDiagnostic) => void
-  } = {},
-): Plugin {
+export default function bingo(options: BingoPluginOptions = {}): BingoPlugin {
   let hot = false
   let dev = false
   let projectRoot = ''
+  let command: 'serve' | 'build' = 'build'
+  let mode = 'production'
   return {
+    apiVersion: BINGO_PLUGIN_API_VERSION,
     configResolved(config) {
       projectRoot = config.root?.replaceAll('\\', '/') ?? ''
+      command = config.command
+      mode = config.mode
       dev = config.command === 'serve' && !config.isProduction && config.mode !== 'test'
       hot = dev && options.hot === true && config.server.hmr !== false
     },
@@ -64,9 +107,20 @@ export default function bingo(
       )
         return null
       const compiled = new URLSearchParams(query).has('compiled')
+      const moduleName = draftFilename(projectRoot, filename)
+      const pluginContext = Object.freeze({
+        id,
+        filename,
+        query,
+        moduleName,
+        projectRoot,
+        command,
+        mode,
+        ssr: context?.ssr === true,
+        compiled,
+      }) satisfies BingoPluginContext
       let output
       try {
-        const moduleName = draftFilename(projectRoot, filename)
         output = compile(source, {
           filename: moduleName,
           automatic: options.automatic,
@@ -94,14 +148,25 @@ export default function bingo(
           )
       } catch (error) {
         const d = toDiagnostic(error, filename)
-        options.onDiagnostic?.(d)
+        try {
+          options.onDiagnostic?.(Object.freeze(d), pluginContext)
+        } catch {
+          // Tooling observers must not replace the compiler error Vite reports.
+        }
         this.error(
           { message: '[' + d.code + '] ' + d.message + '\n' + d.hint },
           d.line === undefined ? undefined : { line: d.line, column: d.column ?? 0 },
         )
       }
-      if (compiled) return { code: 'export default ' + JSON.stringify(output.code), map: null }
-      return output
+      const result = compiled
+        ? { code: 'export default ' + JSON.stringify(output.code), map: null }
+        : output
+      try {
+        options.onTransform?.(Object.freeze({ ...pluginContext, source, ...result }))
+      } catch {
+        // Transform observers are informational and cannot break a build.
+      }
+      return result
     },
   }
 }

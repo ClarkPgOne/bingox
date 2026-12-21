@@ -10,6 +10,11 @@ export type RouteLoadContext = {
   parents: readonly unknown[]
 }
 export type RouteLoader<T = unknown> = (context: RouteLoadContext) => T | PromiseLike<T>
+/** Load route code or other static resources without mounting the route. */
+export type RoutePreload = () => unknown | PromiseLike<unknown>
+export interface RouteOptions {
+  preload?: RoutePreload
+}
 export type RouteProps = { params: Record<string, string>; query: URLSearchParams; data?: unknown }
 export type Routes = Record<string, RouteEntry>
 export interface LayoutProps extends RouteProps {
@@ -19,11 +24,13 @@ export interface LayoutProps extends RouteProps {
 export interface RouteDefinition {
   component: Component<RouteProps>
   load?: RouteLoader
+  preload?: RoutePreload
 }
 export interface LayoutDefinition {
   layout: Component<LayoutProps>
   children: RouteTree
   load?: RouteLoader
+  preload?: RoutePreload
 }
 export type RouteEntry = Component<RouteProps> | RouteDefinition | LayoutDefinition
 export interface RouteTree {
@@ -34,6 +41,7 @@ export interface MatchedLayout {
   path: string
   layout: Component<LayoutProps>
   load?: RouteLoader
+  preload?: RoutePreload
   data?: unknown
 }
 export interface RouteMatch extends RouteProps {
@@ -42,13 +50,18 @@ export interface RouteMatch extends RouteProps {
   pattern: string | null
   page: Component<RouteProps> | undefined
   load?: RouteLoader
+  preload?: RoutePreload
   data?: unknown
   layouts: readonly MatchedLayout[]
 }
 
 /** Define a page with an optional request-aware loader. */
-export function route(component: Component<RouteProps>, load?: RouteLoader): RouteDefinition {
-  return { component, load }
+export function route(
+  component: Component<RouteProps>,
+  load?: RouteLoader,
+  options?: RouteOptions,
+): RouteDefinition {
+  return { component, load, preload: options?.preload }
 }
 
 /** Define a nested layout with an optional request-aware loader. */
@@ -56,8 +69,9 @@ export function layout(
   shell: Component<LayoutProps>,
   children: RouteTree,
   load?: RouteLoader,
+  options?: RouteOptions,
 ): LayoutDefinition {
-  return { layout: shell, children, load }
+  return { layout: shell, children, load, preload: options?.preload }
 }
 
 // Resolve dot segments before adding the deployment prefix. Avoid hrefs that can
@@ -78,6 +92,7 @@ type Route = {
   layouts: Layout[]
   page: Component<RouteProps>
   load?: RouteLoader
+  preload?: RoutePreload
 }
 const partsOf = (path: string) => (path === '/' ? [] : path.slice(1).split('/'))
 
@@ -145,6 +160,7 @@ export function createMatcher(routes: RouteTree) {
             layouts,
             page,
             load: isRouteDefinition(value) ? value.load : undefined,
+            preload: isRouteDefinition(value) ? value.preload : undefined,
           })
           continue
         }
@@ -155,6 +171,7 @@ export function createMatcher(routes: RouteTree) {
           layouts,
           page,
           load: isRouteDefinition(value) ? value.load : undefined,
+          preload: isRouteDefinition(value) ? value.preload : undefined,
         }
         pages.set(path, record)
         if (record.parts.some((p) => p.startsWith(':'))) dynamic.push(record)
@@ -167,6 +184,7 @@ export function createMatcher(routes: RouteTree) {
           {
             layout: value.layout,
             load: value.load,
+            preload: value.preload,
             pattern: prefix || '/',
             depth: partsOf(prefix || '/').length,
           },
@@ -190,11 +208,13 @@ export function createMatcher(routes: RouteTree) {
       query,
       page: record?.page,
       load: record?.load,
+      preload: record?.preload,
       layouts:
-        record?.layouts.map(({ pattern, layout, load, depth }) => ({
+        record?.layouts.map(({ pattern, layout, load, preload, depth }) => ({
           pattern,
           layout,
           load,
+          preload,
           path: '/' + segments.slice(0, depth).join('/'),
         })) ?? [],
     })

@@ -18,14 +18,29 @@ export async function run(create) {
     }
     return
   }
-  const { target, name } = await destination()
-  await create(target, name)
-  finish(target)
+  const { target, name, template } = await destination()
+  await create(target, name, template)
+  finish(target, template)
 }
 
 // Reserve the final directory in one operation. Never merge a template into an existing project.
 async function destination() {
-  const target = resolve(process.argv[2] || 'my-bingox-app')
+  const args = process.argv.slice(2)
+  let template = 'default'
+  let targetArg
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (arg === '--template') {
+      template = args[++index] ?? ''
+    } else if (arg.startsWith('--template=')) {
+      template = arg.slice('--template='.length)
+    } else if (!arg.startsWith('-') && targetArg === undefined) {
+      targetArg = arg
+    }
+  }
+  if (!['default', 'large'].includes(template))
+    throw new Error('BingoX: Unknown template. Use "default" or "large".')
+  const target = resolve(targetArg || 'my-bingox-app')
   const name = basename(target)
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(name) || name.length > 214 || name === 'node_modules') {
     throw new Error('BingoX: Use a valid lowercase package name for the project directory.')
@@ -40,12 +55,14 @@ async function destination() {
     )
   }
   await writeFile(join(target, '.gitignore'), 'node_modules/\ndist/\n*.local\n')
-  return { target, name }
+  return { target, name, template }
 }
 
-function finish(target) {
+function finish(target, template) {
   console.log(
-    'Created a BingoX app in ' +
+    'Created a BingoX ' +
+      (template === 'large' ? 'large ' : '') +
+      'app in ' +
       target +
       '\n\n  cd ' +
       JSON.stringify(target) +

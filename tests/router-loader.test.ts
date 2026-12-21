@@ -197,3 +197,60 @@ it('consumes a mismatched handoff once before later navigation', async () => {
   expect(calls).toBe(1)
   expect(router.data).toBe('client')
 })
+
+it('preloads nested route metadata once and deduplicates concurrent requests', async () => {
+  const release = deferred<void>()
+  const calls: string[] = []
+  const { router } = mount({
+    '/': () => 'Home',
+    '/team': layout(
+      ({ children }) => children(),
+      {
+        '/item': route(() => 'Item', undefined, {
+          preload: () => (calls.push('page'), release.promise),
+        }),
+      },
+      undefined,
+      { preload: () => (calls.push('layout'), release.promise) },
+    ),
+  })
+
+  const first = router.preload('/team/item')
+  const second = router.preload('/team/item')
+  expect(second).toBe(first)
+  await Promise.resolve()
+  expect(calls.sort()).toEqual(['layout', 'page'])
+  release.resolve()
+  await expect(first).resolves.toBe(true)
+  await expect(router.preload('/team/item')).resolves.toBe(true)
+  expect(calls).toHaveLength(2)
+})
+
+it('returns false for an unmatched route without invoking preload metadata', async () => {
+  let calls = 0
+  const { router } = mount({
+    '/': () => 'Home',
+    '/item': route(() => 'Item', undefined, { preload: () => calls++ }),
+  })
+
+  await expect(router.preload('/missing')).resolves.toBe(false)
+  expect(calls).toBe(0)
+})
+
+it('removes a failed preload so the next request can retry', async () => {
+  const failure = new Error('preload failed')
+  let attempts = 0
+  const { router } = mount({
+    '/': () => 'Home',
+    '/retry': route(() => 'Retry', undefined, {
+      preload: () => {
+        attempts++
+        return attempts === 1 ? Promise.reject(failure) : undefined
+      },
+    }),
+  })
+
+  await expect(router.preload('/retry')).rejects.toBe(failure)
+  await expect(router.preload('/retry')).resolves.toBe(true)
+  expect(attempts).toBe(2)
+})

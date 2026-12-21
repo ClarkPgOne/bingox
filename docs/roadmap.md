@@ -112,6 +112,43 @@ The released 1.5.0 includes the opt-in route loader contract. `route` and `layou
 - New loader, SSR handoff and cache tests cover cancellation, stale data, disposal and failed refresh.
 - The 1.5 release records the unresolved 1.5× native mount research target as future performance work. Any performance change must include paired samples and a memory result.
 
+## 1.6 plan
+
+BingoX 1.6 focuses on framework foundations for large applications. The release keeps the 1.5 public API stable, keeps optional capabilities outside the core entry where possible and does not include an official UI component library.
+
+### Phase 1 · Route loading and code splitting
+
+- Add route-level preload and deduplicate concurrent preload requests.
+- Preserve the existing `bingox.lazy` behavior for route modules and share resolved modules with navigation.
+- Allow route cache policies and preload hooks to be configured per route.
+- Cancel obsolete preloads and make failed preloads retryable.
+
+### Phase 2 · Error isolation and recovery
+
+- Add route and module error boundaries with retry and local recovery.
+- Preserve accepted route state after a failed loader or asynchronous component.
+- Keep SSR and hydration failures observable with structured error context.
+
+### Phase 3 · Stable plugin contracts
+
+- Publish typed Vite plugin options, diagnostics, transform hooks and plugin context.
+- Define lifecycle ordering, API version checks and exception isolation.
+- Keep plugin extensions in `@bingox/vite-plugin` and preserve default transforms.
+
+### Phase 4 · Large application starter
+
+- Add an optional large-project template with app, routes, features, components, services, stores and shared modules.
+- Keep the default starter unchanged.
+- Verify clean installation, type checking, route modules, multi-entry builds and shared local vendor versions.
+
+### v1.6 acceptance gates
+
+- Preserve v1.5 consumer and upgrade tests.
+- Keep the core gzip budget at or below 4,608 bytes.
+- Run route cancellation, preload deduplication, error recovery and long-session memory tests.
+- Run Chromium, Firefox and WebKit checks for client rendering, SSR and hydration.
+- Require paired performance samples for route changes and keep sustained regressions out of the release.
+
 ### Deferred beyond 1.5
 
 Out-of-order streaming patches, a new renderer, full TypeScript language-service integration, Firefox and WebKit DevTools adapters, and automatic proxying of every built-in collection remain later investigations.

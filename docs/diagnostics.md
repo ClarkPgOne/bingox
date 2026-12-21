@@ -44,6 +44,38 @@ const plugin = bingo({
 
 Keep the callback side effect free and use `report.code` for filtering. The callback receives the source filename used by Vite, while direct compiler calls can override the filename passed to `toDiagnostic`.
 
+### Stable plugin hooks
+
+The Vite plugin exposes `BINGO_PLUGIN_API_VERSION` and the
+`BingoPluginOptions`, `BingoPluginContext`, `BingoTransformInfo` and
+`BingoCompilerHook` types. The returned plugin has the same value as its
+read-only `apiVersion` property. Use these types when a build integration wraps
+the plugin so it can check the major hook contract without inspecting generated
+code.
+
+```ts
+import bingo, { BINGO_PLUGIN_API_VERSION, type BingoCompilerHook } from '@bingox/vite-plugin'
+
+const onTransform: BingoCompilerHook = (info) => {
+  console.log(info.filename, info.ssr ? 'server' : 'client', info.code.length)
+}
+
+const plugin = bingo({ onTransform })
+if (plugin.apiVersion !== BINGO_PLUGIN_API_VERSION) {
+  throw new Error('Unsupported BingoX plugin API')
+}
+```
+
+`onTransform` runs after each matching JSX or TSX transform succeeds. Its
+`BingoTransformInfo` includes the original module ID, source filename, query,
+project-relative module name, Vite command and mode, SSR and compiled flags,
+generated code and source map. The context and event object are read-only. The
+hook is observational and cannot replace generated output.
+
+`onDiagnostic` receives the same context as its second argument. Both observer
+callbacks are isolated from the build. An exception in a callback is ignored so
+the compiler result or original Vite diagnostic remains authoritative.
+
 ## Codes
 
 | Code                      | Suggested repair                                                                                                                                                         |

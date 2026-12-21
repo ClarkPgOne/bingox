@@ -4,6 +4,22 @@ The [npm starter](getting-started.md#create-an-app) includes `@bingox/router` in
 
 Create a router in component setup or inside `createRoot`. BingoX removes the browser listener when its owner is disposed. The default hash mode works on a static host. For example, `router.href('/items/7')` returns `#/items/7`. Render the active page with `<router.View />`.
 
+## Route preloading
+
+The v1.6 development branch adds an opt-in `Router.preload(url)` method. It runs route and layout preload hooks without changing the current URL, deduplicates concurrent calls for the same canonical URL and removes failed work so a later call can retry. A route can declare a hook with the existing `route` and `layout` helpers.
+
+```ts
+const routes = {
+  '/reports': route(Reports, undefined, {
+    preload: () => import('./reports/Reports.js'),
+  }),
+}
+
+await router.preload('/reports')
+```
+
+The preload hook is explicit and side-effect aware. It does not run the route data loader or mount a component. Existing `bingox.lazy` route components continue to control dynamic module loading during navigation.
+
 ## History mode
 
 Use history mode for URLs like `/shop/items/7?tab=stock`. Configure the host to serve the application entry on direct requests under `/shop/`, including nested paths. Keep assets and API routes outside the rewrite.
@@ -133,12 +149,7 @@ router.data // latest page loader result
 Resolve route loaders on the server with `loadRouteData`, emit the result as an inert JSON script, and pass the parsed payload to the first client router. The client reuses the payload only when its URL and layout count match, so hydration does not repeat completed requests. The serializer escapes HTML-sensitive characters and rejects payloads larger than 64 KiB.
 
 ```ts
-import {
-  createRouter,
-  loadRouteData,
-  loaderPayloadScript,
-  readLoaderPayload,
-} from '@bingox/router'
+import { createRouter, loadRouteData, loaderPayloadScript, readLoaderPayload } from '@bingox/router'
 
 const payload = await loadRouteData(routes, request.url, request.signal)
 const html = loaderPayloadScript(payload)
@@ -168,7 +179,9 @@ export async function loadCatalog(signal: AbortSignal) {
 }
 
 cache.invalidate('catalog:current')
-await cache.revalidate('catalog:current', () => fetch('/api/catalog').then((response) => response.json()))
+await cache.revalidate('catalog:current', () =>
+  fetch('/api/catalog').then((response) => response.json()),
+)
 ```
 
 A fresh value is returned immediately. During the stale-while-revalidate window, `get` returns the previous value and starts one background refresh. A failed refresh keeps the last good value available and extends its stale fallback window. `revalidate` always starts a refresh unless the same key is already loading. `invalidate` and `clear` discard late results from requests they supersede. The cache is process-local and has no persistence, cross-request sharing, or distributed invalidation by itself.

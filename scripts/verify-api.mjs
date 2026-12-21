@@ -56,7 +56,7 @@ for (const table of tables.slice(-count)) {
     expected.set(name, spec)
   }
 }
-// v1.5 development entries are intentionally excluded from historical
+// v1.6 development entries are intentionally excluded from historical
 // compatibility tables until the first stable release that contains them.
 if (!baseline) {
   const candidate = {
@@ -89,11 +89,25 @@ if (!baseline) {
         'RouteLoadContext',
         'RouteLoader',
         'RouteMatch',
+        'RouteOptions',
+        'RoutePreload',
         'RouteProps',
         'RouteTree',
         'Router',
         'RouterOptions',
         'Routes',
+      ],
+    },
+    '@bingox/vite-plugin': {
+      values: ['BINGO_PLUGIN_API_VERSION', 'default'],
+      types: [
+        'BingoCompilerHook',
+        'BingoDiagnosticHook',
+        'BingoPlugin',
+        'BingoPluginContext',
+        'BingoPluginDiagnostic',
+        'BingoPluginOptions',
+        'BingoTransformInfo',
       ],
     },
     '@bingox/store': {
