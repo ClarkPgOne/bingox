@@ -1,6 +1,6 @@
 # BingoX roadmap
 
-The [1.5.0 release](#150-release) includes the 1.3.1 fixes and a repeatable order editor. The [release guide](release.md) covers installation, compatibility and measured performance.
+The [1.6.0 release](#160-release) provides route recovery, plugin contracts and a large-project starter. The [release guide](release.md) covers installation, compatibility and measured performance.
 
 | Milestone | Available                                                                                                                                                                                                                                                                                                                                                                                                                                    | Remaining work                                                                                                                                                            |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -15,9 +15,22 @@ The [1.5.0 release](#150-release) includes the 1.3.1 fixes and a repeatable orde
 | 1.2       | [Interactive state](interactive-state.md) covers asynchronous actions, number and money bindings, draft restoration and incremental totals. Performance reports include paired timings and same-build controls.                                                                                                                                                                                                                              | Complete the [physical keyboard checks](mobile.md#physical-validation) on Android Chrome and iOS Safari. Continue monitoring short measurements with same-build controls. |
 | 1.3       | [Form state](forms.md), [scoped draft controls](interactive-state.md), guarded query edits and [starter upgrades](starter-upgrade.md).                                                                                                                                                                                                                                                                                                       | Repeat the [release checks](#release-checks) on future builds and complete the device checklist.                                                                          |
 
+## 1.6.0 release
+
+BingoX 1.6.0 provides the framework foundations needed by larger applications while preserving the 1.5 public API. It adds route preload and cache controls, route and module recovery views, structured SSR and hydration error reporting, typed Vite plugin lifecycle hooks and an optional large-project starter with shared runtime chunks.
+
+### v1.6 acceptance results
+
+- Route preload deduplication, cancellation, retry and cache behavior passed regression tests.
+- Route error recovery, asynchronous component retry, SSR error context and hydration diagnostics passed regression tests.
+- Vite plugin lifecycle ordering, API compatibility checks and observer isolation passed regression tests.
+- The large starter passed offline installation, type checking, two-entry builds and shared runtime chunk checks.
+- The full suite passed 956 tests, three pinned browser engines, historical upgrade and rollback checks, delivery checks and retention checks.
+- The core remained at 4,607 bytes gzip against the 4,608-byte limit.
+
 ## 1.5.0 release
 
-**Finish an edit safely, even when the form or route changes.** A customer should be able to discard an order draft, start over, edit line items, wait for a server check and navigate back without losing work. Keep the existing synchronous form API and the small core. The [stable release](release.md) uses the existing public API. [1.5.0](https://www.npmjs.com/package/bingox/v/1.5.0) is the current published version.
+**Finish an edit safely, even when the form or route changes.** A customer should be able to discard an order draft, start over, edit line items, wait for a server check and navigate back without losing work. Keep the existing synchronous form API and the small core. The [stable release](release.md) uses the existing public API. [1.5.0](https://www.npmjs.com/package/bingox/v/1.5.0) was the published baseline for this milestone.
 
 ### 1.3.1 fixes included in 1.5.0
 
@@ -112,7 +125,7 @@ The released 1.5.0 includes the opt-in route loader contract. `route` and `layou
 - New loader, SSR handoff and cache tests cover cancellation, stale data, disposal and failed refresh.
 - The 1.5 release records the unresolved 1.5× native mount research target as future performance work. Any performance change must include paired samples and a memory result.
 
-## 1.6 plan
+## 1.6 implementation history
 
 BingoX 1.6 focuses on framework foundations for large applications. The release keeps the 1.5 public API stable, keeps optional capabilities outside the core entry where possible and does not include an official UI component library.
 
@@ -123,7 +136,7 @@ BingoX 1.6 focuses on framework foundations for large applications. The release 
 - Allow route cache policies and preload hooks to be configured per route.
 - Cancel obsolete preloads and make failed preloads retryable.
 
-The first phase is implemented on `codex/dev`. It keeps explicit preload hooks and does not infer dynamic imports from route declarations.
+The first phase shipped in v1.6.0. It keeps explicit preload hooks and does not infer dynamic imports from route declarations.
 
 ### Phase 2 · Error isolation and recovery
 
@@ -131,7 +144,7 @@ The first phase is implemented on `codex/dev`. It keeps explicit preload hooks a
 - Preserve accepted route state after a failed loader or asynchronous component.
 - Keep SSR and hydration failures observable with structured error context.
 
-The second phase is implemented on `codex/dev`. Loader failures can render a route-local recovery view and retry the failed navigation. Lazy module failures expose a retry callback, while server rendering and hydration report structured error context without changing thrown-error semantics.
+The second phase shipped in v1.6.0. Loader failures can render a route-local recovery view and retry the failed navigation. Lazy module failures expose a retry callback, while server rendering and hydration report structured error context without changing thrown-error semantics.
 
 ### Phase 3 · Stable plugin contracts
 
@@ -139,7 +152,7 @@ The second phase is implemented on `codex/dev`. Loader failures can render a rou
 - Define lifecycle ordering, API version checks and exception isolation.
 - Keep plugin extensions in `@bingox/vite-plugin` and preserve default transforms.
 
-The third phase is implemented on `codex/dev`. Lifecycle hooks run in start, transform and end order, observer failures are isolated, and `expectedApiVersion` rejects incompatible integrations before compilation.
+The third phase shipped in v1.6.0. Lifecycle hooks run in start, transform and end order, observer failures are isolated, and `expectedApiVersion` rejects incompatible integrations before compilation.
 
 ### Phase 4 · Large application starter
 
@@ -147,7 +160,7 @@ The third phase is implemented on `codex/dev`. Lifecycle hooks run in start, tra
 - Keep the default starter unchanged.
 - Verify clean installation, type checking, route modules, multi-entry builds and shared local vendor versions.
 
-The fourth phase is implemented on `codex/dev`. The large starter now builds `index.html` and `admin.html` with a shared BingoX runtime chunk and validates matching local vendor versions offline.
+The fourth phase shipped in v1.6.0. The large starter now builds `index.html` and `admin.html` with a shared BingoX runtime chunk and validates matching local vendor versions offline.
 
 ### v1.6 acceptance gates
 
@@ -157,7 +170,7 @@ The fourth phase is implemented on `codex/dev`. The large starter now builds `in
 - Run Chromium, Firefox and WebKit checks for client rendering, SSR and hydration.
 - Require paired performance samples for route changes and keep sustained regressions out of the release.
 
-### Deferred beyond 1.5
+### Deferred beyond 1.6
 
 Out-of-order streaming patches, a new renderer, full TypeScript language-service integration, Firefox and WebKit DevTools adapters, and automatic proxying of every built-in collection remain later investigations.
 

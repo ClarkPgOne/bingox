@@ -34,8 +34,8 @@ const consumers = baseline ? consumersThrough(version) : Object.values(baselines
 const allTables = marked
   .lexer(readFileSync('docs/api.md', 'utf8'))
   .filter((t) => t.type === 'table' && t.header[0].text === 'Module')
-// The 1.6 table documents the development surface before promotion. Keep it
-// out of the historical inventory until package.json moves to 1.6.
+// The 1.6 table becomes part of the stable inventory when package.json moves
+// to 1.6. Keep it out of the historical inventory for older baselines.
 const tables = json('package.json').version.startsWith('1.5.') ? allTables.slice(1) : allTables
 // Count distinct API surfaces. 1.4 retains the 1.3 inventory, so its
 // tarballs must still match every name and type in the same four tables.
@@ -45,7 +45,8 @@ function surface(version) {
 }
 const lines = (versions) => new Set(versions.map(surface)).size
 const releases = Object.keys(baselines)
-const current = lines([...releases, json('package.json').version])
+const versionedTables = json('package.json').version.startsWith('1.6.') ? ['1.5.0'] : []
+const current = lines([...releases, ...versionedTables, json('package.json').version])
 assert.equal(tables.length, current, 'One API table per distinct public surface')
 const count = baseline ? lines(releases.slice(0, consumers.length)) : current
 const expected = new Map()

@@ -1,5 +1,20 @@
 # Changelog
 
+## [BingoX 1.6.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.6.0)
+
+Create an app with `npm create bingox@1.6.0 my-app` or install the standalone runtime with `npm install bingox@1.6.0`.
+
+### Large application foundations
+
+- Route preload requests are deduplicated, cancellable and retryable, with explicit route cache policies.
+- Route and module failures expose recovery views and retry callbacks while preserving the last accepted route state.
+- SSR and hydration report structured error context without changing the original thrown-error behavior.
+- The Vite plugin has typed lifecycle hooks, API version checks and isolated observer failures.
+- The optional large starter provides app, route, feature, service, store and shared directories with index and admin entries that share a BingoX runtime chunk.
+
+The release passed 956 tests, pinned Chromium, Firefox and WebKit checks, historical upgrade and rollback checks, delivery checks and the 4,608-byte core budget.
+
+
 ## [BingoX 1.5.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.5.0)
 
 Create an app with `npm create bingox@1.5.0 my-app` or install the standalone runtime with `npm install bingox@1.5.0`.
