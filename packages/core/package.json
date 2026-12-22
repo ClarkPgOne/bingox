@@ -72,8 +72,8 @@
       "import": "./dist/debug.js"
     },
     "./lazy": {
-      "types": "./dist/lazy.d.ts",
-      "import": "./dist/lazy.js"
+      "types": "./dist/lazy-entry.d.ts",
+      "import": "./dist/lazy-entry.js"
     }
   },
   "files": [

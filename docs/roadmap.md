@@ -145,7 +145,14 @@ BingoX 1.7 keeps the stable 1.6 runtime surface and starts with route-level cont
 
 ### Later 1.7 work
 
-Out-of-order streaming patches, bounded SSR backpressure, a TypeScript language-service package, portable DevTools transports, accessibility audits and physical Android Chrome or iOS Safari evidence remain later phases.
+The second phase adds bounded SSR delivery and an optional TypeScript language-service package. Out-of-order streaming patches, portable DevTools transports, a full accessibility audit and physical Android Chrome or iOS Safari evidence remain later phases.
+
+### Phase 2 · Stream delivery and editor diagnostics
+
+- `pipeToWritable` consumes server sections one at a time, waits for `WritableStream` backpressure and aborts the source and destination on request cancellation.
+- `@bingox/language-service` creates a TypeScript language service over an in-memory file set and supports incremental `updateFile` calls.
+- `getDiagnostics` combines TypeScript syntax and semantic diagnostics with `toDiagnostic` results from the BingoX compiler.
+- The package and server helper stay optional and have no effect on the core browser bundle or stable runtime entry points.
 
 ## 1.6 implementation history
 

@@ -14,9 +14,9 @@ importers:
       '@bingox/compiler':
         specifier: workspace:*
         version: link:packages/compiler
-      bingox:
+      '@bingox/language-service':
         specifier: workspace:*
-        version: link:packages/core
+        version: link:packages/language-service
       '@bingox/reactivity':
         specifier: workspace:*
         version: link:packages/reactivity
@@ -44,6 +44,9 @@ importers:
       babel-preset-solid:
         specifier: 1.9.19
         version: 1.9.19(@babel/core@7.29.7)(solid-js@1.9.21)
+      bingox:
+        specifier: workspace:*
+        version: link:packages/core
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -83,15 +86,15 @@ importers:
 
   examples/playground:
     dependencies:
-      bingox:
-        specifier: workspace:*
-        version: link:../../packages/core
       '@bingox/router':
         specifier: workspace:*
         version: link:../../packages/router
       '@bingox/store':
         specifier: workspace:*
         version: link:../../packages/store
+      bingox:
+        specifier: workspace:*
+        version: link:../../packages/core
     devDependencies:
       '@bingox/vite-plugin':
         specifier: workspace:*
@@ -129,9 +132,6 @@ importers:
 
   packages/create-bingox:
     dependencies:
-      bingox:
-        specifier: workspace:*
-        version: link:../core
       '@bingox/router':
         specifier: workspace:*
         version: link:../router
@@ -141,6 +141,9 @@ importers:
       '@bingox/vite-plugin':
         specifier: workspace:*
         version: link:../vite-plugin
+      bingox:
+        specifier: workspace:*
+        version: link:../core
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -148,6 +151,15 @@ importers:
       semver:
         specifier: 6.3.2
         version: 6.3.2
+
+  packages/language-service:
+    dependencies:
+      '@bingox/compiler':
+        specifier: workspace:*
+        version: link:../compiler
+      typescript:
+        specifier: '>=5.9.0'
+        version: 5.9.3
 
   packages/reactivity:
     dependencies:

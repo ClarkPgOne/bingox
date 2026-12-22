@@ -11,6 +11,14 @@ export interface RenderOptions {
   onError?: RenderErrorHandler
 }
 
+/** Options for piping ordered server chunks through a WHATWG WritableStream. */
+export interface StreamPipeOptions {
+  /** Abort the producer and destination when the request is cancelled. */
+  signal?: AbortSignal
+  /** Leave the destination open after the final chunk. Defaults to true. */
+  close?: boolean
+}
+
 let keyed = false
 
 type Attributes = Record<string, unknown>
@@ -347,6 +355,47 @@ export async function* renderToStream(
         }
       }
     }
+  }
+}
+
+/**
+ * Consume a server stream with writer backpressure.
+ *
+ * The source is pulled one section at a time. The writer is awaited before
+ * each write, so a slow response never causes an unbounded chunk queue. A
+ * cancelled request closes the source and aborts the destination.
+ */
+export async function pipeToWritable(
+  source: AsyncIterable<string>,
+  destination: WritableStream<string>,
+  options: StreamPipeOptions = {},
+): Promise<void> {
+  const writer = destination.getWriter()
+  const iterator = source[Symbol.asyncIterator]()
+  let completed = false
+  try {
+    while (true) {
+      const step = await waitFor(options.signal, () => iterator.next())
+      options.signal?.throwIfAborted()
+      if (step.done) break
+      const chunk = step.value
+      await waitFor(options.signal, () => writer.ready)
+      options.signal?.throwIfAborted()
+      await waitFor(options.signal, () => writer.write(chunk))
+    }
+    options.signal?.throwIfAborted()
+    if (options.close !== false) await writer.close()
+    completed = true
+  } catch (error) {
+    if (!completed) {
+      void Promise.resolve(iterator.return?.()).catch(() => {})
+      // Do not wait for a blocked sink write. WritableStream.abort() is
+      // allowed to settle after the request has already been rejected.
+      void writer.abort(error).catch(() => {})
+    }
+    throw error
+  } finally {
+    writer.releaseLock()
   }
 }
 

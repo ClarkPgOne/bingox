@@ -85,6 +85,7 @@ await run(async (target, name, template) => {
       const modules = core
         ? [
             ...entries.filter((name) => name !== 'compute'),
+            'cancellable-lazy',
             'row-key',
             'readonly-context',
             'draft-context',
@@ -100,6 +101,19 @@ await run(async (target, name, template) => {
         target: 'es2022',
         outdir: dir,
       })
+      if (core) {
+        const lazyRuntime = (await readFile(join(dir, 'lazy.js'), 'utf8'))
+          .replace(
+            /import \{ signal \} from "@bingox\/reactivity";\nimport \{ component \} from "@bingox\/runtime-dom";/,
+            "import { signal, component } from './index.js';",
+          )
+          .replace(/['"]@bingox\/(reactivity|runtime-dom)['"]/g, "'./$1/index.js'")
+        await writeFile(join(dir, 'lazy-runtime.js'), lazyRuntime)
+        await writeFile(
+          join(dir, 'lazy.js'),
+          "export { cancellableLazy } from './cancellable-lazy.js'\nexport { lazy } from './lazy-runtime.js'\n",
+        )
+      }
     }
     await cp(join(packages, '../LICENSE'), join(dir, 'LICENSE'))
     await manifest(dir, {
@@ -144,6 +158,14 @@ await run(async (target, name, template) => {
         // Only core embeds its internal packages. Router and store resolve the same core peer as JS.
         if (core) content = content.replace(/['"]@bingox\/([\w-]+)['"]/g, "'../$1/index.js'")
         await writeFile(join(out, file), content)
+      }
+      if (core && module === 'core') {
+        await cp(join(out, 'lazy.d.ts'), join(out, 'lazy-runtime.d.ts'))
+        const entry = (await readFile(join(out, 'lazy-entry.d.ts'), 'utf8')).replace(
+          /['"]\.\/lazy\.js['"]/g,
+          "'./lazy-runtime.js'",
+        )
+        await writeFile(join(out, 'lazy.d.ts'), entry)
       }
     }
   }

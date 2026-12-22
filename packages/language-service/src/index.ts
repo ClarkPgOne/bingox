@@ -1,0 +1,194 @@
+import { resolve } from 'node:path'
+import ts from 'typescript'
+import {
+  compile,
+  toDiagnostic,
+  type CompileOptions,
+  type CompilerDiagnostic,
+} from '@bingox/compiler'
+
+export interface BingoLanguageServiceFile {
+  readonly text: string
+  readonly version?: number | string
+}
+
+export interface BingoLanguageServiceOptions {
+  /** Files available to the in-memory TypeScript project. The entry file is added automatically. */
+  files?: Readonly<Record<string, string | BingoLanguageServiceFile>>
+  /** TypeScript settings used by the underlying language service. */
+  compilerOptions?: ts.CompilerOptions
+  /** Directory used for relative module and default-library resolution. */
+  currentDirectory?: string
+  /** Compiler settings used for BingoX JSX diagnostics. */
+  bingoOptions?: Omit<CompileOptions, 'filename'>
+}
+
+export interface BingoLanguageDiagnostic {
+  readonly source: 'typescript' | 'bingox'
+  readonly code: string | number
+  readonly category: ts.DiagnosticCategory
+  readonly message: string
+  readonly filename: string
+  readonly start?: number
+  readonly length?: number
+  readonly line?: number
+  readonly column?: number
+  readonly hint?: string
+}
+
+export interface BingoLanguageService {
+  readonly languageService: ts.LanguageService
+  /** Add or replace an in-memory source and invalidate the project snapshot. */
+  updateFile(filename: string, text: string, version?: number | string): void
+  /** Return TypeScript and BingoX compiler diagnostics for one in-memory source. */
+  getDiagnostics(filename: string): readonly BingoLanguageDiagnostic[]
+  /** Return only BingoX compiler diagnostics for one source. */
+  getBingoDiagnostics(filename: string): readonly CompilerDiagnostic[]
+  /** Release the TypeScript language-service and in-memory host state. */
+  dispose(): void
+}
+
+type Source = { text: string; version: string }
+
+function filePath(filename: string, currentDirectory: string) {
+  return resolve(currentDirectory, filename)
+}
+
+function sourceFile(value: string | BingoLanguageServiceFile): Source {
+  return typeof value === 'string'
+    ? { text: value, version: '0' }
+    : { text: value.text, version: String(value.version ?? 0) }
+}
+
+function diagnosticFile(diagnostic: ts.Diagnostic, currentDirectory: string) {
+  const file = diagnostic.file?.fileName ?? ''
+  return file || currentDirectory
+}
+
+function typeDiagnostic(
+  diagnostic: ts.Diagnostic,
+  currentDirectory: string,
+): BingoLanguageDiagnostic {
+  const filename = diagnosticFile(diagnostic, currentDirectory)
+  const lineAndCharacter =
+    diagnostic.file && diagnostic.start !== undefined
+      ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start)
+      : undefined
+  return {
+    source: 'typescript',
+    code: diagnostic.code,
+    category: diagnostic.category,
+    message: ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
+    filename,
+    ...(diagnostic.start === undefined ? {} : { start: diagnostic.start }),
+    ...(diagnostic.length === undefined ? {} : { length: diagnostic.length }),
+    ...(lineAndCharacter
+      ? { line: lineAndCharacter.line + 1, column: lineAndCharacter.character }
+      : {}),
+  }
+}
+
+/** Create an in-memory TypeScript service with structured BingoX compiler diagnostics. */
+export function createBingoLanguageService(
+  entryFilename: string,
+  entryText: string,
+  options: BingoLanguageServiceOptions = {},
+): BingoLanguageService {
+  const currentDirectory = resolve(options.currentDirectory ?? process.cwd())
+  const files = new Map<string, Source>()
+  for (const [filename, value] of Object.entries(options.files ?? {}))
+    files.set(filePath(filename, currentDirectory), sourceFile(value))
+  const entry = filePath(entryFilename, currentDirectory)
+  files.set(entry, { text: entryText, version: '0' })
+  let projectVersion = 0
+  let disposed = false
+  const defaults: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    jsx: ts.JsxEmit.Preserve,
+    allowJs: false,
+    strict: true,
+    skipLibCheck: true,
+    ...options.compilerOptions,
+  }
+  const host: ts.LanguageServiceHost = {
+    getCompilationSettings: () => defaults,
+    getCurrentDirectory: () => currentDirectory,
+    getDefaultLibFileName: (settings) => ts.getDefaultLibFilePath(settings),
+    getScriptFileNames: () => [...files.keys()],
+    getScriptVersion: (filename) =>
+      files.get(filePath(filename, currentDirectory))?.version ?? 'missing',
+    getScriptSnapshot: (filename) => {
+      const path = filePath(filename, currentDirectory)
+      const value = files.get(path)?.text ?? ts.sys.readFile(path)
+      return value === undefined ? undefined : ts.ScriptSnapshot.fromString(value)
+    },
+    fileExists: (filename) => {
+      const path = filePath(filename, currentDirectory)
+      return files.has(path) || ts.sys.fileExists(path)
+    },
+    readFile: (filename) => {
+      const path = filePath(filename, currentDirectory)
+      return files.get(path)?.text ?? ts.sys.readFile(path)
+    },
+    readDirectory: ts.sys.readDirectory,
+    getNewLine: () => ts.sys.newLine,
+    getProjectVersion: () => String(projectVersion),
+  }
+  const registry = ts.createDocumentRegistry()
+  const languageService = ts.createLanguageService(host, registry)
+  const resolveFile = (filename: string) => filePath(filename, currentDirectory)
+  const requireLive = () => {
+    if (disposed) throw new Error('BingoX language service has been disposed')
+  }
+  const getBingoDiagnostics = (filename: string): readonly CompilerDiagnostic[] => {
+    requireLive()
+    const path = resolveFile(filename)
+    const source = files.get(path)?.text
+    if (source === undefined) return []
+    try {
+      compile(source, { ...options.bingoOptions, filename: filename.replaceAll('\\', '/') })
+      return []
+    } catch (error) {
+      return [toDiagnostic(error, filename.replaceAll('\\', '/'))]
+    }
+  }
+  return {
+    languageService,
+    updateFile(filename, text, version) {
+      requireLive()
+      const path = resolveFile(filename)
+      const previous = files.get(path)
+      const nextVersion = String(version ?? (Number(previous?.version) || 0) + 1)
+      files.set(path, { text, version: nextVersion })
+      projectVersion++
+    },
+    getBingoDiagnostics,
+    getDiagnostics(filename) {
+      requireLive()
+      const path = resolveFile(filename)
+      const diagnostics = [
+        ...languageService.getSyntacticDiagnostics(path),
+        ...languageService.getSemanticDiagnostics(path),
+      ].map((diagnostic) => typeDiagnostic(diagnostic, currentDirectory))
+      const bingo = getBingoDiagnostics(filename).map((diagnostic) => ({
+        source: 'bingox' as const,
+        code: diagnostic.code,
+        category: ts.DiagnosticCategory.Error,
+        message: diagnostic.message,
+        hint: diagnostic.hint,
+        filename: diagnostic.filename,
+        ...(diagnostic.line === undefined ? {} : { line: diagnostic.line }),
+        ...(diagnostic.column === undefined ? {} : { column: diagnostic.column }),
+      }))
+      return [...diagnostics, ...bingo]
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      languageService.dispose()
+      files.clear()
+    },
+  }
+}

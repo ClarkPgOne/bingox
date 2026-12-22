@@ -10,12 +10,74 @@ import {
   fragment,
   renderToStringAsync,
   listBlock,
+  pipeToWritable,
   renderToStream,
   renderToString,
   signal,
 } from 'bingox/server'
 
 describe('ordered server streaming', () => {
+  it('pipes one section at a time and closes the destination after backpressure drains', async () => {
+    const writes: string[] = []
+    const release: Array<() => void> = []
+    let closed = false
+    const destination = new WritableStream<string>(
+      {
+        write(chunk) {
+          writes.push(chunk)
+          return new Promise<void>((resolve) => release.push(resolve))
+        },
+        close() {
+          closed = true
+        },
+      },
+      { highWaterMark: 1 },
+    )
+    const piping = pipeToWritable(renderToStream([() => 'one', () => 'two']), destination)
+    await vi.waitFor(() => expect(writes).toEqual(['one']))
+    expect(release).toHaveLength(1)
+    release.shift()!()
+    await vi.waitFor(() => expect(writes).toEqual(['one', 'two']))
+    release.shift()!()
+    await expect(piping).resolves.toBeUndefined()
+    expect(closed).toBe(true)
+  })
+
+  it('aborts the destination and source when a pipe request is cancelled', async () => {
+    const controller = new AbortController()
+    const aborted = vi.fn()
+    const release: { current?: () => void } = {}
+    const destination = new WritableStream<string>(
+      {
+        write() {
+          return new Promise<void>((resolve) => {
+            release.current = resolve
+          })
+        },
+        abort: aborted,
+      },
+      { highWaterMark: 1 },
+    )
+    let closed = false
+    async function* source() {
+      try {
+        yield 'first'
+        yield 'second'
+      } finally {
+        closed = true
+      }
+    }
+    const reason = new Error('disconnect')
+    const piping = pipeToWritable(source(), destination, { signal: controller.signal })
+    await vi.waitFor(() => expect(release.current).toBeTypeOf('function'))
+    controller.abort(reason)
+    // A WHATWG sink may finish its current write before running abort.
+    release.current!()
+    await expect(piping).rejects.toBe(reason)
+    await vi.waitFor(() => expect(aborted).toHaveBeenCalledWith(reason))
+    expect(closed).toBe(true)
+  })
+
   it('escapes each synchronous view and never treats strings as HTML', async () => {
     const stream = renderToStream([
       () => '<script>bad()</script>',

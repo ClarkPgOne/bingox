@@ -297,17 +297,15 @@ export function createRouter(
 export function createRouter(routes: RouteTree, options?: RouterOptions): Router
 export function createRouter(routes: RouteTree, options: RouterOptions = {}): Router {
   const { mode = 'hash', base = '/', beforeEach, loaderData, errorView } = options
-  const restoreOptions =
-    options.restoreState === true
-      ? { scroll: true, focus: true }
-      : options.restoreState && typeof options.restoreState === 'object'
-        ? {
-            scroll: options.restoreState.scroll === true,
-            focus: options.restoreState.focus === true,
-          }
-        : { scroll: false, focus: false }
-  const restoreNavigation = restoreOptions.scroll || restoreOptions.focus
-  const intentPrefetch = options.prefetch === true
+  const restoreSetting = options.restoreState
+  const restoreScroll =
+    restoreSetting === true ||
+    !!(restoreSetting && typeof restoreSetting === 'object' && restoreSetting.scroll === true)
+  const restoreFocus =
+    restoreSetting === true ||
+    !!(restoreSetting && typeof restoreSetting === 'object' && restoreSetting.focus === true)
+  const restoreNavigation = restoreScroll || restoreFocus
+  const intentPrefetch = options.prefetch
   let hydrationData = typeof loaderData === 'string' ? parseLoaderPayload(loaderData) : loaderData
   let hydrationAttempted = false
   if (mode !== 'hash' && mode !== 'history') throw new Error('BingoX router: unknown mode')
@@ -334,7 +332,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   let evaluating = false
   let disposed = false
   const preloads = new Map<string, Promise<boolean>>()
-  const navigationStateKey = '__bingoxNavigation'
+  const navigationStateKey = '__bxNav'
 
   type NavigationSnapshot = {
     scroll?: { x: number; y: number }
@@ -345,7 +343,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     if (!restoreNavigation) return
     const active = document.activeElement
     const focus =
-      restoreOptions.focus && active instanceof HTMLElement
+      restoreFocus && active instanceof HTMLElement
         ? (() => {
             const id = active.id || undefined
             const name = active.getAttribute('name') || undefined
@@ -357,9 +355,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
             return { id, name, start, end }
           })()
         : undefined
-    const scroll = restoreOptions.scroll
-      ? { x: Number(window.scrollX) || 0, y: Number(window.scrollY) || 0 }
-      : undefined
+    const scroll = restoreScroll ? { x: window.scrollX, y: window.scrollY } : undefined
     const previous = history.state
     const base =
       previous && typeof previous === 'object' && !Array.isArray(previous) ? previous : {}
@@ -376,10 +372,10 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     const snapshot = (state as Record<string, unknown>)[navigationStateKey] as
       NavigationSnapshot | undefined
     if (!snapshot) return
-    if (restoreOptions.scroll && snapshot.scroll && typeof window.scrollTo === 'function') {
+    if (restoreScroll && snapshot.scroll) {
       window.scrollTo(snapshot.scroll.x, snapshot.scroll.y)
     }
-    if (!restoreOptions.focus || !snapshot.focus) return
+    if (!restoreFocus || !snapshot.focus) return
     const { id, name, start, end } = snapshot.focus
     const candidate =
       (id && document.getElementById(id)) || (name && document.getElementsByName(name)[0])
@@ -700,29 +696,19 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     return task
   }
 
-  function parseIntentURL(href: string): string | undefined {
-    try {
-      if (mode === 'hash') {
-        if (!href.startsWith('#')) return
-        return localURL(href.slice(1) || '/')
-      }
-      const target = new URL(href, location.href)
-      if (target.origin !== location.origin) return
-      if (target.pathname !== prefix && !target.pathname.startsWith(prefix + '/')) return
-      return localURL((target.pathname.slice(prefix.length) || '/') + target.search)
-    } catch {
-      return
-    }
-  }
-
   function prefetchIntent(change: Event) {
-    const target = change.target
-    if (!(target instanceof Element)) return
-    const anchor = target.closest<HTMLAnchorElement>('a[href]')
+    const anchor =
+      change.target instanceof Element ? change.target.closest<HTMLAnchorElement>('a[href]') : null
     if (!anchor || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download'))
       return
-    const request = parseIntentURL(anchor.getAttribute('href') || '')
-    if (request) void preload(request).catch(() => {})
+    const href = anchor.getAttribute('href') || ''
+    if (mode === 'hash') {
+      if (!href.startsWith('#')) return
+      void preload(href.slice(1) || '/').catch(() => {})
+      return
+    }
+    if (!href.startsWith(prefix + '/')) return
+    void preload(href.slice(prefix.length) || '/').catch(() => {})
   }
 
   // A guarded field owns the draft, not the browser entry. Merge successive

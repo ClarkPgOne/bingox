@@ -20,6 +20,9 @@
       "path": "./packages/vite-plugin"
     },
     {
+      "path": "./packages/language-service"
+    },
+    {
       "path": "./packages/router"
     },
     {

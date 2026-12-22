@@ -153,6 +153,7 @@ The local starter copies the workspace packages into `vendor/`. Later framework 
 | [runtime-dom](packages/runtime-dom/src/index.ts) | DOM bindings, component mounting, template cloning and keyed lists |
 | [compiler](packages/compiler/src/index.ts) | Babel transforms for state, scope analysis and JSX |
 | [vite-plugin](packages/vite-plugin/src/index.ts) | Vite integration and compiled source inspection |
+| [language-service](packages/language-service/src/index.ts) | Optional in-memory TypeScript and BingoX diagnostics for editor integrations |
 | [store](packages/store/src/index.ts) | Field, record, readonly and optional collection subscriptions |
 | [router](packages/router/src/index.ts) | [Hash and History routes, nested layouts, async guards and server matching](docs/router.md) |
 | [create-bingox](packages/create-bingox/index.mjs) | Standalone TypeScript and Vite starter |
