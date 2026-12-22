@@ -1,6 +1,13 @@
 import { afterEach, expect, it } from 'vitest'
 import { createRoot, effect } from 'bingox'
-import { createRouter, layout, route, type RouterOptions, type RouteTree } from '@bingox/router'
+import {
+  createRouteCache,
+  createRouter,
+  layout,
+  route,
+  type RouterOptions,
+  type RouteTree,
+} from '@bingox/router'
 
 const disposers: (() => void)[] = []
 
@@ -286,4 +293,128 @@ it('exposes prefetch as a deduplicated alias for preload', async () => {
   expect(second).toBe(first)
   await expect(first).resolves.toBe(true)
   expect(calls).toBe(1)
+})
+
+it('shares route loader data through a configured cache and honors invalidation', async () => {
+  let calls = 0
+  const cache = createRouteCache({ maxAge: 60_000 })
+  const mounted = mount(
+    {
+      '/': () => 'Home',
+      '/item/:id': route(
+        ({ data }) => String(data),
+        ({ params }) => `${params.id}:${++calls}`,
+        { cache: { key: ({ params }) => `item:${params.id}` } },
+      ),
+    },
+    { cache },
+  )
+
+  await expect(mounted.router.navigate('/item/a')).resolves.toBe(true)
+  expect(mounted.router.data).toBe('a:1')
+  expect(mounted.router.navigate('/')).toBe(true)
+  await expect(mounted.router.navigate('/item/a')).resolves.toBe(true)
+  expect(mounted.router.data).toBe('a:1')
+  expect(calls).toBe(1)
+
+  cache.invalidate('item:a')
+  expect(mounted.router.navigate('/')).toBe(true)
+  await expect(mounted.router.navigate('/item/a')).resolves.toBe(true)
+  expect(mounted.router.data).toBe('a:2')
+  expect(calls).toBe(2)
+})
+
+it('returns stale route data while refreshing it in the background', async () => {
+  let now = 0
+  let calls = 0
+  const cache = createRouteCache({ now: () => now, maxAge: 10, staleWhileRevalidate: 40 })
+  const mounted = mount(
+    {
+      '/': () => 'Home',
+      '/report': route(
+        ({ data }) => String(data),
+        () => `report:${++calls}`,
+        { cache: { key: 'report' } },
+      ),
+    },
+    { cache },
+  )
+
+  await expect(mounted.router.navigate('/report')).resolves.toBe(true)
+  expect(mounted.router.navigate('/')).toBe(true)
+  now = 20
+  await expect(mounted.router.navigate('/report')).resolves.toBe(true)
+  expect(mounted.router.data).toBe('report:1')
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(calls).toBe(2)
+
+  expect(mounted.router.navigate('/')).toBe(true)
+  await expect(mounted.router.navigate('/report')).resolves.toBe(true)
+  expect(mounted.router.data).toBe('report:2')
+})
+
+it('caches layout loaders independently from their child page loaders', async () => {
+  let layoutCalls = 0
+  let pageCalls = 0
+  const cache = createRouteCache()
+  const mounted = mount(
+    {
+      '/': () => 'Home',
+      '/team': layout(
+        ({ data, children }) => `${String(data)}:${children()}`,
+        {
+          '/item': route(
+            () => 'Item',
+            () => `page:${++pageCalls}`,
+            { cache: { key: 'page' } },
+          ),
+        },
+        () => `team:${++layoutCalls}`,
+        { cache: { key: 'team' } },
+      ),
+    },
+    { cache },
+  )
+
+  await expect(mounted.router.navigate('/team/item')).resolves.toBe(true)
+  expect(layoutCalls).toBe(1)
+  expect(pageCalls).toBe(1)
+  expect(mounted.router.navigate('/')).toBe(true)
+  await expect(mounted.router.navigate('/team/item')).resolves.toBe(true)
+  expect(layoutCalls).toBe(1)
+  expect(pageCalls).toBe(1)
+})
+
+it('does not publish a canceled cached loader result', async () => {
+  const slow = deferred<string>()
+  let signal!: AbortSignal
+  const cache = createRouteCache()
+  const mounted = mount(
+    {
+      '/': () => 'Home',
+      '/slow': route(
+        ({ data }) => String(data),
+        (context) => {
+          signal = context.signal
+          return slow.promise
+        },
+        { cache: { key: 'slow' } },
+      ),
+      '/fast': () => 'Fast',
+    },
+    { cache },
+  )
+
+  const old = mounted.router.navigate('/slow')
+  await Promise.resolve()
+  await Promise.resolve()
+  const next = mounted.router.navigate('/fast')
+  expect(signal.aborted).toBe(true)
+  await expect(old).resolves.toBe(false)
+  expect(next).toBe(true)
+  slow.resolve('stale')
+  await Promise.resolve()
+  expect(mounted.router.path).toBe('/fast')
+  expect(cache.has('slow')).toBe(false)
 })

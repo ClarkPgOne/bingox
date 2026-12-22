@@ -234,6 +234,27 @@ await cache.revalidate('catalog:current', () =>
 ```
 
 A fresh value is returned immediately. During the stale-while-revalidate window, `get` returns the previous value and starts one background refresh. A failed refresh keeps the last good value available and extends its stale fallback window. `revalidate` always starts a refresh unless the same key is already loading. `invalidate` and `clear` discard late results from requests they supersede. The cache is process-local and has no persistence, cross-request sharing, or distributed invalidation by itself.
+The router can apply the same cache to route and layout loaders. Pass the cache to `createRouter` and declare a policy on the route or layout. A policy key can be a string or a function of the loader context. The default key includes the route URL and loader position, so parameter and query changes remain isolated.
+
+```ts
+const cache = createRouteCache({ maxAge: 30_000, staleWhileRevalidate: 60_000 })
+const routes = {
+  '/teams/:team': route(
+    ({ data }) => <Team value={data} />,
+    ({ params, signal }) => fetch(`/api/teams/${params.team}`, { signal }).then((r) => r.json()),
+    {
+      cache: {
+        key: ({ params }) => `team:${params.team}`,
+        maxAge: 15_000,
+      },
+    },
+  ),
+}
+
+const router = createRouter(routes, { cache })
+```
+
+Fresh entries avoid the loader. Stale entries render the last value while one background refresh runs. A failed refresh keeps the last good value according to the stale window. Loader cancellation still prevents a superseded navigation from publishing its result. Server hydration data takes precedence over the cache for the initial handoff.
 Call `invalidate` after a mutation and `clear` when a deployment or tenant boundary changes. Cache keys must include every parameter that affects the result. The cache does not serialize data into SSR HTML. Pair it with a request-scoped server cache before sharing data between users.
 `maxEntries` bounds the process-local cache with least-recently-used eviction. The default is unlimited for compatibility. `onEvent` receives cache hits, stale reads, misses, refreshes, writes, errors, evictions and invalidations. Observer exceptions are isolated from route loading. Persistence and cross-process invalidation remain adapter responsibilities.
 

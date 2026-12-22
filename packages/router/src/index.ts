@@ -12,8 +12,11 @@ import {
   type RouteOptions,
   type RouteErrorProps,
   type RouteErrorView,
+  type RouteCacheKey,
+  type RouteCachePolicy,
 } from './match.js'
 import { parseLoaderPayload, type LoaderPayload } from './data.js'
+import type { RouteCache } from './cache.js'
 export {
   loadRouteData,
   loaderPayloadScript,
@@ -47,6 +50,8 @@ export {
   type RouteOptions,
   type RouteErrorProps,
   type RouteErrorView,
+  type RouteCacheKey,
+  type RouteCachePolicy,
   type RouteProps,
   type Routes,
   type RouteTree,
@@ -69,6 +74,8 @@ export interface RouterOptions<Decision extends GuardResult = GuardResult> {
   restoreState?: boolean | NavigationStateOptions
   /** Preload internal route links when they receive pointer or keyboard intent. */
   prefetch?: boolean
+  /** Optional cache used by route and layout loaders that declare a cache policy. */
+  cache?: RouteCache
 }
 
 export interface NavigationStateOptions {
@@ -222,19 +229,58 @@ function waitForLoad<T>(
   )
 }
 
-type LoadStep = { loader: RouteLoader; layout: number | null }
+type LoadStep = { loader: RouteLoader; layout: number | null; cache?: RouteCachePolicy }
+
+function cacheKey(
+  policy: RouteCachePolicy,
+  match: RouteMatch,
+  context: Parameters<RouteLoader>[0],
+  layout: number | null,
+) {
+  const supplied = typeof policy.key === 'function' ? policy.key(context) : policy.key
+  if (supplied !== undefined) {
+    if (typeof supplied !== 'string')
+      throw new TypeError('BingoX router: cache key must be a string')
+    return supplied
+  }
+  return 'route:' + (layout === null ? 'page' : 'layout:' + layout) + ':' + match.url
+}
+
+function cachedLoad(
+  cache: RouteCache,
+  policy: RouteCachePolicy,
+  match: RouteMatch,
+  context: Parameters<RouteLoader>[0],
+  layout: number | null,
+  loader: RouteLoader,
+) {
+  const key = cacheKey(policy, match, context, layout)
+  return cache.get(
+    key,
+    () =>
+      Promise.resolve(loader(context)).then((value) => {
+        context.signal.throwIfAborted()
+        return value
+      }),
+    {
+      maxAge: policy.maxAge,
+      staleWhileRevalidate: policy.staleWhileRevalidate,
+    },
+  )
+}
 
 function loadMatch(
   match: RouteMatch,
   abort: AbortSignal,
   active: () => boolean,
+  cache?: RouteCache,
 ): RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad> {
   const steps: LoadStep[] = []
   for (let i = 0; i < match.layouts.length; i++) {
     const loader = match.layouts[i].load
-    if (loader) steps.push({ loader, layout: i })
+    if (loader) steps.push({ loader, layout: i, cache: match.layouts[i].cache })
   }
-  if (match.load) steps.push({ loader: match.load, layout: null })
+  if (match.load) steps.push({ loader: match.load, layout: null, cache: match.cache })
   if (!steps.length) return match
 
   const layouts = match.layouts.map((entry) => ({ ...entry }))
@@ -247,13 +293,17 @@ function loadMatch(
     if (!active()) return cancelledLoad
     const step = steps[index]
     if (!step) return current
-    const value = step.loader({
+    const context = {
       params: current.params,
       query: current.query,
       signal: abort,
       parent: parents.length ? parents[parents.length - 1] : undefined,
       parents: parents.slice(),
-    })
+    }
+    const value =
+      cache && step.cache
+        ? cachedLoad(cache, step.cache, match, context, step.layout, step.loader)
+        : step.loader(context)
     const next = (
       result: unknown,
     ): RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad> => {
@@ -296,7 +346,7 @@ export function createRouter(
 ): Router<boolean>
 export function createRouter(routes: RouteTree, options?: RouterOptions): Router
 export function createRouter(routes: RouteTree, options: RouterOptions = {}): Router {
-  const { mode = 'hash', base = '/', beforeEach, loaderData, errorView } = options
+  const { mode = 'hash', base = '/', beforeEach, loaderData, errorView, cache } = options
   const restoreSetting = options.restoreState
   const restoreScroll =
     restoreSetting === true ||
@@ -606,7 +656,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       }
       let loaded: RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad>
       try {
-        loaded = payload ?? loadMatch(match, abort, currentRequest)
+        loaded = payload ?? loadMatch(match, abort, currentRequest, cache)
       } catch (reason) {
         if (currentRequest()) {
           dataError.value = reason

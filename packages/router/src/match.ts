@@ -12,6 +12,14 @@ export type RouteLoadContext = {
 export type RouteLoader<T = unknown> = (context: RouteLoadContext) => T | PromiseLike<T>
 /** Load route code or other static resources without mounting the route. */
 export type RoutePreload = () => unknown | PromiseLike<unknown>
+/** Build a stable cache key for one route loader invocation. */
+export type RouteCacheKey = string | ((context: RouteLoadContext) => string)
+/** Optional freshness policy for a route loader. */
+export interface RouteCachePolicy {
+  key?: RouteCacheKey
+  maxAge?: number
+  staleWhileRevalidate?: number
+}
 /** Render a recoverable route failure without replacing the accepted page. */
 export type RouteErrorView = Component<RouteErrorProps>
 export interface RouteErrorProps extends RouteProps {
@@ -21,6 +29,7 @@ export interface RouteErrorProps extends RouteProps {
 export interface RouteOptions {
   preload?: RoutePreload
   error?: RouteErrorView
+  cache?: RouteCachePolicy
 }
 export type RouteProps = { params: Record<string, string>; query: URLSearchParams; data?: unknown }
 export type Routes = Record<string, RouteEntry>
@@ -33,6 +42,7 @@ export interface RouteDefinition {
   load?: RouteLoader
   preload?: RoutePreload
   error?: RouteErrorView
+  cache?: RouteCachePolicy
 }
 export interface LayoutDefinition {
   layout: Component<LayoutProps>
@@ -40,6 +50,7 @@ export interface LayoutDefinition {
   load?: RouteLoader
   preload?: RoutePreload
   error?: RouteErrorView
+  cache?: RouteCachePolicy
 }
 export type RouteEntry = Component<RouteProps> | RouteDefinition | LayoutDefinition
 export interface RouteTree {
@@ -52,6 +63,7 @@ export interface MatchedLayout {
   load?: RouteLoader
   preload?: RoutePreload
   error?: RouteErrorView
+  cache?: RouteCachePolicy
   data?: unknown
 }
 export interface RouteMatch extends RouteProps {
@@ -62,6 +74,7 @@ export interface RouteMatch extends RouteProps {
   load?: RouteLoader
   preload?: RoutePreload
   error?: RouteErrorView
+  cache?: RouteCachePolicy
   data?: unknown
   layouts: readonly MatchedLayout[]
 }
@@ -72,7 +85,13 @@ export function route(
   load?: RouteLoader,
   options?: RouteOptions,
 ): RouteDefinition {
-  return { component, load, preload: options?.preload, error: options?.error }
+  return {
+    component,
+    load,
+    preload: options?.preload,
+    error: options?.error,
+    cache: options?.cache,
+  }
 }
 
 /** Define a nested layout with an optional request-aware loader. */
@@ -82,7 +101,14 @@ export function layout(
   load?: RouteLoader,
   options?: RouteOptions,
 ): LayoutDefinition {
-  return { layout: shell, children, load, preload: options?.preload, error: options?.error }
+  return {
+    layout: shell,
+    children,
+    load,
+    preload: options?.preload,
+    error: options?.error,
+    cache: options?.cache,
+  }
 }
 
 // Resolve dot segments before adding the deployment prefix. Avoid hrefs that can
@@ -105,6 +131,7 @@ type Route = {
   load?: RouteLoader
   preload?: RoutePreload
   error?: RouteErrorView
+  cache?: RouteCachePolicy
 }
 const partsOf = (path: string) => (path === '/' ? [] : path.slice(1).split('/'))
 
@@ -174,6 +201,7 @@ export function createMatcher(routes: RouteTree) {
             load: isRouteDefinition(value) ? value.load : undefined,
             preload: isRouteDefinition(value) ? value.preload : undefined,
             error: isRouteDefinition(value) ? value.error : undefined,
+            cache: isRouteDefinition(value) ? value.cache : undefined,
           })
           continue
         }
@@ -186,6 +214,7 @@ export function createMatcher(routes: RouteTree) {
           load: isRouteDefinition(value) ? value.load : undefined,
           preload: isRouteDefinition(value) ? value.preload : undefined,
           error: isRouteDefinition(value) ? value.error : undefined,
+          cache: isRouteDefinition(value) ? value.cache : undefined,
         }
         pages.set(path, record)
         if (record.parts.some((p) => p.startsWith(':'))) dynamic.push(record)
@@ -200,6 +229,7 @@ export function createMatcher(routes: RouteTree) {
             load: value.load,
             preload: value.preload,
             error: value.error,
+            cache: value.cache,
             pattern: prefix || '/',
             depth: partsOf(prefix || '/').length,
           },
@@ -225,13 +255,15 @@ export function createMatcher(routes: RouteTree) {
       load: record?.load,
       preload: record?.preload,
       error: record?.error,
+      cache: record?.cache,
       layouts:
-        record?.layouts.map(({ pattern, layout, load, preload, error, depth }) => ({
+        record?.layouts.map(({ pattern, layout, load, preload, error, cache, depth }) => ({
           pattern,
           layout,
           load,
           preload,
           error,
+          cache,
           path: '/' + segments.slice(0, depth).join('/'),
         })) ?? [],
     })
