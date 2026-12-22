@@ -6,7 +6,7 @@ Create a router in component setup or inside `createRoot`. BingoX removes the br
 
 ## Route preloading
 
-The v1.6 development branch adds an opt-in `Router.preload(url)` method. It runs route and layout preload hooks without changing the current URL, deduplicates concurrent calls for the same canonical URL and removes failed work so a later call can retry. A route can declare a hook with the existing `route` and `layout` helpers.
+The router provides an opt-in `Router.preload(url)` method. It runs route and layout preload hooks without changing the current URL, deduplicates concurrent calls for the same canonical URL and removes failed work so a later call can retry. `Router.prefetch(url)` is an alias for link intent handlers. Set `prefetch: true` in the router options to start the same work when an internal anchor receives pointer or keyboard focus. External, download and non-self-targeting links are ignored.
 
 ```ts
 const routes = {
@@ -16,9 +16,24 @@ const routes = {
 }
 
 await router.preload('/reports')
+await router.prefetch('/reports')
 ```
 
-The preload hook is explicit and side-effect aware. It does not run the route data loader or mount a component. Existing `bingox.lazy` route components continue to control dynamic module loading during navigation.
+The preload hook is explicit and side-effect aware. It does not run the route data loader or mount a component. Existing `bingox.lazy` route components continue to control dynamic module loading during navigation. Automatic intent prefetch is disabled by default so applications can choose their own network policy.
+
+## Restore navigation state
+
+History entries can optionally restore the window scroll position and a focused form control. Pass `restoreState` when creating the router. The default remains unchanged.
+
+```ts
+const router = createRouter(routes, {
+  mode: 'history',
+  base: '/shop',
+  restoreState: { scroll: true, focus: true },
+})
+```
+
+When the application navigates with `router.navigate`, BingoX stores the current coordinates and the focused control's `id` or `name` on the current history entry. Back and Forward restore those values after the new route has mounted. Text controls also restore their selection when the browser exposes a writable selection range. A control without an `id` or `name` is not restored. Set `restoreState: true` to enable both options, or enable only one of `scroll` and `focus`. The state is best effort and is kept in the host history entry, so sensitive values are never serialized.
 
 ## History mode
 
@@ -196,7 +211,12 @@ A mismatched or absent payload falls back to the normal client loaders. A dispos
 ```ts
 import { createRouteCache } from '@bingox/router'
 
-const cache = createRouteCache({ maxAge: 30_000, staleWhileRevalidate: 60_000 })
+const cache = createRouteCache({
+  maxAge: 30_000,
+  staleWhileRevalidate: 60_000,
+  maxEntries: 256,
+  onEvent: (event) => console.debug('route cache', event.type, event.key),
+})
 
 export async function loadCatalog(signal: AbortSignal) {
   const key = 'catalog:current'
@@ -215,6 +235,7 @@ await cache.revalidate('catalog:current', () =>
 
 A fresh value is returned immediately. During the stale-while-revalidate window, `get` returns the previous value and starts one background refresh. A failed refresh keeps the last good value available and extends its stale fallback window. `revalidate` always starts a refresh unless the same key is already loading. `invalidate` and `clear` discard late results from requests they supersede. The cache is process-local and has no persistence, cross-request sharing, or distributed invalidation by itself.
 Call `invalidate` after a mutation and `clear` when a deployment or tenant boundary changes. Cache keys must include every parameter that affects the result. The cache does not serialize data into SSR HTML. Pair it with a request-scoped server cache before sharing data between users.
+`maxEntries` bounds the process-local cache with least-recently-used eviction. The default is unlimited for compatibility. `onEvent` receives cache hits, stale reads, misses, refreshes, writes, errors, evictions and invalidations. Observer exceptions are isolated from route loading. Persistence and cross-process invalidation remain adapter responsibilities.
 
 ## Editing query parameters
 

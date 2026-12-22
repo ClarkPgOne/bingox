@@ -144,6 +144,16 @@ function App() {
 const unmount = mount(App, '#app')
 ```
 
+On the v1.7 development branch, import `cancellableLazy` from `bingox/lazy` when a module request should stop after its last mounted consumer leaves. Its loader receives an `AbortSignal` and shared consumers reuse the same request. The stable root `lazy` helper keeps its existing `(load, options)` signature.
+
+```tsx
+import { cancellableLazy } from 'bingox/lazy'
+
+const Reports = cancellableLazy((signal) => import('./Reports'), {
+  fallback: () => <p>Loading reports...</p>,
+})
+```
+
 The initial object defines the store fields. `patch` notifies subscribers only for changed fields, and `reset` restores the initial values. Create the router inside a component or root scope so unmounting removes its listeners. Static routes take precedence over parameterized routes. Lazy modules should export a component as the default. Instances share the load request, and a result that arrives after unmounting cannot update the page.
 
 In the [guarded editor](interactive-state.md#guard-navigation), each record has a `Remember` boundary and a child calls `useDraft(form)` from `bingox/memory`. The [router](router.md) waits for a choice when the form contains unsaved edits. The editor can stay open, save before leaving or discard the draft. Pass accepted values to `createForm` when restoring a draft so the guard can see that it differs from the saved record.

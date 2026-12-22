@@ -85,6 +85,7 @@ if (!baseline) {
       types: ['HydrationMismatch', 'HydrationOptions', 'RenderErrorContext', 'RenderErrorHandler'],
     },
     'bingox/transaction': { values: ['transaction'], types: [] },
+    'bingox/lazy': { values: ['cancellableLazy', 'lazy'], types: ['LazyOptions'] },
     '@bingox/router': {
       values: [
         'createRouteCache',
@@ -105,7 +106,9 @@ if (!baseline) {
         'LayoutProps',
         'LoaderPayload',
         'MatchedLayout',
+        'NavigationStateOptions',
         'RouteCache',
+        'RouteCacheEvent',
         'RouteCacheOptions',
         'RouteCacheReadOptions',
         'RouteDefinition',

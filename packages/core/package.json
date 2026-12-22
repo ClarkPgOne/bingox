@@ -70,6 +70,10 @@
     "./debug": {
       "types": "./dist/debug.d.ts",
       "import": "./dist/debug.js"
+    },
+    "./lazy": {
+      "types": "./dist/lazy.d.ts",
+      "import": "./dist/lazy.js"
     }
   },
   "files": [

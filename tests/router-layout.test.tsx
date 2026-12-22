@@ -369,3 +369,40 @@ it('restores the input value after a synchronous guard rejects a query edit', ()
   expect(host.querySelector('input')).toBe(input)
   expect(input.value).toBe('kept')
 })
+
+it('restores an opt-in focused control after browser traversal', async () => {
+  history.replaceState(null, '', '/shop/first')
+  const host = document.createElement('div')
+  document.body.append(host)
+  let router!: Router
+  const stop = mount(() => {
+    router = createRouter(
+      {
+        '/first': () => <input id="first-field" value="hello" />,
+        '/second': () => <p>Second</p>,
+      },
+      { mode: 'history', base: '/shop', restoreState: { focus: true } },
+    )
+    return <router.View />
+  }, host)
+  cleanups.push(() => {
+    stop()
+    host.remove()
+  })
+  const first = host.querySelector<HTMLInputElement>('#first-field')!
+  first.focus()
+  first.setSelectionRange(1, 4)
+  expect(router.navigate('/second')).toBe(true)
+  flushSync()
+  const popped = new Promise<void>((resolve) =>
+    window.addEventListener('popstate', () => resolve(), { once: true }),
+  )
+  history.go(-1)
+  await popped
+  await expect(router.ready).resolves.toBe(true)
+  flushSync()
+  await Promise.resolve()
+  await vi.waitFor(() => expect(document.activeElement?.id).toBe('first-field'))
+  expect((document.activeElement as HTMLInputElement).selectionStart).toBe(1)
+  expect((document.activeElement as HTMLInputElement).selectionEnd).toBe(4)
+})

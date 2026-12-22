@@ -29,6 +29,7 @@ export {
   type RouteCache,
   type RouteCacheOptions,
   type RouteCacheReadOptions,
+  type RouteCacheEvent,
 } from './cache.js'
 
 export {
@@ -64,6 +65,17 @@ export interface RouterOptions<Decision extends GuardResult = GuardResult> {
   loaderData?: LoaderPayload | string
   /** Fallback for route loader failures when a route does not define its own error view. */
   errorView?: RouteErrorView
+  /** Restore scroll and focused controls when a history entry is revisited. Disabled by default. */
+  restoreState?: boolean | NavigationStateOptions
+  /** Preload internal route links when they receive pointer or keyboard intent. */
+  prefetch?: boolean
+}
+
+export interface NavigationStateOptions {
+  /** Restore window scroll coordinates stored on the history entry. */
+  scroll?: boolean
+  /** Restore a focused control identified by its id or name. */
+  focus?: boolean
 }
 
 type Navigation = boolean | Promise<boolean>
@@ -84,6 +96,8 @@ export interface Router<Result extends Navigation = Navigation> {
   navigate(url: string, replace?: boolean): Result
   /** Preload route metadata and code without changing the current location. */
   preload(url: string): Promise<boolean>
+  /** Alias for preload, intended for link intent handlers. */
+  prefetch(url: string): Promise<boolean>
   View(): () => Child
 }
 
@@ -283,6 +297,17 @@ export function createRouter(
 export function createRouter(routes: RouteTree, options?: RouterOptions): Router
 export function createRouter(routes: RouteTree, options: RouterOptions = {}): Router {
   const { mode = 'hash', base = '/', beforeEach, loaderData, errorView } = options
+  const restoreOptions =
+    options.restoreState === true
+      ? { scroll: true, focus: true }
+      : options.restoreState && typeof options.restoreState === 'object'
+        ? {
+            scroll: options.restoreState.scroll === true,
+            focus: options.restoreState.focus === true,
+          }
+        : { scroll: false, focus: false }
+  const restoreNavigation = restoreOptions.scroll || restoreOptions.focus
+  const intentPrefetch = options.prefetch === true
   let hydrationData = typeof loaderData === 'string' ? parseLoaderPayload(loaderData) : loaderData
   let hydrationAttempted = false
   if (mode !== 'hash' && mode !== 'history') throw new Error('BingoX router: unknown mode')
@@ -309,6 +334,70 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   let evaluating = false
   let disposed = false
   const preloads = new Map<string, Promise<boolean>>()
+  const navigationStateKey = '__bingoxNavigation'
+
+  type NavigationSnapshot = {
+    scroll?: { x: number; y: number }
+    focus?: { id?: string; name?: string; start?: number; end?: number }
+  }
+
+  function captureNavigationState() {
+    if (!restoreNavigation) return
+    const active = document.activeElement
+    const focus =
+      restoreOptions.focus && active instanceof HTMLElement
+        ? (() => {
+            const id = active.id || undefined
+            const name = active.getAttribute('name') || undefined
+            if (!id && !name) return undefined
+            const control = active as HTMLInputElement | HTMLTextAreaElement
+            const start =
+              typeof control.selectionStart === 'number' ? control.selectionStart : undefined
+            const end = typeof control.selectionEnd === 'number' ? control.selectionEnd : undefined
+            return { id, name, start, end }
+          })()
+        : undefined
+    const scroll = restoreOptions.scroll
+      ? { x: Number(window.scrollX) || 0, y: Number(window.scrollY) || 0 }
+      : undefined
+    const previous = history.state
+    const base =
+      previous && typeof previous === 'object' && !Array.isArray(previous) ? previous : {}
+    try {
+      history.replaceState({ ...base, [navigationStateKey]: { scroll, focus } }, '', location.href)
+    } catch {
+      // Some host history implementations reject non-cloneable state. Recovery
+      // remains best effort and never changes navigation semantics.
+    }
+  }
+
+  function restoreNavigationState(state: unknown) {
+    if (!restoreNavigation || !state || typeof state !== 'object') return
+    const snapshot = (state as Record<string, unknown>)[navigationStateKey] as
+      NavigationSnapshot | undefined
+    if (!snapshot) return
+    if (restoreOptions.scroll && snapshot.scroll && typeof window.scrollTo === 'function') {
+      window.scrollTo(snapshot.scroll.x, snapshot.scroll.y)
+    }
+    if (!restoreOptions.focus || !snapshot.focus) return
+    const { id, name, start, end } = snapshot.focus
+    const candidate =
+      (id && document.getElementById(id)) || (name && document.getElementsByName(name)[0])
+    if (!candidate || typeof candidate.focus !== 'function') return
+    candidate.focus({ preventScroll: true })
+    const control = candidate as HTMLInputElement | HTMLTextAreaElement
+    if (
+      typeof start === 'number' &&
+      typeof end === 'number' &&
+      typeof control.setSelectionRange === 'function'
+    ) {
+      try {
+        control.setSelectionRange(start, end)
+      } catch {
+        // Some controls do not expose a writable selection range.
+      }
+    }
+  }
 
   function failureView(match: RouteMatch) {
     if (match.error) return match.error
@@ -412,6 +501,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     provisional = source === 'query'
     old?.abort()
     if (abort.aborted) return false
+    if (restoreNavigation && source === 'navigate' && !replace) captureNavigationState()
     pending.value = false
     dataPending.value = false
     error.value = null
@@ -478,6 +568,11 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
           untrack(() => publish(outlet, match, editQuery))
           current.value = destination
           data.value = match.data
+          if (source === 'browser' && restoreNavigation) {
+            queueMicrotask(() => {
+              if (!disposed && current.value === destination) restoreNavigationState(history.state)
+            })
+          }
         }
       }
       finish()
@@ -605,6 +700,31 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     return task
   }
 
+  function parseIntentURL(href: string): string | undefined {
+    try {
+      if (mode === 'hash') {
+        if (!href.startsWith('#')) return
+        return localURL(href.slice(1) || '/')
+      }
+      const target = new URL(href, location.href)
+      if (target.origin !== location.origin) return
+      if (target.pathname !== prefix && !target.pathname.startsWith(prefix + '/')) return
+      return localURL((target.pathname.slice(prefix.length) || '/') + target.search)
+    } catch {
+      return
+    }
+  }
+
+  function prefetchIntent(change: Event) {
+    const target = change.target
+    if (!(target instanceof Element)) return
+    const anchor = target.closest<HTMLAnchorElement>('a[href]')
+    if (!anchor || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download'))
+      return
+    const request = parseIntentURL(anchor.getAttribute('href') || '')
+    if (request) void preload(request).catch(() => {})
+  }
+
   // A guarded field owns the draft, not the browser entry. Merge successive
   // fields on the same pending destination until the newest guard settles.
   function intent(change: Event) {
@@ -681,6 +801,10 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     window.removeEventListener('popstate', sameHashTraversal)
     window.removeEventListener('bingox:query', sync)
     window.removeEventListener('bingox:query-intent', intent)
+    if (intentPrefetch) {
+      window.removeEventListener('pointerover', prefetchIntent)
+      window.removeEventListener('focusin', prefetchIntent)
+    }
     try {
       if (provisional) restoreQuery(untrack(() => current.value))
     } finally {
@@ -697,6 +821,10 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     if (mode === 'hash' && beforeEach) window.addEventListener('popstate', sameHashTraversal)
     window.addEventListener('bingox:query', sync)
     if (beforeEach) window.addEventListener('bingox:query-intent', intent)
+    if (intentPrefetch) {
+      window.addEventListener('pointerover', prefetchIntent)
+      window.addEventListener('focusin', prefetchIntent)
+    }
   }
   const routeView = render(outlet)
   const viewWithErrors = () => {
@@ -738,6 +866,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     href: (url: string) => link(localURL(url)),
     navigate: (url: string, replace = false) => start(localURL(url), replace, 'navigate'),
     preload,
+    prefetch: preload,
     View: () => viewWithErrors,
   }
 }

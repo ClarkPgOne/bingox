@@ -254,3 +254,36 @@ it('removes a failed preload so the next request can retry', async () => {
   await expect(router.preload('/retry')).resolves.toBe(true)
   expect(attempts).toBe(2)
 })
+
+it('prefetches internal links on pointer intent without navigating', async () => {
+  let calls = 0
+  const { router } = mount(
+    {
+      '/': () => 'Home',
+      '/reports': route(() => 'Reports', undefined, { preload: () => calls++ }),
+    },
+    { prefetch: true },
+  )
+  const link = document.createElement('a')
+  link.href = '#/reports'
+  document.body.append(link)
+  link.dispatchEvent(new Event('pointerover', { bubbles: true }))
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(calls).toBe(1)
+  expect(router.path).toBe('/')
+  link.remove()
+})
+
+it('exposes prefetch as a deduplicated alias for preload', async () => {
+  let calls = 0
+  const { router } = mount({
+    '/': () => 'Home',
+    '/reports': route(() => 'Reports', undefined, { preload: () => calls++ }),
+  })
+  const first = router.prefetch('/reports')
+  const second = router.preload('/reports')
+  expect(second).toBe(first)
+  await expect(first).resolves.toBe(true)
+  expect(calls).toBe(1)
+})

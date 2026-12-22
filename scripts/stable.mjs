@@ -24,6 +24,7 @@ const stable = [
   './embed',
   './devtools',
   './debug',
+  './lazy',
 ]
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'))
 

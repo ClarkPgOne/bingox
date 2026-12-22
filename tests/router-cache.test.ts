@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { createRouteCache } from '@bingox/router'
+import { createRouteCache, type RouteCacheEvent } from '@bingox/router'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -86,5 +86,43 @@ it('clear drops all entries and rejects invalid durations', () => {
   cache.get('two', () => 2)
   expect(cache.size).toBe(2)
   cache.clear()
+  expect(cache.size).toBe(0)
+})
+
+it('bounds entries with LRU eviction and reports cache activity', async () => {
+  const events: RouteCacheEvent[] = []
+  const cache = createRouteCache({ maxEntries: 2, onEvent: (event) => events.push(event) })
+
+  await cache.get('a', () => 'A')
+  await cache.get('b', () => 'B')
+  expect(cache.peek('a')).toBe('A')
+  await cache.get('c', () => 'C')
+
+  expect(cache.size).toBe(2)
+  expect(cache.has('a')).toBe(true)
+  expect(cache.has('b')).toBe(false)
+  expect(cache.peek('c')).toBe('C')
+  expect(events).toContainEqual({ type: 'evict', key: 'b' })
+  expect(events).toContainEqual({ type: 'miss', key: 'a' })
+  expect(events).toContainEqual({ type: 'hit', key: 'a' })
+  expect(events).toContainEqual({ type: 'set', key: 'c' })
+
+  cache.invalidate('a')
+  expect(events).toContainEqual({ type: 'invalidate', key: 'a' })
+  cache.clear()
+  expect(events).toContainEqual({ type: 'clear' })
+})
+
+it('rejects invalid cache bounds and isolates observer failures', async () => {
+  expect(() => createRouteCache({ maxEntries: -1 })).toThrow(/invalid maxEntries/)
+  expect(() => createRouteCache({ maxEntries: 1.5 })).toThrow(/invalid maxEntries/)
+
+  const cache = createRouteCache({
+    maxEntries: 0,
+    onEvent: () => {
+      throw new Error('observer')
+    },
+  })
+  await expect(cache.get('item', () => 1)).resolves.toBe(1)
   expect(cache.size).toBe(0)
 })

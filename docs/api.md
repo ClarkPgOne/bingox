@@ -2,6 +2,9 @@
 
 Use the runtime and JSX compiler from the same build. This inventory covers [BingoX 1.6.0](release.md), the stable release with the same public names and types as the 1.x API. The 1.3 table below still applies. For 1.2.0 packages, start at [1.2](#new-in-12) and combine its additions with the 1.1 and 1.0 tables. The [starter](getting-started.md) includes the router, store and Vite plugin under `vendor/`. Import those packages by their `@bingox/` names inside the starter. The standalone `bingox` package supplies the runtime entries and styles below. The compiler ships inside the plugin, with no separate compiler install.
 
+The `codex/dev` v1.7 development line also contains the opt-in `bingox/lazy` entry. Import `cancellableLazy` there when a component loader must receive an `AbortSignal` and stop after its last consumer leaves. This candidate entry is outside the stable 1.6 inventory until the next release.
+The same development line adds `RouteCacheEvent`, `NavigationStateOptions`, `Router.prefetch` and the opt-in `restoreState` router option. These names remain candidate-only until the v1.7 API inventory is promoted.
+
 ## New in 1.6
 
 BingoX 1.6 adds opt-in route preloading, route-level loader recovery and a stable Vite plugin hook surface. These features are adapter-level additions and do not change the 4.5 KiB browser core budget.

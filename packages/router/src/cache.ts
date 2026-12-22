@@ -1,6 +1,12 @@
 /** A route data producer used by the adapter-neutral cache. */
 export type CacheLoader<T> = () => T | PromiseLike<T>
 
+export type RouteCacheEvent =
+  | { type: 'hit' | 'stale' | 'miss' | 'revalidate'; key: string }
+  | { type: 'set' | 'error'; key: string; error?: unknown }
+  | { type: 'invalidate' | 'evict'; key: string }
+  | { type: 'clear'; key?: undefined }
+
 export interface RouteCacheOptions {
   /** Clock used for expiry checks. Defaults to Date.now. */
   now?: () => number
@@ -8,6 +14,10 @@ export interface RouteCacheOptions {
   maxAge?: number
   /** Additional stale-while-revalidate lifetime in milliseconds. Defaults to 60 seconds. */
   staleWhileRevalidate?: number
+  /** Maximum number of values retained by this cache. Defaults to unlimited. */
+  maxEntries?: number
+  /** Observe cache activity without changing cache behavior. */
+  onEvent?: (event: RouteCacheEvent) => void
 }
 
 export interface RouteCacheReadOptions {
@@ -43,6 +53,13 @@ const finiteDuration = (value: number | undefined, fallback: number, name: strin
   return result
 }
 
+const finiteEntries = (value: number | undefined) => {
+  const result = value ?? Number.POSITIVE_INFINITY
+  if (result !== Number.POSITIVE_INFINITY && (!Number.isSafeInteger(result) || result < 0))
+    throw new Error('BingoX cache: invalid maxEntries')
+  return result
+}
+
 /**
  * Create an in-memory cache for route data and incremental static regeneration.
  * Storage and deployment invalidation can wrap this small interface without
@@ -52,7 +69,33 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
   const now = options.now ?? Date.now
   const defaultMaxAge = finiteDuration(options.maxAge, 30_000, 'maxAge')
   const defaultStale = finiteDuration(options.staleWhileRevalidate, 60_000, 'staleWhileRevalidate')
+  const maxEntries = finiteEntries(options.maxEntries)
   const entries = new Map<string, Entry>()
+  const emit = (event: RouteCacheEvent) => {
+    try {
+      options.onEvent?.(event)
+    } catch {
+      // Observability must never change cache semantics.
+    }
+  }
+
+  const touch = (key: string, entry: Entry) => {
+    if (entries.get(key) === entry) {
+      entries.delete(key)
+      entries.set(key, entry)
+    }
+  }
+
+  const trim = () => {
+    while (entries.size > maxEntries) {
+      const first = entries.entries().next().value as [string, Entry] | undefined
+      if (!first) return
+      const [key, entry] = first
+      entry.generation++
+      entries.delete(key)
+      emit({ type: 'evict', key })
+    }
+  }
 
   const durations = (read?: RouteCacheReadOptions) => ({
     maxAge: finiteDuration(read?.maxAge, defaultMaxAge, 'maxAge'),
@@ -78,6 +121,8 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
           entry.expires = expires
           entry.staleUntil = expires + stale
           entry.pending = undefined
+          touch(key, entry)
+          emit({ type: 'set', key })
         }
         return value
       })
@@ -92,6 +137,7 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
             entry.expires = current
             entry.staleUntil = current + stale
           }
+          emit({ type: 'error', key, error })
         }
         if (entry.hasValue) return entry.value as T
         throw error
@@ -112,10 +158,18 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
     if (!entry) {
       entry = { hasValue: false, expires: 0, staleUntil: 0, generation: 0 }
       entries.set(key, entry)
+      emit(force ? { type: 'revalidate', key } : { type: 'miss', key })
+      trim()
+    } else {
+      touch(key, entry)
+      if (force) emit({ type: 'revalidate', key })
     }
-    if (!force && entry.hasValue && current < entry.expires)
+    if (!force && entry.hasValue && current < entry.expires) {
+      emit({ type: 'hit', key })
       return Promise.resolve(entry.value as T)
+    }
     if (!force && entry.hasValue && current < entry.staleUntil) {
+      emit({ type: 'stale', key })
       void start(key, load, entry, maxAge, stale)
       return Promise.resolve(entry.value as T)
     }
@@ -125,16 +179,28 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
   return {
     get: (key, load, readOptions) => read(key, load, readOptions, false),
     revalidate: (key, load, readOptions) => read(key, load, readOptions, true),
-    peek: <T>(key: string) =>
-      entries.get(key)?.hasValue ? (entries.get(key)!.value as T) : undefined,
-    has: (key) => entries.get(key)?.hasValue === true,
+    peek: <T>(key: string) => {
+      const entry = entries.get(key)
+      if (!entry?.hasValue) return undefined
+      touch(key, entry)
+      emit({ type: 'hit', key })
+      return entry.value as T
+    },
+    has: (key) => {
+      const entry = entries.get(key)
+      if (!entry?.hasValue) return false
+      touch(key, entry)
+      return true
+    },
     invalidate: (key) => {
       const entry = entries.get(key)
       if (entry) entry.generation++
       entries.delete(key)
+      emit({ type: 'invalidate', key })
     },
     clear: () => {
       for (const entry of entries.values()) entry.generation++
+      if (entries.size) emit({ type: 'clear' })
       entries.clear()
     },
     get size() {

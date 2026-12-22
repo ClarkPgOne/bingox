@@ -409,6 +409,31 @@ it('handles hash echoes, external cancellation and supersession without stale wr
   expect(router.path).toBe('/wait')
 })
 
+it('restores opt-in scroll state after a back traversal', async () => {
+  history.replaceState(null, '', '/item/new')
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  Object.defineProperty(window, 'scrollX', { configurable: true, value: 12 })
+  Object.defineProperty(window, 'scrollY', { configurable: true, value: 18 })
+  const { router } = setup({ mode: 'history', restoreState: { scroll: true } })
+  await expect(router.ready).resolves.toBe(true)
+
+  expect(router.navigate('/login')).toBe(true)
+  Object.defineProperty(window, 'scrollX', { configurable: true, value: 45 })
+  Object.defineProperty(window, 'scrollY', { configurable: true, value: 54 })
+  expect(router.navigate('/item/new')).toBe(true)
+
+  const popped = new Promise<void>((resolve) =>
+    window.addEventListener('popstate', () => resolve(), { once: true }),
+  )
+  history.go(-1)
+  await popped
+  await expect(router.ready).resolves.toBe(true)
+  flushSync()
+  await vi.waitFor(() => expect(router.path).toBe('/login'))
+  expect(scrollTo).toHaveBeenLastCalledWith(45, 54)
+  scrollTo.mockRestore()
+})
+
 it('keeps a browser URL chosen before the pending hash guard settles', async () => {
   const slow = deferred<boolean>()
   const { router } = setup({ beforeEach: ({ path }) => (path === '/slow' ? slow.promise : true) })

@@ -125,6 +125,28 @@ The released 1.5.0 includes the opt-in route loader contract. `route` and `layou
 - New loader, SSR handoff and cache tests cover cancellation, stale data, disposal and failed refresh.
 - The 1.5 release records the unresolved 1.5× native mount research target as future performance work. Any performance change must include paired samples and a memory result.
 
+## 1.7 development
+
+BingoX 1.7 keeps the stable 1.6 runtime surface and starts with route-level controls that remain outside the browser core budget. The first phase is implemented on `codex/dev` and remains a development candidate until release preparation.
+
+### Phase 1 · Route cache, cancellable loading and navigation recovery
+
+- `createRouteCache` accepts an optional `maxEntries` bound with least-recently-used eviction and an `onEvent` observer. The default remains unlimited and observer failures are isolated from cache behavior.
+- The optional `bingox/lazy` entry exposes `cancellableLazy`. Its loader receives an `AbortSignal`, shared consumers reuse one request and the last consumer leaving the tree aborts an unfinished request. The existing root `lazy` API remains unchanged.
+- `Router.prefetch(url)` aliases explicit route preload. `prefetch: true` starts internal preload work on pointer intent or keyboard focus while ignoring external, download and non-self links.
+- `restoreState` is an opt-in router setting for window scroll, focused controls and text selection ranges when history entries are revisited.
+
+### Phase 1 acceptance
+
+- Route cache, preload, navigation recovery and cancellable loader regression tests pass alongside the existing suite.
+- The root production bundle remains at or below 4,608 bytes gzip.
+- Default routing and root `lazy` behavior remain unchanged when the new options are omitted.
+- The optional entry, router declarations and starter package inventories are checked by offline package verification.
+
+### Later 1.7 work
+
+Out-of-order streaming patches, bounded SSR backpressure, a TypeScript language-service package, portable DevTools transports, accessibility audits and physical Android Chrome or iOS Safari evidence remain later phases.
+
 ## 1.6 implementation history
 
 BingoX 1.6 focuses on framework foundations for large applications. The release keeps the 1.5 public API stable, keeps optional capabilities outside the core entry where possible and does not include an official UI component library.

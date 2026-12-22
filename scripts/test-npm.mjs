@@ -59,7 +59,7 @@ try {
   assert.deepEqual(bundled.exports, core.exports)
   // Measure every export resolved from the installed tarball. The core must
   // still fit the same budget even when the CLI shares private runtime code.
-  const optional = ['async', 'forms', 'memory', 'compute']
+  const optional = ['async', 'forms', 'memory', 'compute', 'lazy']
   for (const feature of ['core', ...optional, 'all']) {
     const modules = feature === 'core' ? [] : feature === 'all' ? optional : [feature]
     const imports = ['bingox', ...modules.map((name) => 'bingox/' + name)]
