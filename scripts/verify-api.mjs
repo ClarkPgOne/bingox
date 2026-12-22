@@ -94,6 +94,16 @@ if (!baseline) {
     },
     'bingox/transaction': { values: ['transaction'], types: [] },
     'bingox/lazy': { values: ['cancellableLazy', 'lazy'], types: ['LazyOptions'] },
+    'bingox/devtools': {
+      values: ['connectDevtools'],
+      types: [
+        'DevtoolsEntry',
+        'DevtoolsOptions',
+        'DevtoolsRoot',
+        'DevtoolsSnapshot',
+        'DevtoolsTransport',
+      ],
+    },
     '@bingox/router': {
       values: [
         'createRouteCache',

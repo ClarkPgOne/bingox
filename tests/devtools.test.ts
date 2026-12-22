@@ -20,9 +20,9 @@ type Snapshot = {
   }[]
 }
 const page = window as Window & { __BINGO_DEVTOOLS__?: () => Snapshot }
-function start(name: string, values = false) {
+function start(name: string, values = false, transport?: { publish(snapshot: unknown): void }) {
   return createRoot((dispose) => {
-    const send = connectDevtools(name, { values })
+    const send = connectDevtools(name, { values, transport })
     const count = trace(() => signal(0, 'count'), send)
     return { dispose, send, count }
   })
@@ -48,6 +48,30 @@ it('shares an opt-in journal between roots and drops all events and senders on f
   const next = start('New')
   expect(page.__BINGO_DEVTOOLS__!().session).not.toBe(read().session)
   next.dispose()
+})
+it('publishes isolated versioned snapshots to an optional adapter transport', () => {
+  const published: any[] = []
+  const transport = { publish: (snapshot: unknown) => published.push(snapshot) }
+  const root = start('Transport', true, transport)
+  root.count.value = 4
+  expect(published.at(-1)).toMatchObject({
+    version: 1,
+    roots: [{ id: 1, scope: 'Transport' }],
+    entries: [{ after: '4', scope: 'Transport' }],
+  })
+  const snapshot = published.at(-1)
+  snapshot.entries[0].inputs.push('changed')
+  expect(page.__BINGO_DEVTOOLS__!().entries[0].inputs).not.toContain('changed')
+
+  const failing = start('Failing', false, {
+    publish: () => {
+      throw new Error('adapter')
+    },
+  })
+  failing.count.value++
+  expect(page.__BINGO_DEVTOOLS__!().entries[0].after).toBe('[hidden]')
+  failing.dispose()
+  root.dispose()
 })
 it('bounds every snapshot dimension and copies nested input paths', () => {
   const { send, dispose } = start('x'.repeat(170), true)

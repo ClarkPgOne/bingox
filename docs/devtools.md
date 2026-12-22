@@ -49,6 +49,22 @@ const dispose = mount(App, '#app')
 
 The connection publishes its label immediately, including while idle. Event names and dependency paths are visible. Value previews are hidden by default. For non-sensitive development data, use `connectDevtools('Cart', { values: true })`. **Every script running on the inspected page can read the snapshot.** Keep secrets, personal data and private keys out of labels, event names, dependency paths and previews. Guard both the connection and tracing with the development flag. The playground deliberately exposes sample numbers and product names.
 
+An adapter can receive the same versioned snapshots without using the Chromium panel. Pass a `transport` to the first active connection. Its `publish` method receives immutable-by-convention copies with `version: 1`, `roots`, `totalRoots` and bounded `entries`. Transport exceptions are ignored, so an unavailable collector cannot affect tracing.
+
+```ts
+import { connectDevtools, type DevtoolsTransport } from 'bingox/devtools'
+
+const transport: DevtoolsTransport = {
+  publish(snapshot) {
+    navigator.sendBeacon('/debug/bingo', JSON.stringify(snapshot))
+  },
+}
+
+const record = connectDevtools('Cart', { transport })
+```
+
+The page hook remains available for the built-in panel. Treat transport snapshots as development diagnostics. They are not an application data channel and should not contain secrets.
+
 DOM records are optional. The [playground](../examples/playground/src/Examples.tsx) observes its own preview with `MutationObserver` and sends summaries to the same sink. Mutation records can group several changes and omit property-only updates. They provide no paint or frame timing.
 
 ## Lifetime and limits
