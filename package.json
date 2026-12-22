@@ -38,7 +38,7 @@
     "bench:playground": "npm run build && node scripts/bench-playground.mjs",
     "bench:forms": "npm run pack:npm && node scripts/form-profile.mjs",
     "bench:performance": "npm run build:lib && node scripts/performance.mjs",
-    "check": "node --test scripts/stable.test.mjs && npm run test:performance && npm run verify:english && npm run typecheck && npm test && npm run test:retention && npm run size && npm run verify:browsers && npm run verify:v1 && npm run verify:v1.1 && npm run verify:optimizations && npm run verify:inputs && npm run verify:webkit-input && npm run verify:tree && npm run verify:setup && npm run verify:subscriptions && npm run verify:frames && npm run verify:branches && npm run test:browser",
+    "check": "node --test scripts/stable.test.mjs && npm run test:performance && npm run verify:english && npm run typecheck && npm test && npm run test:retention && npm run size && npm run verify:browsers && npm run verify:v1 && npm run verify:v1.1 && npm run verify:optimizations && npm run verify:inputs && npm run verify:webkit-input && npm run verify:tree && npm run verify:setup && npm run verify:subscriptions && npm run verify:frames && npm run verify:branches && npm run test:browser && npm run test:accessibility",
     "create:app": "node scripts/pack-release.mjs --starter",
     "create:preview": "npm run build:lib && node packages/create-bingox/index.mjs",
     "format": "prettier --write packages examples benchmarks scripts tests '*.json' '*.ts'",
@@ -101,7 +101,8 @@
     "test:delivery": "npm run build:delivery && node scripts/test-release.mjs --build-app && node scripts/site-smoke.mjs && node scripts/editor-test.mjs && node scripts/static-smoke.mjs --all && node scripts/forms-smoke.mjs && node scripts/interaction-smoke.mjs && node scripts/form-state-smoke.mjs && node scripts/ime-smoke.mjs && npm run test:router && npm run test:hot && npm run test:server",
     "verify:v1.1": "node scripts/verify-browsers.mjs --v1.1",
     "verify:v1": "node scripts/verify-browsers.mjs --v1 && node scripts/verify-tree.mjs --v1 && node scripts/verify-list-v1.mjs",
-    "test:mobile": "npm run build:lib && node scripts/mobile-compat-smoke.mjs"
+    "test:mobile": "npm run build:lib && node scripts/mobile-compat-smoke.mjs",
+    "test:accessibility": "npm run build && node scripts/a11y-smoke.mjs"
   },
   "devDependencies": {
     "@babel/core": "7.29.7",

@@ -145,7 +145,7 @@ BingoX 1.7 keeps the stable 1.6 runtime surface and starts with route-level cont
 
 ### Later 1.7 work
 
-The second phase adds bounded SSR delivery and an optional TypeScript language-service package. Out-of-order streaming patches, portable DevTools transports, a full accessibility audit and physical Android Chrome or iOS Safari evidence remain later phases.
+The second phase adds bounded SSR delivery and an optional TypeScript language-service package. The next phase adds portable DevTools transports and a browser-level accessibility audit. Out-of-order streaming patches and physical Android Chrome or iOS Safari evidence remain later investigations.
 
 ### Phase 2 · Stream delivery and editor diagnostics
 
@@ -153,6 +153,17 @@ The second phase adds bounded SSR delivery and an optional TypeScript language-s
 - `@bingox/language-service` creates a TypeScript language service over an in-memory file set and supports incremental `updateFile` calls.
 - `getDiagnostics` combines TypeScript syntax and semantic diagnostics with `toDiagnostic` results from the BingoX compiler.
 - The package and server helper stay optional and have no effect on the core browser bundle or stable runtime entry points.
+
+### Phase 3 · Portable diagnostics and accessibility audit
+
+- `connectDevtools` can publish bounded versioned snapshots to an optional transport while preserving the built-in page hook. Adapter failures are isolated from tracing.
+- `npm run test:accessibility` runs the playground and large-form audit in pinned Chromium, Firefox and WebKit. It checks keyboard order, focus retention, accessible names, live and busy states, invalid fields and narrow viewport overflow.
+- The audit remains an automation check. Screen-reader review, physical keyboard behavior and Android Chrome or iOS Safari input-method evidence still require human testing on real devices.
+
+### Remaining 1.7 investigations
+
+- Out-of-order streaming patches need a separate hydration protocol and recovery model. They remain deferred until ordered delivery has a compatibility design.
+- Physical mobile keyboard and input-method validation remains pending until Android and iOS devices are available.
 
 ## 1.6 implementation history
 

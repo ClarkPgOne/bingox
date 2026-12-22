@@ -182,6 +182,7 @@ Run the following scripts from the repository root. Build the [documentation sit
 | `npm run test:site` | Build the documentation and test links, mobile widths and the embedded playground. |
 | `npm run test:static` | Check [static generation](docs/static.md) and links without JavaScript. |
 | `npm run test:interactions` | Check the [interactive state APIs](docs/interactive-state.md) in three browsers. Cover form state, saves, draft recovery, totals, hydration and guarded query navigation. |
+| `npm run test:accessibility` | Audit keyboard order, focus retention, accessible names, live and busy states, invalid fields and mobile overflow in the three pinned browsers. |
 | `npm run test:forms` | Exercise multiple selections and synthetic composition in three engines. |
 | `npm run bench:tree:local` | Check 270 new documents without replacing the historical tree report. |
 | `npm run dev` | Build the workspace packages and start the playground. |
