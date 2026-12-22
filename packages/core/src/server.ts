@@ -11,12 +11,19 @@ export interface RenderOptions {
   onError?: RenderErrorHandler
 }
 
+export type StreamPipeEvent =
+  | { type: 'write'; index: number; length: number }
+  | { type: 'close' }
+  | { type: 'abort'; error: unknown }
+
 /** Options for piping ordered server chunks through a WHATWG WritableStream. */
 export interface StreamPipeOptions {
   /** Abort the producer and destination when the request is cancelled. */
   signal?: AbortSignal
   /** Leave the destination open after the final chunk. Defaults to true. */
   close?: boolean
+  /** Observe pipe progress without changing backpressure or error behavior. */
+  onEvent?: (event: StreamPipeEvent) => void
 }
 
 let keyed = false
@@ -373,6 +380,14 @@ export async function pipeToWritable(
   const writer = destination.getWriter()
   const iterator = source[Symbol.asyncIterator]()
   let completed = false
+  let index = 0
+  const emit = (event: StreamPipeEvent) => {
+    try {
+      options.onEvent?.(event)
+    } catch {
+      // Observability must never change streaming semantics.
+    }
+  }
   try {
     while (true) {
       const step = await waitFor(options.signal, () => iterator.next())
@@ -382,11 +397,14 @@ export async function pipeToWritable(
       await waitFor(options.signal, () => writer.ready)
       options.signal?.throwIfAborted()
       await waitFor(options.signal, () => writer.write(chunk))
+      emit({ type: 'write', index: index++, length: chunk.length })
     }
     options.signal?.throwIfAborted()
     if (options.close !== false) await writer.close()
+    if (options.close !== false) emit({ type: 'close' })
     completed = true
   } catch (error) {
+    emit({ type: 'abort', error })
     if (!completed) {
       void Promise.resolve(iterator.return?.()).catch(() => {})
       // Do not wait for a blocked sink write. WritableStream.abort() is

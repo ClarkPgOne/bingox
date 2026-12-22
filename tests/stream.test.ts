@@ -19,6 +19,7 @@ import {
 describe('ordered server streaming', () => {
   it('pipes one section at a time and closes the destination after backpressure drains', async () => {
     const writes: string[] = []
+    const events: string[] = []
     const release: Array<() => void> = []
     let closed = false
     const destination = new WritableStream<string>(
@@ -33,7 +34,10 @@ describe('ordered server streaming', () => {
       },
       { highWaterMark: 1 },
     )
-    const piping = pipeToWritable(renderToStream([() => 'one', () => 'two']), destination)
+    const piping = pipeToWritable(renderToStream([() => 'one', () => 'two']), destination, {
+      onEvent: (event) =>
+        events.push(event.type + (event.type === 'write' ? `:${event.index}` : '')),
+    })
     await vi.waitFor(() => expect(writes).toEqual(['one']))
     expect(release).toHaveLength(1)
     release.shift()!()
@@ -41,6 +45,7 @@ describe('ordered server streaming', () => {
     release.shift()!()
     await expect(piping).resolves.toBeUndefined()
     expect(closed).toBe(true)
+    expect(events).toEqual(['write:0', 'write:1', 'close'])
   })
 
   it('aborts the destination and source when a pipe request is cancelled', async () => {
@@ -76,6 +81,34 @@ describe('ordered server streaming', () => {
     await expect(piping).rejects.toBe(reason)
     await vi.waitFor(() => expect(aborted).toHaveBeenCalledWith(reason))
     expect(closed).toBe(true)
+  })
+
+  it('isolates stream observers from successful and failed pipes', async () => {
+    const events: string[] = []
+    const destination = new WritableStream<string>()
+    await expect(
+      pipeToWritable(renderToStream([() => 'ok']), destination, {
+        onEvent(event) {
+          events.push(event.type)
+          throw new Error('observer')
+        },
+      }),
+    ).resolves.toBeUndefined()
+    expect(events).toEqual(['write', 'close'])
+
+    const failure = new Error('sink')
+    const failedEvents: string[] = []
+    const failing = new WritableStream<string>({
+      write() {
+        return Promise.reject(failure)
+      },
+    })
+    await expect(
+      pipeToWritable(renderToStream([() => 'bad']), failing, {
+        onEvent: (event) => failedEvents.push(event.type),
+      }),
+    ).rejects.toBe(failure)
+    expect(failedEvents).toEqual(['abort'])
   })
 
   it('escapes each synchronous view and never treats strings as HTML', async () => {

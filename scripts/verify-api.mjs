@@ -83,6 +83,7 @@ if (!baseline) {
         'RenderErrorContext',
         'RenderErrorHandler',
         'RenderOptions',
+        'StreamPipeEvent',
         'StreamPipeOptions',
         'StreamSection',
       ],

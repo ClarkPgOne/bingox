@@ -153,11 +153,12 @@ import { pipeToWritable } from 'bingox/server'
 async function writeResponse(destination: WritableStream<string>, request: Request) {
   await pipeToWritable(stream(request.signal), destination, {
     signal: request.signal,
+    onEvent: (event) => metrics.observe('ssr_pipe', event),
   })
 }
 ```
 
-The helper waits for the destination writer before pulling the next section, so a slow client cannot accumulate an unbounded chunk queue. It closes the destination after the final section by default. Set `close: false` when the adapter owns the response lifetime. Cancellation stops the source and asynchronously aborts a blocked destination while preserving the original request error.
+The helper waits for the destination writer before pulling the next section, so a slow client cannot accumulate an unbounded chunk queue. It closes the destination after the final section by default. Set `close: false` when the adapter owns the response lifetime. `onEvent` receives `write` with a zero-based section index and string length, `close` after a normal close, or `abort` with the original error. Observer failures are ignored. Cancellation stops the source and asynchronously aborts a blocked destination while preserving the original request error.
 
 The example sends the product and estimate as two sections. Its [HTTP adapter](../examples/server/respond.mjs) waits for socket capacity, aborts when the client disconnects and keeps the trusted document shell separate. After the response starts, a rendering failure closes the response.
 
