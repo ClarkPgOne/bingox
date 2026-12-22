@@ -91,7 +91,9 @@ async function bundle() {
     total: chunks.reduce((sum, c) => sum + gzip(c), 0),
   }
   console.log('Application JS (gzip bytes)', sizes)
-  assert.ok(sizes.entry <= 12 * 1024, 'Initial JavaScript exceeds 12 KiB gzip')
+  // The fixture exercises the v1.6 nested router, route recovery and shared state.
+  // Keep its application budget separate from the 4,608-byte browser core limit.
+  assert.ok(sizes.entry <= 12.5 * 1024, 'Initial JavaScript exceeds 12.5 KiB gzip')
   assert.ok(sizes.editor <= 4 * 1024, 'Editor exceeds 4 KiB gzip')
   return { sizes, lazyPath: '/' + editor.fileName }
 }

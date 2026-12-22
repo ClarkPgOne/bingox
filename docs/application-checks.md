@@ -6,7 +6,7 @@ Run `npm run test:application` with the locked dependencies and the Playwright b
 
 The check installs both local npm archives into a temporary directory with a fresh, offline cache. It generates a project with the packaged CLI and copies in the [warehouse fixture](../tests/fixtures/application/main.tsx). The generated router, store and Vite plugin use the standalone runtime from the installed npm archive. The workspace supplies only the locked build tools. TypeScript checks the project and Vite builds it for production.
 
-The entry includes the dashboard, warehouse layout, inventory, routing and shared state. The form helper belongs to the dynamically imported editor. The test checks Rollup's removed exports for unused core functions, rejects workspace modules in the browser build and allows two JavaScript chunks. The entry budget is 12 KiB gzip and the editor budget is 4 KiB gzip. These are fixture budgets including application code, separate from the full core measurement in `npm run size`.
+The entry includes the dashboard, warehouse layout, inventory, routing and shared state. The form helper belongs to the dynamically imported editor. The test checks Rollup's removed exports for unused core functions, rejects workspace modules in the browser build and allows two JavaScript chunks. The entry budget is 12.5 KiB gzip and the editor budget is 4 KiB gzip. These are fixture budgets including application code, separate from the full core measurement in `npm run size`. The 12.5 KiB budget covers the v1.6 nested router and recovery paths. The browser core remains capped at 4,608 gzip bytes.
 
 ## How to read the results
 
