@@ -1,4 +1,4 @@
-# BingoX 1.6.0
+# BingoX 1.7.0
 
 **Write state with `let`. Update the DOM where the value changes.**
 
@@ -6,16 +6,16 @@ BingoX is a TypeScript UI framework. Its JSX compiler turns components into DOM 
 
 [Getting started](docs/getting-started.md) · [Components and APIs](docs/guide.md) · [Runtime on npm](https://www.npmjs.com/package/bingox) · [Starter on npm](https://www.npmjs.com/package/create-bingox) · [Release guide](docs/release.md)
 
-**BingoX 1.6.0** adds route preloading and recovery, structured SSR and hydration errors, typed Vite plugin lifecycle hooks and an optional large-project starter. It keeps the 1.x public API and the small browser runtime. Read the [release guide](docs/release.md) and [changelog](CHANGELOG.md).
+**BingoX 1.7.0** adds bounded SSR stream delivery, optional TypeScript language-service diagnostics, versioned DevTools transport and a cross-browser accessibility audit. It also includes route preloading and recovery, structured SSR and hydration errors, typed Vite plugin lifecycle hooks and the large-project starter. It keeps the 1.x public API and the small browser runtime. Read the [release guide](docs/release.md) and [changelog](CHANGELOG.md).
 
-**[New in 1.6.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.6.0)** · Preload route modules, recover failed views, inspect plugin diagnostics and [start a large application](docs/large-projects.md) with shared runtime chunks.
+**[New in 1.7.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.7.0)** · Stream SSR sections with backpressure, inspect versioned diagnostics, run the accessibility audit and [start a large application](docs/large-projects.md) with shared runtime chunks.
 
 ## Start here
 
 Use Node.js 22.18 or newer with npm. Choose a new lowercase project directory.
 
 ```sh
-npm create bingox@1.6.0 my-app
+npm create bingox@1.7.0 my-app
 cd my-app
 npm install
 npm run dev
@@ -47,7 +47,7 @@ Click twice to see **2 × 2 = 4**. Run `npm run build` to check types and create
 ### Add the runtime to an existing project
 
 ```sh
-npm install bingox@1.6.0
+npm install bingox@1.7.0
 ```
 
 Use [explicit signals and effects](docs/getting-started.md#install-the-runtime) in plain JavaScript or TypeScript. The [starter](https://www.npmjs.com/package/create-bingox) supplies the Vite plugin for JSX and reactive `let` declarations.
@@ -79,11 +79,11 @@ The runtime and starter include four optional modules. The [order editor](docs/i
 Save a complete copy of your app, including `vendor/` and the lockfile, and back up important drafts. Stop the dev server. From the starter project directory, run these two read-only checks.
 
 ```sh
-npx create-bingox@1.6.0 doctor
-npx create-bingox@1.6.0 upgrade --dry-run
+npx create-bingox@1.7.0 doctor
+npx create-bingox@1.7.0 upgrade --dry-run
 ```
 
-For 1.6.0, use the published starter package for every step. When upgrading from 1.3.0 or an earlier release, review workspaces and dependency ranges manually before making changes. Read the [starter upgrade guide](docs/starter-upgrade.md) before using `upgrade --apply`. The [migration guide](docs/migration.md) covers runtime-only apps, manual upgrades for customized or preview starters, input validation changes and rollback.
+For 1.7.0, use the published starter package for every step. When upgrading from 1.3.0 or an earlier release, review workspaces and dependency ranges manually before making changes. Read the [starter upgrade guide](docs/starter-upgrade.md) before using `upgrade --apply`. The [migration guide](docs/migration.md) covers runtime-only apps, manual upgrades for customized or preview starters, input validation changes and rollback.
 
 Since 1.1, simple destructured props follow parent updates. Use `const initial = props.title` during setup to keep a snapshot, or set `reactiveProps: false` in the Vite plugin to preserve 1.0 behavior across the app. Form bindings update the model before JSX event handlers on the same control run.
 
@@ -113,10 +113,10 @@ Read the [component and API guide](docs/guide.md), [compiler diagnostics and com
 
 ## Run the playground
 
-Check out the release tag to run the 1.6.0 playground. The workspace uses pnpm for installation and npm for scripts.
+Check out the release tag to run the 1.7.0 playground. The workspace uses pnpm for installation and npm for scripts.
 
 ```sh
-git clone --branch v1.6.0 https://github.com/ClarkPgOne/bingox.git
+git clone --branch v1.7.0 https://github.com/ClarkPgOne/bingox.git
 cd bingox
 npx pnpm@11.25.0 install --frozen-lockfile
 npm run dev

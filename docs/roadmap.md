@@ -1,6 +1,6 @@
 # BingoX roadmap
 
-The [1.6.0 release](#160-release) provides route recovery, plugin contracts and a large-project starter. The [release guide](release.md) covers installation, compatibility and measured performance.
+The [1.7.0 release](#170-release) provides route recovery, bounded SSR delivery, language-service diagnostics, portable DevTools transport and a cross-browser accessibility audit. The [release guide](release.md) covers installation, compatibility and measured performance.
 
 | Milestone | Available                                                                                                                                                                                                                                                                                                                                                                                                                                    | Remaining work                                                                                                                                                            |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -14,6 +14,18 @@ The [1.6.0 release](#160-release) provides route recovery, plugin contracts and 
 | 1.1       | [Component communication](communication.md), reactive destructuring, typed model pairs and events, nested context, public handles, refs, scoped slots, [context tracing](communication-debug.md), [client error boundaries](errors.md) and [communication metadata](diagnostics.md#communication-metadata).                                                                                                                                  | Extend [upgrade coverage](migration.md) to more applications and repeat the [application checks](application-checks.md) on physical devices.                              |
 | 1.2       | [Interactive state](interactive-state.md) covers asynchronous actions, number and money bindings, draft restoration and incremental totals. Performance reports include paired timings and same-build controls.                                                                                                                                                                                                                              | Complete the [physical keyboard checks](mobile.md#physical-validation) on Android Chrome and iOS Safari. Continue monitoring short measurements with same-build controls. |
 | 1.3       | [Form state](forms.md), [scoped draft controls](interactive-state.md), guarded query edits and [starter upgrades](starter-upgrade.md).                                                                                                                                                                                                                                                                                                       | Repeat the [release checks](#release-checks) on future builds and complete the device checklist.                                                                          |
+
+## 1.7.0 release
+
+BingoX 1.7.0 keeps the 1.6 runtime surface and adds bounded server stream delivery, an optional TypeScript language-service package, versioned DevTools transport snapshots and a pinned cross-browser accessibility audit. Route cache, cancellable loading, prefetch and navigation recovery remain available from the 1.6 foundation.
+
+### v1.7 acceptance results
+
+- SSR stream piping reports write, close and abort events while preserving backpressure and original errors.
+- The optional language service combines TypeScript and BingoX diagnostics without entering the browser runtime bundle.
+- DevTools transport snapshots are versioned, bounded and isolated from application tracing failures.
+- The accessibility audit passed pinned Chromium, Firefox and WebKit checks for keyboard order, focus retention, ARIA state and narrow layouts.
+- The full CI run passed 975 unit tests, upgrade and rollback checks, delivery checks, long application checks and the 4,608-byte core budget.
 
 ## 1.6.0 release
 

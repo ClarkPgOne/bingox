@@ -45,7 +45,11 @@ function surface(version) {
 }
 const lines = (versions) => new Set(versions.map(surface)).size
 const releases = Object.keys(baselines)
-const versionedTables = json('package.json').version.startsWith('1.6.') ? ['1.5.0'] : []
+const versionedTables = json('package.json').version.startsWith('1.7.')
+  ? ['1.5.0', '1.6.0']
+  : json('package.json').version.startsWith('1.6.')
+    ? ['1.5.0']
+    : []
 const current = lines([...releases, ...versionedTables, json('package.json').version])
 assert.equal(tables.length, current, 'One API table per distinct public surface')
 const count = baseline ? lines(releases.slice(0, consumers.length)) : current

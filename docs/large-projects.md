@@ -16,7 +16,7 @@ npm run dev
 When the v1.6 package is published, the equivalent npm command is:
 
 ```sh
-npm create bingox@1.6.0 my-app -- --template large
+npm create bingox@1.7.0 my-app -- --template large
 ```
 
 The default command keeps generating the small single-file starter:

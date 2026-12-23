@@ -1,5 +1,19 @@
 # Changelog
 
+## [BingoX 1.7.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.7.0)
+
+Create an app with `npm create bingox@1.7.0 my-app` or install the standalone runtime with `npm install bingox@1.7.0`.
+
+### Streaming, diagnostics and accessibility
+
+- `pipeToWritable` consumes ordered SSR sections with backpressure, request cancellation and write, close and abort observers while preserving original errors.
+- The optional `@bingox/language-service` package combines TypeScript syntax and semantic diagnostics with BingoX compiler diagnostics over an in-memory file set.
+- `connectDevtools` can publish bounded versioned snapshots to a transport. Adapter failures stay isolated from application tracing and the built-in Chromium panel remains available.
+- Route cache bounds, cancellable lazy loading, route prefetch and navigation-state restoration are covered by the v1.7 compatibility inventory.
+- The pinned accessibility audit checks keyboard order, focus retention, accessible names, live and busy states, invalid fields and narrow layouts in Chromium, Firefox and WebKit.
+
+The release passed 975 unit tests, upgrade and rollback checks, delivery checks, long application checks, pinned browser checks and the 4,608-byte core budget. Physical Android and iOS input-method validation remains a separate device task.
+
 ## [BingoX 1.6.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.6.0)
 
 Create an app with `npm create bingox@1.6.0 my-app` or install the standalone runtime with `npm install bingox@1.6.0`.

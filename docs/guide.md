@@ -144,7 +144,7 @@ function App() {
 const unmount = mount(App, '#app')
 ```
 
-On the v1.7 development branch, import `cancellableLazy` from `bingox/lazy` when a module request should stop after its last mounted consumer leaves. Its loader receives an `AbortSignal` and shared consumers reuse the same request. The stable root `lazy` helper keeps its existing `(load, options)` signature.
+Import `cancellableLazy` from `bingox/lazy` when a module request should stop after its last mounted consumer leaves. Its loader receives an `AbortSignal` and shared consumers reuse the same request. The stable root `lazy` helper keeps its existing `(load, options)` signature.
 
 ```tsx
 import { cancellableLazy } from 'bingox/lazy'

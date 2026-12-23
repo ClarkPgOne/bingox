@@ -1,6 +1,6 @@
-# BingoX 1.6.0
+# BingoX 1.7.0
 
-BingoX 1.6.0 retains the 1.x runtime API and adds route recovery, SSR and hydration error context, and typed plugin contracts in the optional packages. For a runtime-only app, run `npm install /path/to/bingox-1.6.0.tgz` using the verified archive from `dist/development/npm/1.6.0/`. The commands and links below refer to the stable 1.6.0 release.
+BingoX 1.7.0 retains the 1.x runtime API and adds bounded SSR stream delivery, optional language-service diagnostics and versioned DevTools transport alongside the route recovery and typed plugin contracts. For a runtime-only app, run `npm install /path/to/bingox-1.7.0.tgz` using the verified archive from `dist/development/npm/1.7.0/`. The commands and links below refer to the stable 1.7.0 release.
 
 BingoX is a TypeScript UI framework. Its runtime tracks the values each binding reads and updates the corresponding DOM nodes. This ES module includes signals, a scheduler and DOM bindings with no external runtime dependencies.
 
@@ -9,7 +9,7 @@ BingoX is a TypeScript UI framework. Its runtime tracks the values each binding 
 Run this command in an existing JavaScript or TypeScript project.
 
 ```sh
-npm install bingox@1.6.0
+npm install bingox@1.7.0
 ```
 
 Save this example as `counter.mjs` and run `node counter.mjs`.
@@ -52,7 +52,7 @@ Each click updates the button text. Call `stop()` when you remove the button.
 JSX and reactive `let` declarations require the matching BingoX compiler. Use Node.js 22.18 or newer. Create an app with the [starter](https://www.npmjs.com/package/create-bingox) in a new lowercase folder.
 
 ```sh
-npm create bingox@1.6.0 my-app
+npm create bingox@1.7.0 my-app
 cd my-app
 npm install
 npm run dev
@@ -67,25 +67,25 @@ Open the URL printed by Vite and edit `src/main.tsx`. The starter loads the runt
 - Import `Remember` and `remember` from `bingox/memory` to separate drafts by account and record. Keep sensitive fields outside persisted state.
 - Import `sumBy`, `countBy`, `avgBy` and `groupBy` from `bingox/compute` for incremental calculations. Use `.track()` in plain TypeScript.
 
-Try the [order editor](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/docs/interactive-state.md#edit-an-order) in a generated app.
+Try the [order editor](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/docs/interactive-state.md#edit-an-order) in a generated app.
 
 ## Save or discard changes
 
-Use `createForm` from [`bingox/forms`](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/docs/forms.md) to track flat fields. Pass `form.ref` to the form and give each control a matching `name`. Read `form.edited` for changed fields, `form.errors` for messages and `form.pending` for input still being composed or delayed. Track network activity with a separate action.
+Use `createForm` from [`bingox/forms`](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/docs/forms.md) to track flat fields. Pass `form.ref` to the form and give each control a matching `name`. Read `form.edited` for changed fields, `form.errors` for messages and `form.pending` for input still being composed or delayed. Track network activity with a separate action.
 
-In a component inside `Remember`, write `const draft = useDraft(form)` using [`bingox/memory`](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/docs/interactive-state.md). After validation, capture `const accept = draft.beginSave()` before sending the request. Call `accept()` only when that request succeeds. Further edits remain unsaved. To abandon a draft, call `draft.discard()`.
+In a component inside `Remember`, write `const draft = useDraft(form)` using [`bingox/memory`](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/docs/interactive-state.md). After validation, capture `const accept = draft.beginSave()` before sending the request. Call `accept()` only when that request succeeds. Further edits remain unsaved. To abandon a draft, call `draft.discard()`.
 
 ## Component APIs
 
-- Use [`bingox/components`](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/docs/communication.md) for scoped context, refs and named slots. In JSX, import `emit` and `expose` by name so the compiler can connect them to the current component.
-- Wrap a client view in [`ErrorBoundary`](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/docs/errors.md) from `bingox/errors` to show a fallback and let the user retry a failed render.
+- Use [`bingox/components`](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/docs/communication.md) for scoped context, refs and named slots. In JSX, import `emit` and `expose` by name so the compiler can connect them to the current component.
+- Wrap a client view in [`ErrorBoundary`](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/docs/errors.md) from `bingox/errors` to show a fallback and let the user retry a failed render.
 
-The [API reference](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/docs/api.md) lists the runtime exports and TypeScript types.
+The [API reference](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/docs/api.md) lists the runtime exports and TypeScript types.
 
 ## Upgrade from 1.0, 1.1 or 1.2
 
-Save your app source, manifest, lockfile and vendor snapshots together. Back up important drafts. For runtime-only projects, install `bingox@1.6.0` and review the [migration guide](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/docs/migration.md) for input and navigation changes.
+Save your app source, manifest, lockfile and vendor snapshots together. Back up important drafts. For runtime-only projects, install `bingox@1.7.0` and review the [migration guide](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/docs/migration.md) for input and navigation changes.
 
-For starter projects, run `npx create-bingox@1.6.0 doctor` in the app directory, then preview replacements with `npx create-bingox@1.6.0 upgrade --dry-run`. The [starter upgrade guide](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/docs/starter-upgrade.md) explains how to update all four vendor packages together and recover from an interruption.
+For starter projects, run `npx create-bingox@1.7.0 doctor` in the app directory, then preview replacements with `npx create-bingox@1.7.0 upgrade --dry-run`. The [starter upgrade guide](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/docs/starter-upgrade.md) explains how to update all four vendor packages together and recover from an interruption.
 
-[Getting started](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/docs/getting-started.md) · [Components and APIs](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/docs/guide.md) · [Source](https://github.com/ClarkPgOne/bingox/tree/v1.6.0) · [MIT license](https://github.com/ClarkPgOne/bingox/blob/v1.6.0/LICENSE)
+[Getting started](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/docs/getting-started.md) · [Components and APIs](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/docs/guide.md) · [Source](https://github.com/ClarkPgOne/bingox/tree/v1.7.0) · [MIT license](https://github.com/ClarkPgOne/bingox/blob/v1.7.0/LICENSE)
