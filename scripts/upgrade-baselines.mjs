@@ -45,6 +45,17 @@ export const baselines = {
     runtime: 'consumer-1.3.mjs',
     component: 'Editor',
   },
+  '1.7.0': {
+    integrity: {
+      bingox:
+        'cocDCGhQ3y2ZV76qZYC7YrGktwEpU9cFWIcYlxcGeYTRS+bKGy5Nei9prPhUmDXx1a1THsPEYMZFrDtHoQZiqQ==',
+      'create-bingox':
+        '9JpuqlitXaZJd6zpVxHVUfuL4PKEyPVOfdOOeGLcw1WBc4d21aF5+JuJBj7uoOPMuZL5o3KHQVyOrAaHqh8QeA==',
+    },
+    declarations: 'navigation.tsx',
+    runtime: 'consumer-1.7.mjs',
+    component: 'RouteCache',
+  },
 }
 
 export function consumersThrough(version) {

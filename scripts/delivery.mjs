@@ -12,9 +12,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { verifyBuildVersion } from './release-files.mjs'
 
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
-assert.match(version, /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/)
+verifyBuildVersion(version)
 const name = 'BingoX-' + version
 const staging = mkdtempSync(join(tmpdir(), 'bingo-delivery-'))
 const folder = join(staging, name)

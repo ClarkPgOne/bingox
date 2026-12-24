@@ -31,31 +31,18 @@ const archives = baseline || resolve('dist/development/npm', version)
 // Tables list additions newest first. A published baseline must still have
 // exactly its original entries, values and types, even after promotion.
 const consumers = baseline ? consumersThrough(version) : Object.values(baselines)
-const allTables = marked
+// API additions are independent of the starter versions in the upgrade matrix.
+// The 1.7 starter includes the 1.5 and 1.6 additions even without those fixtures.
+const surfaces = ['1.7', '1.6', '1.5', '1.3', '1.2', '1.1', '1.0']
+const tables = marked
   .lexer(readFileSync('docs/api.md', 'utf8'))
   .filter((t) => t.type === 'table' && t.header[0].text === 'Module')
-// The 1.6 table becomes part of the stable inventory when package.json moves
-// to 1.6. Keep it out of the historical inventory for older baselines.
-const tables = json('package.json').version.startsWith('1.5.') ? allTables.slice(1) : allTables
-// Count distinct API surfaces. 1.4 retains the 1.3 inventory, so its
-// tarballs must still match every name and type in the same four tables.
-function surface(version) {
-  const line = version.split('.').slice(0, 2).join('.')
-  return line === '1.4' ? '1.3' : line
-}
-const lines = (versions) => new Set(versions.map(surface)).size
-const releases = Object.keys(baselines)
-const versionedTables = json('package.json').version.startsWith('1.7.')
-  ? ['1.5.0', '1.6.0']
-  : json('package.json').version.startsWith('1.6.')
-    ? ['1.5.0']
-    : []
-const current = lines([...releases, ...versionedTables, json('package.json').version])
-assert.equal(tables.length, current, 'One API table per distinct public surface')
-const count = baseline ? lines(releases.slice(0, consumers.length)) : current
+assert.equal(tables.length, surfaces.length, 'One API table per distinct public surface')
+const first = baseline ? surfaces.indexOf(version.split('.').slice(0, 2).join('.')) : 0
+assert.ok(first >= 0, 'Missing API inventory for ' + version)
 const expected = new Map()
 const names = (cell) => cell.tokens.filter((t) => t.type === 'codespan').map((t) => t.text)
-for (const table of tables.slice(-count)) {
+for (const table of tables.slice(first)) {
   for (const [entry, runtime, types] of table.rows) {
     const [name] = names(entry)
     const spec = expected.get(name) ?? { values: [], types: [] }
@@ -63,125 +50,6 @@ for (const table of tables.slice(-count)) {
     spec.types.push(...names(types))
     expected.set(name, spec)
   }
-}
-// v1.6 development entries are intentionally excluded from historical
-// compatibility tables until the first stable release that contains them.
-if (!baseline) {
-  const candidate = {
-    'bingox/server': {
-      values: [
-        'asyncComponent',
-        'component',
-        'computed',
-        'defer',
-        'element',
-        'fragment',
-        'listBlock',
-        'pipeToWritable',
-        'renderToStream',
-        'renderToString',
-        'renderToStringAsync',
-        'signal',
-      ],
-      types: [
-        'RenderErrorContext',
-        'RenderErrorHandler',
-        'RenderOptions',
-        'StreamPipeEvent',
-        'StreamPipeOptions',
-        'StreamSection',
-      ],
-    },
-    'bingox/hydrate': {
-      values: ['component', 'computed', 'element', 'fragment', 'hydrate', 'listBlock', 'signal'],
-      types: ['HydrationMismatch', 'HydrationOptions', 'RenderErrorContext', 'RenderErrorHandler'],
-    },
-    'bingox/transaction': { values: ['transaction'], types: [] },
-    'bingox/lazy': { values: ['cancellableLazy', 'lazy'], types: ['LazyOptions'] },
-    'bingox/devtools': {
-      values: ['connectDevtools'],
-      types: [
-        'DevtoolsEntry',
-        'DevtoolsOptions',
-        'DevtoolsRoot',
-        'DevtoolsSnapshot',
-        'DevtoolsTransport',
-      ],
-    },
-    '@bingox/router': {
-      values: [
-        'createRouteCache',
-        'createRouter',
-        'layout',
-        'loadRouteData',
-        'loaderPayloadScript',
-        'matchRoute',
-        'parseLoaderPayload',
-        'readLoaderPayload',
-        'route',
-        'serializeLoaderPayload',
-      ],
-      types: [
-        'CacheLoader',
-        'GuardDecision',
-        'LayoutDefinition',
-        'LayoutProps',
-        'LoaderPayload',
-        'MatchedLayout',
-        'NavigationStateOptions',
-        'RouteCache',
-        'RouteCacheEvent',
-        'RouteCacheKey',
-        'RouteCacheOptions',
-        'RouteCachePolicy',
-        'RouteCacheReadOptions',
-        'RouteDefinition',
-        'RouteEntry',
-        'RouteErrorProps',
-        'RouteErrorView',
-        'RouteLoadContext',
-        'RouteLoader',
-        'RouteMatch',
-        'RouteOptions',
-        'RoutePreload',
-        'RouteProps',
-        'RouteTree',
-        'Router',
-        'RouterOptions',
-        'Routes',
-      ],
-    },
-    '@bingox/vite-plugin': {
-      values: ['BINGO_PLUGIN_API_VERSION', 'default'],
-      types: [
-        'BingoCompilerHook',
-        'BingoDiagnosticHook',
-        'BingoEndHook',
-        'BingoPlugin',
-        'BingoPluginContext',
-        'BingoPluginDiagnostic',
-        'BingoPluginEndContext',
-        'BingoPluginLifecycleContext',
-        'BingoPluginOptions',
-        'BingoStartHook',
-        'BingoTransformInfo',
-      ],
-    },
-    '@bingox/store': {
-      values: [
-        'createStore',
-        'deepSignal',
-        'mutable',
-        'reactive',
-        'readonly',
-        'reactiveMap',
-        'reactiveSet',
-        'toRaw',
-      ],
-      types: ['ReactiveMap', 'ReactiveSet'],
-    },
-  }
-  for (const [name, addition] of Object.entries(candidate)) expected.set(name, addition)
 }
 
 const dir = mkdtempSync(join(tmpdir(), 'bingox-api-'))

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { unpack, verifyChangelog, verifyStarters } from './release-files.mjs'
+import { unpack, verifyBuildVersion, verifyChangelog, verifyStarters } from './release-files.mjs'
 
 const {
   values: { final },
@@ -15,9 +15,8 @@ const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 const { version } = json('package.json')
 const tag = 'v' + version
-assert.match(version, /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/)
+verifyBuildVersion(version, final)
 if (final) {
-  assert.ok(!version.includes('-'), 'Final release requires a stable version')
   assert.equal(git('status', '--porcelain'), '', 'Uncommitted changes')
   assert.equal(git('branch', '--show-current'), 'main')
   assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main'))

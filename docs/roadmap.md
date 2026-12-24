@@ -15,6 +15,12 @@ The [1.7.0 release](#170-release) provides route recovery, bounded SSR delivery,
 | 1.2       | [Interactive state](interactive-state.md) covers asynchronous actions, number and money bindings, draft restoration and incremental totals. Performance reports include paired timings and same-build controls.                                                                                                                                                                                                                              | Complete the [physical keyboard checks](mobile.md#physical-validation) on Android Chrome and iOS Safari. Continue monitoring short measurements with same-build controls. |
 | 1.3       | [Form state](forms.md), [scoped draft controls](interactive-state.md), guarded query edits and [starter upgrades](starter-upgrade.md).                                                                                                                                                                                                                                                                                                       | Repeat the [release checks](#release-checks) on future builds and complete the device checklist.                                                                          |
 
+## 1.8 development
+
+Phase 1 tests upgrades from the published 1.7.0 runtime and both starter templates. The [upgrade matrix](migration.md#what-the-upgrade-test-covers) checks linked and copied installs, dependency conflicts and rollback. The development version has its own archive directory. Stable installation commands still target 1.7.0.
+
+Keep the 4,608-byte gzip limit on the full browser core. Run the automated browser checks throughout development and leave [physical keyboard verification](mobile.md#physical-validation) and manual screen-reader checks for final acceptance.
+
 ## 1.7.0 release
 
 BingoX 1.7.0 keeps the 1.6 runtime surface and adds bounded server stream delivery, an optional TypeScript language-service package, versioned DevTools transport snapshots and a pinned cross-browser accessibility audit. Route cache, cancellable loading, prefetch and navigation recovery remain available from the 1.6 foundation.
@@ -137,9 +143,9 @@ The released 1.5.0 includes the opt-in route loader contract. `route` and `layou
 - New loader, SSR handoff and cache tests cover cancellation, stale data, disposal and failed refresh.
 - The 1.5 release records the unresolved 1.5× native mount research target as future performance work. Any performance change must include paired samples and a memory result.
 
-## 1.7 development
+## 1.7 implementation history
 
-BingoX 1.7 keeps the stable 1.6 runtime surface and starts with route-level controls that remain outside the browser core budget. The first phase is implemented on `codex/dev` and remains a development candidate until release preparation.
+BingoX 1.7 keeps the stable 1.6 runtime surface and starts with route-level controls that remain outside the browser core budget. The first phase shipped in 1.7.0.
 
 ### Phase 1 · Route cache, cancellable loading and navigation recovery
 

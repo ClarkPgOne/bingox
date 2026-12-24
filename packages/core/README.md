@@ -1,6 +1,6 @@
-# BingoX 1.7.0
+# BingoX
 
-BingoX 1.7.0 retains the 1.x runtime API and adds bounded SSR stream delivery, optional language-service diagnostics and versioned DevTools transport alongside the route recovery and typed plugin contracts. For a runtime-only app, run `npm install /path/to/bingox-1.7.0.tgz` using the verified archive from `dist/development/npm/1.7.0/`. The commands and links below refer to the stable 1.7.0 release.
+The local development build is `1.8.0-dev.0`. To test it in a runtime-only project, install the verified `dist/development/npm/1.8.0-dev.0/bingox-1.8.0-dev.0.tgz` file from the checkout. The npm commands and links below refer to the stable 1.7.0 release.
 
 BingoX is a TypeScript UI framework. Its runtime tracks the values each binding reads and updates the corresponding DOM nodes. This ES module includes signals, a scheduler and DOM bindings with no external runtime dependencies.
 

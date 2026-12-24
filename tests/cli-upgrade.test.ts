@@ -274,10 +274,9 @@ it('rejects incoming peer pins and respects ranges that explicitly accept the ca
   expect(command(root, 'doctor').issues).toEqual([])
 })
 
-it('checks transitive dependencies, optional dependencies and peers in the npm lock', () => {
-  const root = project()
+function copiedLock(root: string) {
   const app = read(join(root, 'package.json'))
-  const packages: Record<string, unknown> = { '': app }
+  const packages: Record<string, Record<string, unknown>> = { '': app }
   for (const [name, source] of Object.entries({ ...app.dependencies, ...app.devDependencies })) {
     if (typeof source === 'string' && source.startsWith('file:vendor/')) {
       const pkg = read(join(root, source.slice(5), 'package.json'))
@@ -286,6 +285,12 @@ it('checks transitive dependencies, optional dependencies and peers in the npm l
   }
   const file = join(root, 'package-lock.json')
   const save = () => writeFileSync(file, JSON.stringify({ lockfileVersion: 3, packages }))
+  return { packages, save }
+}
+
+it('checks transitive dependencies, optional dependencies and peers in the npm lock', () => {
+  const root = project()
+  const { packages, save } = copiedLock(root)
   save()
   expect(command(root, 'doctor').issues).toEqual([])
   const path = 'node_modules/dashboard/node_modules/widget'
@@ -307,6 +312,109 @@ it('checks transitive dependencies, optional dependencies and peers in the npm l
   save()
   expect(command(root, 'doctor').issues).toEqual([])
 })
+
+it('does not resolve a peer to a private copy inside the requesting package', () => {
+  const root = project()
+  const { packages, save } = copiedLock(root)
+  const widget = 'node_modules/@team/widget'
+  packages[widget + '/node_modules/@bingox/router'] = { version: '1.6.0' }
+  const request = { '@bingox/router': '1.6.0' }
+  packages[widget] = { dependencies: request }
+  save()
+  expect(command(root, 'doctor').issues).toEqual([])
+  packages[widget] = { peerDependencies: request }
+  save()
+  expectRefusal(root, /widget.*peer @bingox\/router@1\.6\.0/)
+})
+
+it('rejects stale lockfile package names and optional overrides of managed packages', () => {
+  const root = project()
+  const { packages, save } = copiedLock(root)
+  packages['node_modules/bingox']!.name = 'other-runtime'
+  save()
+  expectRefusal(root, /Stale bingox in package-lock.json/)
+  packages['node_modules/bingox']!.name = 'bingox'
+  packages['']!.optionalDependencies = { bingox: '1.7.0' }
+  save()
+  expectRefusal(root, /bingox.*package-lock.json/)
+  delete packages['']!.optionalDependencies
+  packages['']!.peerDependencies = { bingox: '1.6.0' }
+  save()
+  expectRefusal(root, /package-lock.json.*peer bingox@1\.6\.0/)
+})
+
+function installedCopies(root: string) {
+  const { packages, save } = copiedLock(root)
+  for (const [path, pkg] of Object.entries(packages)) {
+    if (path)
+      cpSync(join(root, String(pkg.resolved).slice(5)), join(root, path), { recursive: true })
+  }
+  return { packages, save }
+}
+
+it('checks installed widget pins and runtime aliases missing from stale npm locks', () => {
+  const root = project()
+  const { packages, save } = installedCopies(root)
+  const widget = 'node_modules/@team/widget'
+  mkdirSync(join(root, widget), { recursive: true })
+  const compatible = { bingox: read(join(root, 'vendor/core/package.json')).version }
+  packages[widget] = { version: '1.0.0', peerDependencies: compatible }
+  save()
+  const file = join(root, widget, 'package.json')
+  writeFileSync(
+    file,
+    JSON.stringify({ name: '@team/widget', peerDependencies: { bingox: '1.6.0' } }),
+  )
+  expectRefusal(root, /widget.*peer bingox@1\.6\.0/)
+  writeFileSync(file, JSON.stringify({ name: 'bingox', version: '1.7.0' }))
+  expectRefusal(root, /Duplicate BingoX runtime.*widget/)
+  writeFileSync(file, JSON.stringify({ name: '@team/widget', peerDependencies: compatible }))
+  expect(command(root, 'doctor').issues).toEqual([])
+})
+
+it.each(['linked', 'copied'])(
+  'checks the private dependency of a %s widget on disk despite a stale lock',
+  (mode) => {
+    const root = project()
+    const { packages, save } = installedCopies(root)
+    const installed = 'node_modules/widget'
+    const widget = mode === 'linked' ? 'widget' : installed
+    if (mode === 'linked') {
+      const file = join(root, 'package.json')
+      const app = read(file)
+      app.dependencies.widget = 'file:widget'
+      writeFileSync(file, JSON.stringify(app))
+      packages[''] = app
+      packages[installed] = { link: true, resolved: widget }
+      symlinkSync('../widget', join(root, installed), 'dir')
+    }
+    const router = widget + '/node_modules/@bingox/router'
+    const pkg = { name: 'widget', dependencies: { '@bingox/router': '~1.7.0' } }
+    packages[widget] = pkg
+    packages[router] = { version: '1.7.0' }
+    save()
+    mkdirSync(join(root, widget), { recursive: true })
+    writeFileSync(join(root, widget, 'package.json'), JSON.stringify(pkg))
+    expectRefusal(root, /widget.*@bingox\/router@~1\.7\.0/)
+    mkdirSync(join(root, router), { recursive: true })
+    const setVersion = (version: string) =>
+      writeFileSync(
+        join(root, router, 'package.json'),
+        JSON.stringify({ name: '@bingox/router', version }),
+      )
+    setVersion('1.7.0')
+    expect(command(root, 'doctor').issues).toEqual([])
+    setVersion('1.6.0')
+    expectRefusal(root, /widget.*@bingox\/router@~1\.7\.0.*1\.6\.0/)
+    if (mode === 'linked') {
+      setVersion('1.7.0')
+      rmSync(join(root, installed))
+      mkdirSync(join(root, 'other'))
+      symlinkSync('../other', join(root, installed), 'dir')
+      expectRefusal(root, /Unexpected link for node_modules\/widget/)
+    }
+  },
+)
 
 it('reports stale package pins and duplicate runtimes on disk and in the npm lock', () => {
   const root = project()
@@ -348,6 +456,26 @@ it('never follows a directory link inside a managed vendor package or replaces a
   expect(report.issues.join('\n')).toContain('regular file or directory')
   expect(report.issues.join('\n')).toContain('unfinished upgrade')
   expect(existsSync(join(root, '.bingox-upgrade'))).toBe(true)
+})
+
+it('rolls back earlier swaps without overwriting a lockfile changed during upgrade', async () => {
+  const root = project()
+  const locks = ['package-lock.json', 'node_modules/.package-lock.json']
+  mkdirSync(join(root, 'node_modules'))
+  const changes = locks.map((path, index) => {
+    const content = JSON.stringify({ lockfileVersion: 3, index })
+    writeFileSync(join(root, path), content)
+    return { path, content: '{}', original: createHash('sha256').update(content).digest('hex') }
+  })
+  writeFileSync(join(root, locks[1]!), 'external change')
+  const original = inventory(root)
+  const { replacePackages } = await import(
+    pathToFileURL(resolve('packages/create-bingox/upgrade.mjs')).href
+  )
+  expect(() => replacePackages(root, changes, () => {})).toThrow(
+    /Changed during upgrade at node_modules/,
+  )
+  expect(inventory(root)).toEqual(original)
 })
 
 it('restores replaced directories and the exact original lock after a late verification error', async () => {

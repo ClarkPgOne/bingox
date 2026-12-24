@@ -65,6 +65,15 @@ const snapshots = new Map([
       'vite-plugin': '01bca3fcb31f08c4910eeab4ee31c4162b2b3022d7f0c80fd0e9234a1417ce3e',
     },
   ],
+  [
+    '1.7.0',
+    {
+      core: 'b484f907b4844809cdf467364daeee1112d61cc79908ed0bb2b910b83c9718f1',
+      router: '7100fa691862b934149c9c1c3009b8c39f390ec61144354bbe97690d76850a3f',
+      store: '39187d79844da56e81e30efa23ac3b429a9c0b09d4185cf16ca8900cb6cba76c',
+      'vite-plugin': 'b3f579b72ca918863bc00284b1153c6a8c169b4940aadd3bf1beabc68b7434fa',
+    },
+  ],
 ])
 const ids = ['core', 'router', 'store', 'vite-plugin']
 const packageName = (id) => (id === 'core' ? 'bingox' : '@bingox/' + id)
@@ -98,16 +107,19 @@ const manifest = (dir) => JSON.parse(read(join(dir, 'package.json')))
 
 // npm's manifest can miss extra packages on disk after a manual copy.
 // Walk nested package roots only, without following project symlinks.
-function nestedRuntimes(root, issues, dir = 'node_modules') {
+function installedPackages(root, issues, visit, dir = 'node_modules') {
   for (const item of readdirSync(join(root, dir), { withFileTypes: true })) {
     if (item.name.startsWith('.') || !(item.isDirectory() || item.isSymbolicLink())) continue
     const path = dir + '/' + item.name
     if (item.name === 'bingox' && dir !== 'node_modules' && dir.endsWith('/node_modules'))
       issues.push('Duplicate BingoX runtime at ' + path)
     if (!item.isDirectory()) continue
-    if (item.name.startsWith('@')) nestedRuntimes(root, issues, path)
-    else if (stat(join(root, path, 'node_modules'))?.isDirectory())
-      nestedRuntimes(root, issues, path + '/node_modules')
+    if (item.name.startsWith('@')) installedPackages(root, issues, visit, path)
+    else {
+      visit(path)
+      if (stat(join(root, path, 'node_modules'))?.isDirectory())
+        installedPackages(root, issues, visit, path + '/node_modules')
+    }
   }
 }
 
@@ -155,7 +167,6 @@ function inspect(root, snapshot) {
     if (item && !item.isDirectory()) throw Error('Unsafe directory ' + dir)
   }
   const modules = !!stat(join(root, 'node_modules'))
-  if (modules) nestedRuntimes(root, issues)
   const lock = 'package-lock.json'
   if (modules && !stat(join(root, lock)))
     issues.push('Installed packages without package-lock.json. Restore the npm lockfile first.')
@@ -179,9 +190,14 @@ function inspect(root, snapshot) {
     names.find((pkg) => spec === 'npm:' + pkg || String(spec).startsWith('npm:' + pkg + '@'))
   // A transitive addon can have a private copy of a non-runtime package.
   // Resolve from its actual location before falling back to the root version.
-  function nestedVersion(packages, location, name) {
+  function nestedVersion(packages, location, name, peer) {
     if (!packages || !location) return
-    for (let dir = location; dir !== '.' && dir !== '/'; dir = posix.dirname(dir)) {
+    // A peer must be supplied by an ancestor, never by its consumer's private copy.
+    for (
+      let dir = peer ? posix.dirname(location) : location;
+      dir !== '.' && dir !== '/';
+      dir = posix.dirname(dir)
+    ) {
       const dep = packages[dir + '/node_modules/' + name]
       if (dep) return dep.version
     }
@@ -194,7 +210,7 @@ function inspect(root, snapshot) {
         if (!issues.includes(issue)) issues.push(issue)
       }
       if (!names.includes(name)) return
-      const expected = nestedVersion(packages, location, name) ?? target
+      const expected = nestedVersion(packages, location, name, peer) ?? target
       if (typeof range !== 'string' || !semver.satisfies(expected, range)) {
         const request = (peer ? 'peer ' : '') + name + '@' + range
         const issue = owner + ' requires ' + request + ' which does not accept ' + expected
@@ -278,12 +294,39 @@ function inspect(root, snapshot) {
     locks.push({ path, raw, data })
   }
   const rootLock = locks.find((item) => item.path === lock)
+  const lockedRoot = rootLock?.data.packages['']
+  if (lockedRoot) checkIncoming(lock, lockedRoot)
+  // Resolve live dependencies independently of the next clean npm install.
+  // A stale lock can still list private copies that have disappeared on disk.
+  const onDisk = Object.create(null)
+  function collect(path) {
+    if (managedPaths.has(path) || !stat(join(root, path, 'package.json'))) return
+    const pkg = manifest(join(root, path))
+    if (names.includes(pkg.name) && !path.endsWith('node_modules/' + pkg.name))
+      issues.push(duplicate(pkg.name) + ' at ' + path)
+    onDisk[path] = pkg
+  }
+  if (modules) installedPackages(root, issues, collect)
   for (const { pkg, alias, path } of widgets) {
     const packages = rootLock?.data.packages
     const installed = 'node_modules/' + alias
     const location = packages?.[installed]?.link ? path : installed
     checkIncoming(pkg.name, pkg, location, packages)
+    if (!modules) continue
+    const link = join(root, installed)
+    if (!stat(link)?.isSymbolicLink()) continue
+    // Only inspect the declared local directory, never an arbitrary link target.
+    try {
+      if (realpathSync(link) !== realpathSync(join(root, path))) throw Error()
+    } catch {
+      issues.push('Unexpected link for ' + installed)
+      continue
+    }
+    onDisk[path] = pkg
+    const nested = path + '/node_modules'
+    if (stat(join(root, nested))?.isDirectory()) installedPackages(root, issues, collect, nested)
   }
+  for (const [path, pkg] of Object.entries(onDisk)) checkIncoming(path, pkg, path, onDisk)
   for (const id of ids) {
     const name = packageName(id)
     const path = 'vendor/' + id,
@@ -313,12 +356,16 @@ function inspect(root, snapshot) {
         issues.push('Inconsistent target package ' + name)
       if (current !== replacement) changes.push({ path, source, original: current, replacement })
       const owners = [['package.json', app]]
-      if (rootLock) owners.push([lock, rootLock.data.packages['']])
+      if (rootLock) owners.push([lock, lockedRoot])
       for (const [fileName, owner] of owners) {
         const refs = [owner?.dependencies?.[name], owner?.devDependencies?.[name]].filter(
           (ref) => ref !== undefined,
         )
-        if (refs.length !== 1 || refs[0] !== 'file:' + path)
+        if (
+          refs.length !== 1 ||
+          refs[0] !== 'file:' + path ||
+          owner?.optionalDependencies?.[name] !== undefined
+        )
           issues.push('Expected ' + name + ' to use file:' + path + ' in ' + fileName)
       }
       // Versions and exact peer pins can change without resolving any unrelated dependencies.
@@ -341,8 +388,11 @@ function inspect(root, snapshot) {
         if (
           !entry ||
           entry.resolved !== (linked ? path : 'file:' + path) ||
+          (entry.name !== undefined && entry.name !== name) ||
+          (record?.name !== undefined && record.name !== name) ||
           record?.version !== old.version ||
           !isDeepStrictEqual(record?.peerDependencies, old.peerDependencies) ||
+          !isDeepStrictEqual(record?.optionalDependencies, old.optionalDependencies) ||
           !isDeepStrictEqual(record?.dependencies, old.dependencies)
         ) {
           issues.push('Stale ' + name + ' in ' + lockPath)

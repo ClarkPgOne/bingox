@@ -5,15 +5,18 @@ import {
   appendFileSync,
   copyFileSync,
   cpSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 import { chromium, firefox, webkit } from 'playwright'
 import { launchPinned } from './pinned-browsers.mjs'
 import { baselines, consumersThrough } from './upgrade-baselines.mjs'
@@ -21,6 +24,11 @@ import { baselines, consumersThrough } from './upgrade-baselines.mjs'
 const sha512 = (bytes) => createHash('sha512').update(bytes).digest('base64')
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'))
 const { version } = json('package.json')
+const {
+  values: { from },
+} = parseArgs({ options: { from: { type: 'string' } } })
+if (from !== undefined && !Object.hasOwn(baselines, from))
+  throw Error('Unknown upgrade baseline: ' + from)
 const scratch = mkdtempSync(join(tmpdir(), 'bingox-upgrade-'))
 const candidate = resolve('dist/development/npm', version)
 const starterPackages = ['bingox', '@bingox/router', '@bingox/store', '@bingox/vite-plugin']
@@ -41,8 +49,29 @@ const reinstall = (cwd, ...flags) =>
     },
   )
 
+// Compare bytes and link targets without walking npm's unrelated dependency tree.
+function inventory(dir, includeInstall = false) {
+  const result = {}
+  function visit(file) {
+    const path = join(dir, file)
+    const entry = lstatSync(path)
+    if (entry.isDirectory()) {
+      result[file] = null
+      for (const child of readdirSync(path)) visit(file + '/' + child)
+    } else result[file] = entry.isSymbolicLink() ? readlinkSync(path) : sha512(readFileSync(path))
+  }
+  for (const file of readdirSync(dir)) if (file !== 'node_modules' && file !== 'dist') visit(file)
+  if (includeInstall) {
+    visit('node_modules/.package-lock.json')
+    for (const name of starterPackages) visit('node_modules/' + name)
+    if (result.widget !== undefined) visit('node_modules/order-widget')
+  }
+  return result
+}
+
 // Save the application revision, leaving the installed candidate in place for npm ci to replace.
 function snapshot(dir) {
+  const original = inventory(dir)
   const saved = dir + '-original'
   const files = readdirSync(dir).filter((file) => file !== 'node_modules' && file !== 'dist')
   mkdirSync(saved)
@@ -52,6 +81,7 @@ function snapshot(dir) {
       rmSync(join(dir, file), { recursive: true })
       cpSync(join(saved, file), join(dir, file), { recursive: true })
     }
+    assert.deepEqual(inventory(dir), original, 'Rollback did not restore ' + dir)
   }
 }
 
@@ -97,9 +127,16 @@ function testRuntime(root, previous, stage) {
   }
   const cli = join(runtime, 'node_modules/create-bingox/index.mjs')
   execFileSync(process.execPath, [cli, upgrading ? 'fresh' : 'app'], { cwd: root })
+  if (!upgrading && previous === '1.7.0') {
+    execFileSync(process.execPath, [cli, 'large', '--template', 'large'], { cwd: root })
+    // A real widget may support both releases. Its peers and lock entries must survive.
+    const large = join(root, 'large')
+    addWidget(large, 'peerDependencies', previous + ' || ' + version)
+    cpSync(large, join(root, 'large-copied'), { recursive: true })
+  }
 }
 
-async function checkBrowser(engine, live, dir, components) {
+async function checkBrowser(engine, live, dir, components, large) {
   const browser = await launchPinned(engine)
   try {
     const page = await browser.newPage()
@@ -191,6 +228,27 @@ async function checkBrowser(engine, live, dir, components) {
       await expectText('Editor: clean')
       assert.equal(await note.inputValue(), 'Accepted')
     }
+    if (components.includes('RouteCache')) {
+      await expectText('Cache: empty')
+      await click('Load route data')
+      await expectText('Cache: ready')
+      await click('Invalidate route data')
+      await expectText('Cache: empty')
+    }
+    if (large) {
+      await page.unrouteAll()
+      await page.route('**/*', (route) => {
+        const path = new URL(route.request().url()).pathname
+        if (!/^\/((admin|index)\.html|assets\/[\w.-]+\.(js|css))$/.test(path)) return route.abort()
+        return route.fulfill({ path: join(large, 'dist', path) })
+      })
+      for (const file of ['index.html', 'admin.html']) {
+        await page.goto('http://127.0.0.1/' + file)
+        await expectText('Dashboard')
+        await expectText('Session: Ready to build')
+        assert.equal(await page.locator('h1').count(), file === 'index.html' ? 1 : 0)
+      }
+    }
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
@@ -233,6 +291,21 @@ function verifyInstall(dir, expected, copiedPackages) {
   }
 }
 
+function addWidget(project, group, range) {
+  const app = json(join(project, 'package.json'))
+  app.dependencies['order-widget'] = 'file:widget'
+  writeFileSync(join(project, 'package.json'), JSON.stringify(app))
+  mkdirSync(join(project, 'widget'))
+  writeFileSync(
+    join(project, 'widget/package.json'),
+    JSON.stringify({
+      name: 'order-widget',
+      version: '1.0.0',
+      [group]: { bingox: range },
+    }),
+  )
+}
+
 // A new third-party dependency can invalidate the replacement before a single
 // vendor file is touched. Exercise the portable CLI and npm's real lock format.
 function checkWidgetConflict(root, previous, copies, group) {
@@ -242,54 +315,68 @@ function checkWidgetConflict(root, previous, copies, group) {
   const source = join(root, copies ? 'copied' : 'app')
   mkdirSync(project)
   cpSync(join(source, 'vendor'), join(project, 'vendor'), { recursive: true })
-  const app = json(join(source, 'package.json'))
-  app.dependencies['order-widget'] = 'file:widget'
-  writeFileSync(join(project, 'package.json'), JSON.stringify(app))
-  mkdirSync(join(project, 'widget'))
-  writeFileSync(
-    join(project, 'widget/package.json'),
-    JSON.stringify({
-      name: 'order-widget',
-      version: '1.0.0',
-      [group]: { bingox: previous },
-    }),
-  )
+  copyFileSync(join(source, 'package.json'), join(project, 'package.json'))
+  // Keep the exact build dependencies already installed for this baseline.
+  // Resolving fresh ranges offline can select a tarball missing from the cache.
+  copyFileSync(join(source, 'package-lock.json'), join(project, 'package-lock.json'))
+  addWidget(project, group, previous)
   install(project, '--offline', mode)
   verifyInstall(project, previous, copies)
   const checkGraph = () =>
     execFileSync('npm', ['ls', mode, 'bingox', '--all'], { cwd: project, stdio: 'inherit' })
   checkGraph()
-  const files = [
-    'package.json',
-    'package-lock.json',
-    'node_modules/.package-lock.json',
-    'widget/package.json',
-    'vendor/core/index.js',
-    'node_modules/bingox/index.js',
-  ]
-  const before = files.map((file) => readFileSync(join(project, file)))
-  for (const args of [['doctor'], ['upgrade', '--dry-run'], ['upgrade', '--apply']]) {
-    const result = spawnSync(process.execPath, [cli, ...args, project, '--json'], {
-      cwd: root,
-      encoding: 'utf8',
-    })
-    assert.equal(result.status, 1, result.stderr)
-    const report = JSON.parse(result.stdout)
-    assert.equal(report.applied, false)
-    assert.ok(
-      report.issues.some(
-        (issue) => issue.includes('order-widget') && issue.includes('bingox@' + previous),
-      ),
-      result.stdout,
-    )
-    for (const [index, file] of files.entries())
-      assert.deepEqual(readFileSync(join(project, file)), before[index])
-  }
+  checkRejected(
+    cli,
+    project,
+    (issue) => issue.includes('order-widget') && issue.includes('bingox@' + previous),
+  )
   checkGraph()
   reinstall(project, mode)
   verifyInstall(project, previous, copies)
   checkGraph()
   console.log('Rejected incompatible widget ' + group + ' before changes, install-links=' + copies)
+}
+
+function checkRejected(cli, project, matches) {
+  const before = inventory(project, true)
+  for (const args of [['doctor'], ['upgrade', '--dry-run'], ['upgrade', '--apply']]) {
+    const result = spawnSync(process.execPath, [cli, ...args, project, '--json'], {
+      cwd: project,
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 1, result.stderr)
+    const report = JSON.parse(result.stdout)
+    assert.equal(report.applied, false)
+    assert.ok(report.issues.some(matches), result.stdout)
+    assert.deepEqual(inventory(project, true), before)
+  }
+}
+
+function checkStarterConflicts(cli, project) {
+  // Exercise both real npm locks separately. A valid second lock must not hide a stale one.
+  for (const name of ['package-lock.json', 'node_modules/.package-lock.json']) {
+    const file = join(project, name)
+    const original = readFileSync(file)
+    const lock = json(file)
+    const { packages } = lock
+    const key = packages['node_modules/bingox'].link ? 'vendor/core' : 'node_modules/bingox'
+    packages[key].version = '1.0.0'
+    writeFileSync(file, JSON.stringify(lock))
+    try {
+      checkRejected(cli, project, (issue) => issue === 'Stale bingox in ' + name)
+    } finally {
+      writeFileSync(file, original)
+    }
+  }
+  const workspace = join(project, '../package.json')
+  writeFileSync(workspace, JSON.stringify({ private: true, workspaces: [basename(project)] }), {
+    flag: 'wx',
+  })
+  try {
+    checkRejected(cli, project, (issue) => issue.includes('workspace member'))
+  } finally {
+    rmSync(workspace)
+  }
 }
 
 // Exercise the maintenance command on the original project for each published starter.
@@ -302,18 +389,48 @@ function upgradeStarter(root, dir, previous, copies) {
         encoding: 'utf8',
       }),
     )
+  const before = inventory(dir, true)
   const diagnosis = inspect('doctor')
+  assert.deepEqual(inventory(dir, true), before)
+  assert.equal(diagnosis.applied, false)
+  assert.deepEqual(
+    diagnosis.versions,
+    Object.fromEntries(starterPackages.map((name) => [name, previous])),
+  )
   assert.deepEqual(diagnosis.issues, [])
   assert.equal(diagnosis.mode, copies ? 'copied' : 'linked')
   assert.equal(diagnosis.target, version)
   const preview = inspect('upgrade', '--dry-run')
   assert.equal(preview.applied, false)
   assert.deepEqual(preview.changes, diagnosis.changes)
+  const vendor = ['vendor/core', 'vendor/router', 'vendor/store', 'vendor/vite-plugin']
+  const installed = copies ? starterPackages.map((name) => 'node_modules/' + name) : []
+  const locks = ['package-lock.json', 'node_modules/.package-lock.json']
+  assert.deepEqual(preview.changes.toSorted(), [...vendor, ...installed, ...locks].sort())
+  const unaffectedLocks = () =>
+    locks.map((file) => {
+      const data = json(join(dir, file))
+      for (const path of [...vendor, ...installed]) delete data.packages[path]
+      return data
+    })
+  const unrelated = unaffectedLocks()
+  assert.deepEqual(inventory(dir, true), before)
   verifyInstall(dir, previous, copies)
   const applied = inspect('upgrade', '--apply')
   assert.equal(applied.applied, true)
   assert.deepEqual(applied.changes, preview.changes)
+  const after = inventory(dir, true)
+  const unmanaged = (files) =>
+    Object.fromEntries(
+      Object.entries(files).filter(
+        ([file]) => !preview.changes.some((path) => file === path || file.startsWith(path + '/')),
+      ),
+    )
+  assert.deepEqual(unmanaged(after), unmanaged(before))
+  assert.deepEqual(unaffectedLocks(), unrelated)
   assert.deepEqual(inspect('doctor').changes, [])
+  assert.equal(inspect('upgrade', '--apply').applied, false)
+  assert.deepEqual(inventory(dir, true), after)
 }
 
 async function buildApp(root, previous, components, upgrading) {
@@ -321,34 +438,50 @@ async function buildApp(root, previous, components, upgrading) {
   for (const copies of [false, true]) {
     const dir = join(root, copies ? 'copied' : 'app')
     const mode = linkMode(copies)
-    const restore = upgrading && snapshot(dir)
+    const large = previous === '1.7.0' ? join(root, copies ? 'large-copied' : 'large') : undefined
+    const projects = large ? [dir, large] : [dir]
+    const restore = upgrading && projects.map(snapshot)
     // Every generation uses the same path as an end user. No manual copy or
     // install may silently repair the CLI's lockfile before verification.
     if (upgrading) {
-      if (previous === '1.2.0' || previous === '1.3.0') {
+      if (large) {
+        const cli = join(root, 'runtime/node_modules/create-bingox/index.mjs')
+        for (const project of projects) checkStarterConflicts(cli, project)
+        console.log(
+          'Rejected stale locks and workspace membership in both starters, install-links=' + copies,
+        )
+      }
+      if (previous === '1.2.0' || previous === '1.3.0' || large) {
         for (const group of ['peerDependencies', 'dependencies', 'optionalDependencies'])
           checkWidgetConflict(root, previous, copies, group)
       }
-      upgradeStarter(root, dir, previous, copies)
-    } else install(dir, '--prefer-offline', mode)
-    verifyInstall(dir, expected, copies)
-    if (upgrading) {
-      // Only older starters need an extra check for the form entry introduced in 1.3.
-      if (!components.includes('Editor'))
-        writeFileSync(join(dir, 'src/candidate.ts'), "export { createForm } from 'bingox/forms'\n")
-      reinstall(dir, mode)
-      verifyInstall(dir, expected, copies)
     }
-    const build = () => execFileSync('npm', ['run', 'build'], { cwd: dir, stdio: 'inherit' })
+    for (const project of projects) {
+      if (upgrading) upgradeStarter(root, project, previous, copies)
+      else install(project, '--prefer-offline', mode)
+      verifyInstall(project, expected, copies)
+      if (upgrading) {
+        // Only older starters need an extra check for the form entry introduced in 1.3.
+        if (!components.includes('Editor'))
+          writeFileSync(
+            join(project, 'src/candidate.ts'),
+            "export { createForm } from 'bingox/forms'\n",
+          )
+        reinstall(project, mode)
+        verifyInstall(project, expected, copies)
+      }
+    }
+    const build = (cwd) => execFileSync('npm', ['run', 'build'], { cwd, stdio: 'inherit' })
     const verify = async (stage, live) => {
-      build()
+      build(dir)
       for (const engine of [chromium, firefox, webkit])
-        await checkBrowser(engine, live, dir, components)
+        await checkBrowser(engine, live, dir, components, live && large)
       console.log(
-        `Verified ${previous} starter ${stage} in Chromium, Firefox and WebKit, reactiveProps=${live}, install-links=${copies}`,
+        `Verified ${previous} ${live && large ? 'default and large starters' : 'starter'} ${stage} in Chromium, Firefox and WebKit, reactiveProps=${live}, install-links=${copies}`,
       )
     }
     async function verifyModes(stage, supportsLive) {
+      if (large) build(large)
       await verify(stage, supportsLive)
       if (!supportsLive) return
       // Preserve the original source and build configuration for rollback.
@@ -362,9 +495,11 @@ async function buildApp(root, previous, components, upgrading) {
     const live = components.includes('Invoice')
     await verifyModes(upgrading ? 'after upgrade to ' + version : 'as published', upgrading || live)
     if (restore) {
-      restore()
-      reinstall(dir, mode)
-      verifyInstall(dir, previous, copies)
+      for (const reset of restore) reset()
+      for (const project of projects) {
+        reinstall(project, mode)
+        verifyInstall(project, previous, copies)
+      }
       await verifyModes('after rollback', live)
       console.log(`Restored and rebuilt ${previous} starter, install-links=${copies}`)
     }
@@ -372,6 +507,7 @@ async function buildApp(root, previous, components, upgrading) {
 }
 
 async function upgrade(previous) {
+  assert.notEqual(previous, version, 'Upgrade target must differ from the published baseline')
   await Promise.all(
     Object.keys(baselines[previous].integrity).map((name) => baseline(previous, name)),
   )
@@ -415,7 +551,7 @@ async function upgrade(previous) {
 }
 
 try {
-  for (const previous of Object.keys(baselines)) await upgrade(previous)
+  for (const previous of from ? [from] : Object.keys(baselines)) await upgrade(previous)
 } finally {
   rmSync(scratch, { recursive: true, force: true })
 }

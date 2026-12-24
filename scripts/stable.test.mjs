@@ -14,8 +14,19 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { buildSite, verifyChangelog, verifyStarters } from './release-files.mjs'
+import { buildSite, verifyBuildVersion, verifyChangelog, verifyStarters } from './release-files.mjs'
 import { stableSource } from './stable.mjs'
+
+test('development builds and release candidates cannot pass final verification', () => {
+  verifyBuildVersion('1.7.0', true)
+  for (const version of ['1.8.0-dev.0', '1.8.0-rc.1']) {
+    verifyBuildVersion(version)
+    assert.throws(() => verifyBuildVersion(version, true), /stable version/)
+  }
+  for (const version of ['1.8.0-dev', '1.8.0-dev.x', '1.8.0/../old']) {
+    assert.throws(() => verifyBuildVersion(version))
+  }
+})
 
 test('release selection preserves unmarked code and handles multiple preview blocks', () => {
   const example = [

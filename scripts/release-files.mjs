@@ -3,6 +3,11 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
+export function verifyBuildVersion(version, final = false) {
+  assert.match(version, /^\d+\.\d+\.\d+(?:-(?:dev|rc)\.\d+)?$/)
+  if (final) assert.ok(!version.includes('-'), 'Final release requires a stable version')
+}
+
 // Match the entire release token, including a possible prerelease suffix.
 // Historical releases can use a linked heading such as [BingoX 1.0.0](...).
 export function verifyChangelog(text, version) {

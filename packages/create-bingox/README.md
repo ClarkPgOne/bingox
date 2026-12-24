@@ -1,6 +1,8 @@
-# Create a BingoX app with 1.7.0
+# Create a BingoX app
 
-BingoX 1.7.0 retains the 1.x API and adds bounded SSR delivery, optional language-service diagnostics, versioned DevTools transport and the large-project starter with route, feature, service, store and shared directories. To test this build, run `npm exec --offline --yes --package=/path/to/create-bingox-1.7.0.tgz -- create-bingox my-app` using the verified archive. Use this same CLI for every upgrade step. It recognizes unmodified 1.3.0 starters and the 1.3.1 snapshot included in the stable release. Widget dependency ranges should include the stable 1.7.0 range. The commands and links below refer to the 1.7.0 release.
+This development build targets `1.8.0-dev.0`. Test it with `npm exec --offline --yes --package=/path/to/create-bingox-1.8.0-dev.0.tgz -- create-bingox my-app`. Use that same CLI to preview and apply an upgrade from an unmodified 1.7.0 starter. Check that third-party packages explicitly accept the development version.
+
+The commands and links below refer to the stable 1.7.0 release.
 
 `create-bingox` generates a TypeScript app with JSX, Vite and the BingoX compiler. To add signals to an existing JavaScript or TypeScript project, see the [BingoX runtime](https://www.npmjs.com/package/bingox).
 

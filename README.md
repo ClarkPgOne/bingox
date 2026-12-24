@@ -1,10 +1,12 @@
-# BingoX 1.7.0
+# BingoX
 
 **Write state with `let`. Update the DOM where the value changes.**
 
 BingoX is a TypeScript UI framework. Its JSX compiler turns components into DOM operations, and each binding tracks the values it reads. The browser runtime has no third-party dependencies.
 
 [Getting started](docs/getting-started.md) · [Components and APIs](docs/guide.md) · [Runtime on npm](https://www.npmjs.com/package/bingox) · [Starter on npm](https://www.npmjs.com/package/create-bingox) · [Release guide](docs/release.md)
+
+**Development checkout** · `1.8.0-dev.0` adds [upgrade and rollback checks from 1.7.0](docs/migration.md#what-the-upgrade-test-covers). The npm commands below use stable `1.7.0`.
 
 **BingoX 1.7.0** adds bounded SSR stream delivery, optional TypeScript language-service diagnostics, versioned DevTools transport and a cross-browser accessibility audit. It also includes route preloading and recovery, structured SSR and hydration errors, typed Vite plugin lifecycle hooks and the large-project starter. It keeps the 1.x public API and the small browser runtime. Read the [release guide](docs/release.md) and [changelog](CHANGELOG.md).
 
@@ -74,7 +76,7 @@ The runtime and starter include four optional modules. The [order editor](docs/i
 - Import `createContext`, `createRef` and `Slot` from `bingox/components` to share settings, call a child’s exposed methods and customize named sections. Try the **Props** playground example or follow the [component guide](docs/communication.md).
 - Use [`ErrorBoundary`](docs/errors.md) from `bingox/errors` to retry a failed client view while keeping the surrounding UI usable. [Context tracing](docs/communication-debug.md) shows which provider supplies a value.
 
-## Upgrade from 1.0, 1.1 or 1.2
+## Upgrade an existing starter
 
 Save a complete copy of your app, including `vendor/` and the lockfile, and back up important drafts. Stop the dev server. From the starter project directory, run these two read-only checks.
 
@@ -141,7 +143,7 @@ npm install
 npm run dev
 ```
 
-The local starter copies the workspace packages into `vendor/`. Later framework edits do not automatically update that copy. Try the [order editor](docs/interactive-state.md) in `src/main.tsx`. The [release guide](docs/release.md) explains how to install from local tarballs and the [upgrade guide](docs/migration.md) covers existing 1.0, 1.1 and 1.2 apps.
+The local starter copies the workspace packages into `vendor/`. Later framework edits do not automatically update that copy. Try the [order editor](docs/interactive-state.md) in `src/main.tsx`. The [release guide](docs/release.md) explains how to install from local tarballs and the [upgrade guide](docs/migration.md) covers existing apps and rollback.
 
 ## Repository layout
 
@@ -169,7 +171,7 @@ Run the following scripts from the repository root. Build the [documentation sit
 | Command | Purpose |
 | --- | --- |
 | `npm run test:candidate` | Run the full release checks, including offline installation, upgrades and the extended application workload. |
-| `npm run test:upgrade` | Check upgrades and rollback from npm 1.0.0, 1.1.0 and 1.2.0 with linked and copied dependencies, both prop modes and three browsers. |
+| `npm run test:upgrade` | Upgrade and restore published 1.0.0, 1.1.0, 1.2.0, 1.3.0 and 1.7.0 apps with linked and copied dependencies in three browsers. Use `-- --from=1.7.0` to run only the latest baseline. |
 | `npm run test:application` | Check production bundles, a lazy route and lifecycle cleanup in a warehouse app. |
 | `npm run test:orders` | On Node.js 24, check concurrent orders, inventory conflicts and receipt retries with HTTP, SQLite and three browsers. |
 | `npm run verify:api` | Check the packed exports and TypeScript declarations against the reference tables. |

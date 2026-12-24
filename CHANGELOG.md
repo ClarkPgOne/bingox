@@ -1,5 +1,11 @@
 # Changelog
 
+## BingoX 1.8.0-dev.0 (unreleased)
+
+- The development CLI recognizes the four vendor directories from the published 1.7.0 starter. Run `doctor` and `upgrade --dry-run` on an application copy before applying the [upgrade](docs/starter-upgrade.md).
+- Upgrade checks now catch conflicting installed packages, invalid lockfile identities and incompatible peer ranges hidden by private dependencies.
+- Compatibility tests cover the 1.7.0 runtime, default starter and large two-entry starter, including clean installs and rollback.
+
 ## [BingoX 1.7.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.7.0)
 
 Create an app with `npm create bingox@1.7.0 my-app` or install the standalone runtime with `npm install bingox@1.7.0`.
