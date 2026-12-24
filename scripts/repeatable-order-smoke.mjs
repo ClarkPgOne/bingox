@@ -41,6 +41,13 @@ export async function checkRepeatableOrder(browser, app, mode) {
   const aborted = (index) => page.waitForFunction((n) => window.requests[n].signal.aborted, index)
   const count = () => page.evaluate(() => window.requests.length)
   const show = (text) => page.getByText(text, { exact: true }).first().waitFor()
+  async function checkEcho(id, message) {
+    const input = field(id)
+    await input.dispatchEvent('input')
+    await input.dispatchEvent('change')
+    assert.equal(await input.evaluate((node) => node.validationMessage), message)
+    assert.equal(await input.evaluate((node) => node.form.checkValidity()), false)
+  }
   try {
     // Only this first session is reset. The application below also verifies
     // that the restored draft survives a reload with real session storage.
@@ -113,6 +120,7 @@ export async function checkRepeatableOrder(browser, app, mode) {
     await aborted(0)
     await reply(1, false)
     await show('Unknown product')
+    await checkEcho(2, 'Unknown product')
     await reply(0)
     await field(2).focus()
     await row(2)
@@ -125,6 +133,7 @@ export async function checkRepeatableOrder(browser, app, mode) {
     await wait(2, 'GOOD')
     await reply(2, false, 503)
     await show('Check failed')
+    await checkEcho(2, 'Check failed')
     await click('Retry', row(2))
     await wait(3, 'GOOD')
     await page.locator('form').evaluate((f) => {
@@ -132,13 +141,20 @@ export async function checkRepeatableOrder(browser, app, mode) {
       f.requestSubmit()
     })
     assert.equal(await count(), 4)
+    // The first submit captured the previous order. Moving a line releases
+    // the submission, but a new submit shares the still-applicable lookup.
+    await click('Move up', row(1))
+    await show('Edited')
+    await click('Save')
+    assert.equal(await count(), 4)
+    assert.equal(await page.evaluate(() => window.requests[3].signal.aborted), false)
     await reply(3)
     const saved = await wait(4)
     assert.deepEqual(saved, {
       account: 'A',
       lines: [
-        { id: '2', code: 'GOOD' },
         { id: '1', code: 'PRINT' },
+        { id: '2', code: 'GOOD' },
       ],
     })
     await show('Saving')

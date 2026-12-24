@@ -25,6 +25,8 @@ Phase 3 improves [route reliability](router.md#route-preloading). Cached readers
 
 Phase 4 reduces core and [production entry size](application-checks.md#what-gets-built). The application shell can use context while the lazy editor retains its component bindings. Compare cold tree mounts and 10,000-row edits with the previous phase and a same-build control on the three pinned engines.
 
+Phase 5 focuses on [large form updates](forms.md#measure-form-updates), [asynchronous row checks](forms.md#validate-repeatable-order-lines) and [draft recovery](interactive-state.md#save-or-discard-a-draft). The browser suite exercises live validity, resubmission during product checks and an interrupted write with a newer draft in another tab.
+
 Keep the 4,608-byte gzip limit on the full browser core. Run the automated browser checks throughout development and leave [physical keyboard verification](mobile.md#physical-validation) and manual screen-reader checks for final acceptance.
 
 ## 1.7.0 release

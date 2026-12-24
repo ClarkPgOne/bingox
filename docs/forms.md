@@ -135,11 +135,23 @@ A line keeps the same ID when its label, product code or position changes. The e
 - Each row owns a latest-wins action. A newer code supersedes the old request. Reset, discard, removal and leaving an account cancel the corresponding work. The completion checks the request, account and current value before changing the error.
 - `form.validate()` stays synchronous. A submit joins outstanding checks for the exact codes, confirms the model is unchanged, then takes a snapshot and a save receipt before posting. Repeated submits share the pending save. Only a successful, current receipt advances the accepted values. Typing during a save leaves the newer draft dirty.
 
+### Edit an order during validation
+
+In the 1.8 development editor, changing the order while product checks are in flight releases the pending submission. Submit again to check the new order. Unchanged rows share their pending requests. An active POST continues even if the user edits a line. Its receipt acknowledges only the submitted values.
+
+The editor indexes accepted codes by stable line ID. A late event from a deleted draft line cannot target a newly added line with the same ID. A rejected code stays invalid across blur and repeated input for the same text. Changing the code, retrying a failed lookup or resetting the line clears its custom error. When a POST accepts a code, a redundant lookup for that same code can no longer override the accepted result.
+
 ## Measure form updates
 
 Run `npm run bench:forms` with the pinned browsers installed. To compare an earlier installation archive, pass `-- --baseline=/path/to/bingox-1.3.0.tgz`. Repeat the flag for additional trusted local archives. Use `-- --smoke` for a quick Chromium check.
 
 The runner measures dirty-only, full-status and mixed smart-input forms with 50 and 1,000 controls. It counts model reads, effect runs and control iterations separately from timing. JSON lines include median and p95 times through the reactive flush and to the next animation-frame callback. The callback precedes presentation. Chromium also records post-collection heap and DOM counters around repeated mounting and disposal. Compare multiple runs before interpreting small heap or timing changes.
+
+### Read validity without a submit
+
+In the 1.8 development build, a valid form can skip JavaScript iteration over its controls when the browser provides a silent `:valid` selector. The controller probes a detached form once. Environments that dispatch `invalid` while matching the selector use the control list instead. The controller checks current native state on each read, including external fields. A direct value change or `setCustomValidity()` is visible immediately, even before another event.
+
+Custom server messages and active composition still participate in the result. Forms with invalid controls retain per-control validation messages. Use `validate()` for an explicit validation attempt. It settles pending edits and can dispatch native `invalid` events.
 
 ## Verification
 

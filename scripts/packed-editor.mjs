@@ -410,6 +410,30 @@ async function checkDrafts(browser, app, mode) {
     assert.equal(await first.locator('output').textContent(), 'stale')
     await click('Discard')
     assert.equal(await first.locator('input').inputValue(), 'sent')
+    // A quota failure can expose another tab's write during the failed save.
+    // Capturing and accepting this tab's in-memory edit must not clear the peer.
+    await enter(restored, 'peer before quota')
+    await first.evaluate(async () => {
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = () => {
+        throw new DOMException('full', 'QuotaExceededError')
+      }
+      try {
+        const note = document.querySelector('input')
+        note.value = 'quota fallback'
+        note.dispatchEvent(new Event('input', { bubbles: true }))
+        await Promise.resolve()
+      } finally {
+        Storage.prototype.setItem = write
+      }
+    })
+    await click('Capture')
+    await click('Acknowledge')
+    assert.equal(await first.locator('output').textContent(), 'saved')
+    assert.equal(await first.locator('input').inputValue(), 'quota fallback')
+    const afterQuota = await open()
+    assert.equal(await afterQuota.locator('input').inputValue(), 'peer before quota')
+    await afterQuota.close()
     // Reload the document without calling dispose. Unmount cleanup would
     // otherwise save the draft and hide a lost persistence subscription.
     const session = await open('?session')

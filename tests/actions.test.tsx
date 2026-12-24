@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { createRoot, effect, mount, nextTick, signal } from 'bingox'
-import { action, type ActionContext } from 'bingox/async'
+import { action, type Action, type ActionContext } from 'bingox/async'
 import { compile } from '@bingox/compiler'
 
 function deferred<T>() {
@@ -82,6 +82,29 @@ it('reports failures and retries with the original arguments', async () => {
   expect(save.data).toBeUndefined()
   expect(await save.retry()).toBeUndefined()
   stop()
+})
+
+it('ends a self-joining exclusive validation and accepts the next field value', async () => {
+  const { stop, validate } = createRoot((stop) => {
+    const validate: Action<[string], boolean | undefined> = action((code: string) =>
+      code === code.trim() ? !!code : validate(code.trim()),
+    )
+    return { stop, validate }
+  })
+  try {
+    const first = validate(' PRODUCT ')
+    expect(validate('PRODUCT')).toBe(first)
+    await Promise.resolve()
+    expect(validate.pending).toBe(false)
+    expect(await first).toBeUndefined()
+    expect(validate.error).toBeInstanceOf(TypeError)
+    expect(validate.success).toBe(false)
+    expect(await validate('PRODUCT')).toBe(true)
+    expect(validate.error).toBeUndefined()
+    expect(validate.success).toBe(true)
+  } finally {
+    stop()
+  }
 })
 
 it('aborts stale work immediately and ignores late failures even when the task ignores abort', async () => {

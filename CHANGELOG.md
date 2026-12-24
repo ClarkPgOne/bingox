@@ -12,6 +12,9 @@
 - Navigating to the same URL refreshes layout and page data in place. Accepted pushes capture the latest scroll position and selection for Back, including edits made while a loader was pending.
 - The [warehouse build](docs/application-checks.md#what-gets-built) loads editor-specific events, refs and slots with the editor while keeping context in the initial module. Existing `bingox/components` imports work unchanged.
 - Text updates share a primitive conversion across direct bindings and projected rows. First string mounts keep their direct insertion path. Route matching classifies exact paths and parameter patterns during setup.
+- [Form state](docs/forms.md#read-validity-without-a-submit) can skip JavaScript control scans for valid forms. Direct native changes remain visible and reading validity does not dispatch validation events.
+- Editing an order during product checks releases the obsolete submission and keeps unchanged lookups available. A rejected code stays invalid through blur. An exclusive action that directly returns its own promise reports a recoverable error.
+- [Draft recovery](docs/interactive-state.md#save-or-discard-a-draft) preserves follow-up edits after transient storage failures and protects previously unseen drafts written by other tabs.
 
 ## [BingoX 1.7.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.7.0)
 

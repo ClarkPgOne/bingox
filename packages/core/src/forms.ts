@@ -281,19 +281,21 @@ const documents = new WeakMap<Document, number>()
 function fieldEdit(event: Event) {
   const control = event.target as HTMLInputElement
   const owner = control.form
+  // An unrelated custom element can expose a form ID instead of a node.
+  const change = owner && changes.get(owner)
+  if (!change) return
   if (
-    owner &&
-    (event.currentTarget === owner ||
-      (event.currentTarget === owner.ownerDocument && !owner.contains(control)))
+    event.currentTarget === owner ||
+    (event.currentTarget === control.ownerDocument &&
+      !window.Node.prototype.contains.call(owner, control))
   ) {
-    changes.get(owner)?.(control.name)
+    change(control.name)
   }
 }
 
-function watchEdits(node: HTMLFormElement) {
+function watchEdits(node: HTMLFormElement, doc: Document) {
   listen(node, 'input', fieldEdit)
   listen(node, 'change', fieldEdit)
-  const doc = node.ownerDocument
   const count = documents.get(doc) ?? 0
   if (!count) {
     doc.addEventListener('input', fieldEdit, true)
@@ -317,6 +319,27 @@ function controlsOf(form: HTMLFormElement) {
   return Object.getOwnPropertyDescriptor(window.HTMLFormElement.prototype, 'elements')!.get!.call(
     form,
   ) as HTMLFormControlsCollection
+}
+
+// Native :valid accounts for controls associated from outside the form. Some DOM
+// implementations dispatch invalid events while matching it. Probe a detached
+// control once, then read live validity without checking or caching user data.
+let silentValidity: boolean | undefined
+function allValid(form: HTMLFormElement) {
+  if (silentValidity === undefined) {
+    const probe = document.createElement('form')
+    const field = document.createElement('input')
+    field.required = true
+    probe.append(field)
+    let emitted = false
+    field.oninvalid = () => {
+      emitted = true
+    }
+    const rejected = !probe.matches(':valid')
+    field.value = 'ok'
+    silentValidity = rejected && probe.matches(':valid') && !emitted
+  }
+  return silentValidity && window.Element.prototype.matches.call(form, ':valid')
 }
 
 const constraints = [
@@ -439,8 +462,12 @@ function observeOwners(doc: Document) {
   return { count: 0, observer }
 }
 
-function watchFields(node: HTMLFormElement, refresh: () => void, version: () => number) {
-  const doc = node.ownerDocument
+function watchFields(
+  node: HTMLFormElement,
+  doc: Document,
+  refresh: () => void,
+  version: () => number,
+) {
   let named = false
   function register(next: boolean) {
     if (next === named) return
@@ -881,9 +908,9 @@ export function createForm<
   function refresh() {
     revision.value = ++serial
   }
-  function fields() {
+  function validationFields() {
     void revision.value
-    return form ? controlsOf(form) : []
+    return form && !allValid(form) ? controlsOf(form) : []
   }
   function* active() {
     void revision.value
@@ -928,8 +955,8 @@ export function createForm<
     return result
   }
   function valid() {
-    for (const node of fields()) {
-      if (edits.get(node)?.composing) return false
+    for (const node of active()) if (edits.get(node)?.composing) return false
+    for (const node of validationFields()) {
       const control = node as HTMLInputElement
       if (control.willValidate && !control.validity.valid) return false
     }
@@ -949,7 +976,7 @@ export function createForm<
     revokeFormSave(state)
     messages.clear()
     restore({ ...baseline.value })
-    for (const node of Array.from(fields())) edits.get(node)?.reset()
+    if (form) for (const node of Array.from(controlsOf(form))) edits.get(node)?.reset()
     refresh()
     flushSync()
   }
@@ -963,14 +990,18 @@ export function createForm<
         if (name !== undefined) messages.delete(name as Field<T>)
         refresh()
       })
-      watchEdits(node)
+      const doc = Object.getOwnPropertyDescriptor(
+        window.Node.prototype,
+        'ownerDocument',
+      )!.get!.call(node) as Document
+      watchEdits(node, doc)
       // Native validity is stored on the DOM. The model subscription schedules
       // readers behind ordinary value bindings, even for a preceding button.
       effect(() => {
         read()
         refresh()
       })
-      watchFields(node, refresh, () => serial)
+      watchFields(node, doc, refresh, () => serial)
       listen(node, 'submit', (event) =>
         guardSubmit(event, () => settle(node, event) && !messages.size),
       )
@@ -1004,7 +1035,7 @@ export function createForm<
     },
     get errors() {
       const errors: Partial<Record<Field<T>, string>> = Object.create(null)
-      for (const node of fields()) {
+      for (const node of validationFields()) {
         if (!('willValidate' in node)) continue
         const control = node as HTMLInputElement
         if (control.name && control.willValidate && !control.validity.valid)

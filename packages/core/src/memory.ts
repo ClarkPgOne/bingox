@@ -124,6 +124,9 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
   // event may be queued behind an older network response, so re-read the
   // slot before clearing it or writing on behalf of that response.
   let observed: string | null | undefined
+  // Seeing a peer's bytes underneath a tab-local draft does not authorize
+  // an acknowledgement or discard to overwrite those bytes.
+  let unverified = false
   function read() {
     try {
       return target?.getItem(key)
@@ -147,7 +150,7 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
           // We could not read the old value when saving. A later first read
           // can detect further changes, but never proves the disk item is stale.
           fallback.previous = stored
-          fallback.unverified = true
+          fallback.unverified = stored !== null
         }
         if (
           fallback.previous !== stored ||
@@ -157,12 +160,19 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
           fallback = undefined
         }
       }
-      if (fallback?.cleared) return
+      if (fallback) {
+        observed = fallback.previous
+        unverified = !!fallback.unverified
+        if (fallback.cleared) return
+      }
       const item: Snapshot | null = fallback ?? JSON.parse(stored ?? 'null')
       if (!item || !Number.isFinite(item.expires) || typeof item.data !== 'string') return
       if (expired(item)) {
         memory.delete(key)
-        if (stored != null) target?.removeItem(key)
+        if (stored != null) {
+          target?.removeItem(key)
+          observed = null
+        }
         return
       }
       return item.data
@@ -170,16 +180,23 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
       return
     }
   }
+  function shadow(stored: string | null) {
+    observed = stored
+    // Only an empty slot is safe for a follow-up write.
+    unverified = stored !== null
+  }
   function save(data: string, conditional = false) {
     let unavailable = false
     if (conditional && target) {
-      if (observed === undefined) return
       // A failed comparison is not evidence of a competing write. Retry
       // once, then shadow only the bytes we actually observed in this tab.
       let stored = read()
       if (stored === undefined) stored = read()
-      if (stored === undefined) unavailable = true
-      else if (stored !== observed) return
+      if (stored !== undefined && stored !== observed) {
+        if (observed !== undefined) return
+        shadow(stored)
+      }
+      unavailable = stored === undefined || unverified
     }
     const snapshot = { data, expires: ttl ? Date.now() + ttl : 0 }
     if (target && !unavailable) {
@@ -187,30 +204,40 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
         const raw = JSON.stringify(snapshot)
         target.setItem(key, raw)
         observed = raw
+        unverified = false
         memory.delete(key)
         return
       } catch {
-        // A blocked write must not resurrect an older draft on the next mount.
-        // Keep the last successfully persisted value intact for other tabs.
+        // A failed ordinary write may reveal bytes replaced by another tab.
+        // Keep the newer local edit as a fallback without claiming its peer.
+        const stored = conditional ? observed : read()
+        if (stored !== undefined && stored !== observed) shadow(stored)
       }
     }
     memory.delete(key)
-    memory.set(key, target ? { ...snapshot, previous: conditional ? observed : read() } : snapshot)
+    memory.set(
+      key,
+      storage === 'memory' ? snapshot : { ...snapshot, previous: observed, unverified },
+    )
     if (memory.size > 1024) memory.delete(memory.keys().next().value!)
   }
   // A storage failure must not revive a discarded draft in this tab.
   // Shadow only the old item. A different value from another tab wins.
   function clear() {
     memory.delete(key)
-    if (!target || observed == null) return
-    try {
-      if (target.getItem(key) !== observed) return
-      target.removeItem(key)
-      observed = null
-    } catch {
-      memory.set(key, { data: '', expires: 0, previous: observed, cleared: true })
-      if (memory.size > 1024) memory.delete(memory.keys().next().value!)
+    if (observed == null || unverified) return
+    if (target) {
+      try {
+        if (target.getItem(key) !== observed) return
+        target.removeItem(key)
+        observed = null
+        return
+      } catch {
+        // Keep the tombstone while access is blocked.
+      }
     }
+    memory.set(key, { data: '', expires: 0, previous: observed, cleared: true })
+    if (memory.size > 1024) memory.delete(memory.keys().next().value!)
   }
   return { load, save, clear }
 }

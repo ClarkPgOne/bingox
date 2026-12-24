@@ -5,7 +5,11 @@ import { Remember, remember, useDraft } from 'bingox/memory'
 
 type Line = { id: string; code: string }
 type Fields = Record<string, string>
-type Check = { run(code: string): Promise<boolean | undefined>; reset(): void }
+type Check = {
+  run(code: string): Promise<boolean | undefined>
+  reset(): void
+  accept(code: string): void
+}
 
 function validLines(value: unknown): value is Line[] {
   const ids = new Set<string>()
@@ -78,11 +82,16 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
     ]
   let lines = remember(initial, { key: 'lines', validate: validLines })
   lines = copyLines(lines)
+  // Look up saved codes by ID instead of rescanning the order once per row.
+  const accepted = new Map(initial.map(({ id, code }) => [id, code]))
+  // Reserve both saved and restored IDs. A removed input can still emit an
+  // event before the list reconciles. Fresh IDs increase throughout this mount.
+  const reserved = new Set([...initial, ...lines].map((line) => line.id))
   const ids = { next: 2 }
   function add() {
     do ids.next++
-    while ([...initial, ...lines].some((line) => line.id === String(ids.next)))
-    lines = [...lines, { id: String(ids.next), code: '' }]
+    while (reserved.has(String(ids.next)))
+    revise([...lines, { id: String(ids.next), code: '' }])
   }
   const checks = new Map<string, Check>()
   const form = createForm(
@@ -120,6 +129,11 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
       })
       if (!response.ok) throw new Error('Save failed')
       if (this.isCurrent() && account === props.account && accept()) {
+        accepted.clear()
+        for (const { id, code } of values) {
+          accepted.set(id, code)
+          checks.get(id)?.accept(code)
+        }
         orders.set(account, values)
         cacheOrder(account, values)
       }
@@ -127,6 +141,13 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
       if (this.isCurrent()) posting.value = false
     }
   })
+
+  function revise(next: Line[]) {
+    // A changed order can no longer pass the current submission check. Let a new
+    // submit join unchanged rows immediately, but never interrupt an active POST.
+    if (save.pending && !posting.value) save.reset()
+    lines = next
+  }
 
   function attach(node: HTMLFormElement) {
     // Guard form.reset() as well as the visible reset button. Register before form.ref.
@@ -149,6 +170,8 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
   function row(line: () => Line, index: () => number) {
     const id = line().id
     const name = 'code-' + id
+    // Native validity survives a blur or trailing input echo for the same code.
+    const control: { input?: HTMLInputElement } = {}
     // A second event can arrive before For reconciles the row and its index.
     function current() {
       const item = lines[index()]
@@ -162,11 +185,11 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
           if (!response.ok) throw new Error('Check failed')
           const valid = (await response.json()).valid === true
           if (this.isCurrent() && props.account === account && current()?.code === code)
-            form.setError(name, valid ? '' : 'Unknown product')
+            control.input?.setCustomValidity(valid ? '' : 'Unknown product')
           return valid
         } catch (error) {
           if (this.isCurrent() && props.account === account && current()?.code === code)
-            form.setError(name, 'Check failed')
+            control.input?.setCustomValidity('Check failed')
           throw error
         }
       },
@@ -176,11 +199,8 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
     const cache: { code?: string; task?: Promise<boolean | undefined> } = {}
     function run(code: string) {
       if (cache.code === code && cache.task) return cache.task
-      form.setError(name, '')
-      if (
-        !code ||
-        (orders.get(account) ?? initial).some((item) => item.id === id && item.code === code)
-      ) {
+      control.input?.setCustomValidity('')
+      if (!code || accepted.get(id) === code) {
         // An exemption for the current saved code expires when another POST succeeds.
         cache.task = undefined
         lookup.reset()
@@ -192,9 +212,17 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
     function clear() {
       lookup.reset()
       cache.task = undefined
-      form.setError(name, '')
+      control.input?.setCustomValidity('')
     }
-    checks.set(id, { run, reset: clear })
+    checks.set(id, {
+      run,
+      reset: clear,
+      accept(code) {
+        // An edit away and back during the POST can start a redundant lookup.
+        // Only a matching accepted code supersedes that pending or failed check.
+        if (cache.code === code && cache.task && !lookup.data) clear()
+      },
+    })
     onCleanup(() => {
       checks.delete(id)
       clear()
@@ -206,7 +234,7 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
       },
       set value(code: string) {
         if (!current()) return
-        lines = lines.map((item) => (item.id === id ? { id, code } : item))
+        revise(lines.map((item) => (item.id === id ? { id, code } : item)))
         void run(code)
       },
     }
@@ -215,13 +243,21 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
       if (i <= 0) return
       const next = lines.slice()
       next.splice(i - 1, 0, ...next.splice(i, 1))
-      lines = next
+      revise(next)
     }
     return (
       <div data-row={id}>
         <label>
           Product code{' '}
-          <input name={name} required bind:committed={field.value} onCompositionStart={clear} />
+          <input
+            name={name}
+            required
+            bind:committed={field.value}
+            onCompositionStart={clear}
+            ref={(node) => {
+              control.input = node
+            }}
+          />
         </label>
         <span role="status">
           {lookup.pending
@@ -261,7 +297,7 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
           onClick={() => {
             if (lines.length < 2 || !current()) return
             clear()
-            lines = lines.filter((item) => item.id !== id)
+            revise(lines.filter((item) => item.id !== id))
           }}
         >
           Remove

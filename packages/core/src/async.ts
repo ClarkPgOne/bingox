@@ -105,7 +105,13 @@ export function action<Args extends unknown[], T>(
     try {
       // Promise resolution can read a user-defined then getter synchronously.
       // Keep that read out of the effect that dispatched the action.
-      untrack(() => watch(callback!.apply(context(signal, job.sink), job.args), job.sink))
+      untrack(() => {
+        const task = callback!.apply(context(signal, job.sink), job.args)
+        // A reentrant exclusive call shares this result. Waiting for it would deadlock.
+        if (task === job.result)
+          throw new TypeError('BingoX: an action cannot return its own result promise')
+        watch(task, job.sink)
+      })
     } catch (error) {
       watch(Promise.reject(error), job.sink)
     }

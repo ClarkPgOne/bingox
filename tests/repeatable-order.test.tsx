@@ -274,3 +274,100 @@ it('preserves the last line and ignores input from a synchronously removed row',
   await nextTick()
   expect(JSON.parse(String(requests[0].init.body)).lines).toEqual([{ id: '2', code: 'FRAME' }])
 })
+
+it.each([
+  [200, 'Unknown product'],
+  [503, 'Check failed'],
+] as const)(
+  'keeps a %i lookup failure on unchanged input and blur until a real edit',
+  async (status, message) => {
+    open()
+    await edit('BAD')
+    await settle(0, false, status)
+    const field = input()
+    await edit('BAD')
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(field.validationMessage).toBe(message)
+    expect(field.form!.checkValidity()).toBe(false)
+    field.form!.requestSubmit()
+    await nextTick()
+    expect(requests).toHaveLength(1)
+    await edit('GOOD')
+    expect(field.validity.valid).toBe(true)
+    await settle(1)
+    await click('Save')
+    await nextTick()
+    expect(requests[2].url).toBe('/api/orders')
+  },
+)
+
+it.each(['edit', 'add', 'move', 'remove'])(
+  'allows a fresh submit after %s without restarting a pending check on another line',
+  async (mutation) => {
+    open()
+    await edit('SLOW', '2')
+    await click('Save')
+    expect(document.querySelector('output')!.textContent).toBe('Checking')
+    if (mutation === 'edit') await edit('REVISED')
+    if (mutation === 'add') await click('Add item')
+    if (mutation === 'move') await click('Move up')
+    if (mutation === 'remove') await click('Remove')
+    expect(document.querySelector('output')!.textContent).toBe('Edited')
+    if (mutation === 'add') await edit('ADDED', '3')
+    const order = [...document.querySelectorAll('input')].map((node) => node.value)
+    const extra = mutation === 'edit' || mutation === 'add'
+    await click('Save')
+    expect(requests).toHaveLength(extra ? 2 : 1)
+    expect(requests[0].init.signal!.aborted).toBe(false)
+    if (extra) await settle(1)
+    await settle(0)
+    expect(requests.filter((request) => request.url === '/api/orders')).toHaveLength(1)
+    const posted = JSON.parse(String(requests.at(-1)!.init.body))
+    expect(posted.lines.map((row: { code: string }) => row.code)).toEqual(order)
+  },
+)
+
+it.each(['before', 'after'])(
+  'does not let a repeated lookup rejected %s the POST invalidate the accepted code',
+  async (when) => {
+    open()
+    await edit('NEW')
+    await click('Save')
+    await settle(0)
+    expect(requests[1].url).toBe('/api/orders')
+    await edit('TEMP')
+    await edit('NEW')
+    expect(requests[3].url).toBe('/api/products?account=A&code=NEW')
+    if (when === 'before') await settle(3, false)
+    await settle(1)
+    if (when === 'after') {
+      expect(requests[3].init.signal!.aborted).toBe(true)
+      await settle(3, false)
+    }
+    expect(document.body.textContent).not.toContain('Unknown product')
+    expect(input().form!.checkValidity()).toBe(true)
+    await click('Save')
+    await nextTick()
+    expect(requests[4].url).toBe('/api/orders')
+  },
+)
+
+it('reserves restored draft IDs against late input after a same-task remove and add', async () => {
+  open()
+  await click('Add item')
+  await edit('DRAFT', '3')
+  stop!()
+  open()
+  const removed = input('3')
+  expect(removed.value).toBe('DRAFT')
+  rowButton('3', 'Remove').click()
+  Array.from(document.querySelectorAll('button'))
+    .find((node) => node.textContent === 'Add item')!
+    .click()
+  removed.value = 'LATE'
+  removed.dispatchEvent(new Event('input', { bubbles: true }))
+  await nextTick()
+  expect(requests.some((request) => request.url.includes('LATE'))).toBe(false)
+  expect(removed.isConnected).toBe(false)
+  expect(input('4').value).toBe('')
+})

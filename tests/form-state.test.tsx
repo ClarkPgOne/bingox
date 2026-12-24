@@ -913,3 +913,111 @@ it.each(['nested', 'external'])(
     }
   },
 )
+
+it('reads live form validity silently and includes external owners and custom errors', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const state = createForm(
+    () => ({ note: '' }),
+    () => {},
+  )
+  const stop = mount(
+    () => (
+      <div>
+        <form id="silent" ref={state.ref}>
+          <input name="note" />
+        </form>
+        <input name="note" form="silent" required />
+      </div>
+    ),
+    host,
+  )
+  try {
+    const field = host.querySelectorAll('input')[1]
+    const invalid = vi.fn()
+    field.addEventListener('invalid', invalid)
+    expect(state.valid).toBe(false)
+    expect(state.errors.note).toBe(field.validationMessage)
+    field.value = 'ok'
+    expect(state.valid).toBe(true)
+    expect(state.errors.note).toBeUndefined()
+    field.setCustomValidity('Taken')
+    expect(state.valid).toBe(false)
+    expect(state.errors.note).toBe('Taken')
+    field.disabled = true
+    expect(state.valid).toBe(true)
+    expect(state.errors.note).toBeUndefined()
+    state.setError('note', 'Server')
+    expect(state.valid).toBe(false)
+    expect(state.errors.note).toBe('Server')
+    expect(invalid).not.toHaveBeenCalled()
+    field.disabled = false
+    expect(state.validate()).toBe(false)
+    expect(invalid).toHaveBeenCalledOnce()
+  } finally {
+    stop()
+  }
+})
+
+it('supports form controls masking the document, containment and selector APIs', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const state = createForm(
+    () => ({ note: '' }),
+    () => {},
+  )
+  function attach(form: HTMLFormElement) {
+    for (const name of ['ownerDocument', 'contains', 'matches']) {
+      Object.defineProperty(form, name, {
+        value: document.createElement('input'),
+        configurable: true,
+      })
+    }
+    state.ref(form)
+  }
+  const stop = mount(
+    () => (
+      <div>
+        <form id="masked" ref={attach} />
+        <input name="note" form="masked" required />
+      </div>
+    ),
+    host,
+  )
+  try {
+    const field = host.querySelector('input')!
+    state.setError('note', 'Not available')
+    expect(state.errors.note).toBe('Not available')
+    edit(field, 'updated')
+    expect(state.valid).toBe(true)
+    expect(state.errors.note).toBeUndefined()
+  } finally {
+    stop()
+  }
+})
+
+it('ignores unrelated custom controls whose form property is an ID', () => {
+  const host = document.createElement('div')
+  const control = document.createElement('custom-input')
+  Object.defineProperty(control, 'form', { value: 'another-form' })
+  document.body.append(host, control)
+  const state = createForm(
+    () => ({ note: '' }),
+    () => {},
+  )
+  const stop = mount(() => <form ref={state.ref} />, host)
+  const errors: unknown[] = []
+  function report(event: ErrorEvent) {
+    errors.push(event.error)
+    event.preventDefault()
+  }
+  window.addEventListener('error', report)
+  try {
+    for (const type of ['input', 'change'])
+      control.dispatchEvent(new Event(type, { bubbles: true }))
+    expect(errors).toEqual([])
+  } finally {
+    window.removeEventListener('error', report)
+    stop()
+  }
+})

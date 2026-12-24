@@ -508,3 +508,154 @@ for (const storage of ['local', 'session'] as const) {
     },
   )
 }
+
+// A value first seen after a storage outage is not the value this editor
+// restored. It can belong to a different editor using the same draft key.
+it.each(['discard', 'save', 'follow-up'] as const)(
+  'protects a previously unseen peer draft on %s after storage access resumes',
+  async (operation) => {
+    const blocked = () => {
+      throw new Error('storage unavailable')
+    }
+    const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+    const first = managedEditor()
+    first.edit('offline')
+    first.stop()
+    const key = write.mock.calls[0][0]
+    read.mockRestore()
+    write.mockRestore()
+    const peer = JSON.stringify({ data: JSON.stringify('peer'), expires: 0 })
+    localStorage.setItem(key, peer)
+    const restored = managedEditor()
+    try {
+      expect(restored.read()).toBe('offline')
+      if (operation === 'discard') restored.draft.discard()
+      else {
+        const accept = restored.save()
+        if (operation === 'follow-up') restored.edit('later')
+        expect(accept()).toBe(true)
+      }
+      await nextTick()
+    } finally {
+      restored.stop()
+    }
+    expect(localStorage.getItem(key)).toBe(peer)
+    const next = managedEditor()
+    expect(next.read()).toBe(operation === 'follow-up' ? 'later' : 'peer')
+    next.stop()
+    if (operation === 'follow-up') {
+      localStorage.setItem(key, JSON.stringify({ data: JSON.stringify('newer'), expires: 0 }))
+      const fresh = managedEditor()
+      expect(fresh.read()).toBe('newer')
+      fresh.stop()
+    }
+  },
+)
+
+it("does not claim another tab's newer value when a draft write fails", async () => {
+  const editor = managedEditor()
+  editor.edit('first')
+  await nextTick()
+  const key = localStorage.key(0)!
+  const peer = JSON.stringify({ data: JSON.stringify('peer'), expires: 0 })
+  localStorage.setItem(key, peer)
+  const fail = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('full', 'QuotaExceededError')
+  })
+  editor.edit('failed')
+  editor.stop()
+  fail.mockRestore()
+  const next = managedEditor()
+  expect(next.read()).toBe('failed')
+  next.draft.discard()
+  next.stop()
+  expect(localStorage.getItem(key)).toBe(peer)
+})
+
+it.each(['session', 'local'] as const)(
+  'keeps a same-task follow-up edit when the initial %s read fails',
+  async (storage) => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+      throw new Error('storage unavailable')
+    })
+    const editor = managedEditor(storage)
+    editor.edit('sent')
+    const accept = editor.save()
+    editor.edit('later')
+    expect(accept()).toBe(true)
+    await nextTick()
+    editor.stop()
+    const restored = managedEditor(storage)
+    expect(restored.read()).toBe('later')
+    restored.stop()
+  },
+)
+
+it('accepts a follow-up edit in the same task that removed an expired draft', () => {
+  vi.useFakeTimers()
+  const first = open('local', 'expired-note')
+  first.write('old')
+  first.stop()
+  vi.advanceTimersByTime(300001)
+  const editor = open('local', 'expired-note')
+  expect(editor.read()).toBe('base base')
+  editor.write('sent')
+  const accept = editor.draft.beginSave()
+  editor.write('later')
+  expect(accept()).toBe(true)
+  editor.stop()
+  const restored = open('local', 'expired-note')
+  expect(restored.read()).toBe('later later')
+  restored.stop()
+})
+
+it('honors a discard while storage access is blocked for a second time', async () => {
+  const editor = managedEditor()
+  editor.edit('stale')
+  await nextTick()
+  const key = localStorage.key(0)!
+  const fail = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('full', 'QuotaExceededError')
+  })
+  editor.edit('offline')
+  editor.stop()
+  fail.mockRestore()
+  const blocked = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+    throw new DOMException('blocked', 'SecurityError')
+  })
+  const restored = managedEditor()
+  expect(restored.read()).toBe('offline')
+  restored.draft.discard()
+  restored.stop()
+  blocked.mockRestore()
+  const next = managedEditor()
+  expect(next.read()).toBe('base')
+  next.stop()
+  localStorage.setItem(key, JSON.stringify({ data: JSON.stringify('peer'), expires: 0 }))
+  const peer = managedEditor()
+  expect(peer.read()).toBe('peer')
+  peer.stop()
+})
+
+it('recovers the later local edit when a save first encounters a peer during acknowledgement', () => {
+  const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+    throw new Error('storage unavailable')
+  })
+  const editor = managedEditor()
+  const key = read.mock.calls[0][0]
+  read.mockRestore()
+  editor.edit('sent')
+  const accept = editor.save()
+  const peer = JSON.stringify({ data: JSON.stringify('peer'), expires: 0 })
+  localStorage.setItem(key, peer)
+  editor.edit('later')
+  expect(accept()).toBe(true)
+  editor.stop()
+  expect(localStorage.getItem(key)).toBe(peer)
+  const restored = managedEditor()
+  expect(restored.read()).toBe('later')
+  restored.draft.discard()
+  restored.stop()
+  expect(localStorage.getItem(key)).toBe(peer)
+})

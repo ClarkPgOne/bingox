@@ -331,6 +331,50 @@ for (const engine of [chromium, firefox, webkit]) {
           dirty: false,
         },
       )
+      // Exercise the valid fast path without mistaking imperative changes for a cached result.
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const form = document.querySelector('#profile')
+          const state = window.profile.form
+          const region = document.createElement('div')
+          region.innerHTML =
+            '<input name="line">'.repeat(1000) +
+            '<input name="ownerDocument"><input name="contains"><input name="matches">'
+          form.append(region)
+          const controls = form.elements
+          let scans = 0
+          let invalid = 0
+          const iterator = controls[Symbol.iterator]
+          Object.defineProperty(controls, Symbol.iterator, {
+            configurable: true,
+            value() {
+              scans++
+              return iterator.call(this)
+            },
+          })
+          const external = document.querySelector('#extra')
+          const record = () => invalid++
+          external.addEventListener('invalid', record)
+          try {
+            const ready = state.valid && !Object.keys(state.errors).length
+            const cleanScans = scans
+            external.setCustomValidity('Unavailable')
+            const blocked = !state.valid && state.errors.note === 'Unavailable'
+            external.setCustomValidity('')
+            state.setError('note', 'Server error')
+            const server = !state.valid && state.errors.note === 'Server error'
+            external.dispatchEvent(new Event('change', { bubbles: true }))
+            const cleared = state.valid && !state.errors.note
+            return { ready, cleanScans, blocked, server, cleared, invalid }
+          } finally {
+            external.setCustomValidity('')
+            external.removeEventListener('invalid', record)
+            delete controls[Symbol.iterator]
+            region.remove()
+          }
+        }),
+        { ready: true, cleanScans: 0, blocked: true, server: true, cleared: true, invalid: 0 },
+      )
       // Named controls shadow native properties even when added after mount.
       assert.deepEqual(
         await page.evaluate(() => {
