@@ -8,7 +8,6 @@ import {
   type RouteTree,
   type RouteMatch,
   type RouteLoader,
-  type RoutePreload,
   type RouteOptions,
   type RouteErrorProps,
   type RouteErrorView,
@@ -16,6 +15,8 @@ import {
   type RouteCachePolicy,
 } from './match.js'
 import { parseLoaderPayload, type LoaderPayload } from './data.js'
+import { createNavigationState } from './navigation.js'
+import { createPreloads } from './preload.js'
 import type { RouteCache } from './cache.js'
 export {
   loadRouteData,
@@ -102,9 +103,9 @@ export interface Router<Result extends Navigation = Navigation> {
   href(url: string): string
   navigate(url: string, replace?: boolean): Result
   /** Preload route metadata and code without changing the current location. */
-  preload(url: string): Promise<boolean>
+  preload(url: string, signal?: AbortSignal): Promise<boolean>
   /** Alias for preload, intended for link intent handlers. */
-  prefetch(url: string): Promise<boolean>
+  prefetch(url: string, signal?: AbortSignal): Promise<boolean>
   View(): () => Child
 }
 
@@ -131,13 +132,13 @@ type RouteFailure = {
 
 // Update only the first changed outlet. Mounted ancestors keep their scopes and
 // local DOM state, while their params and query getters observe the new match.
-function publish(outlet: Outlet, match: RouteMatch, editQuery = false, depth = 0) {
+function publish(outlet: Outlet, match: RouteMatch, reuse: boolean | 'refresh' = false, depth = 0) {
   const shell = match.layouts[depth]
   const old = outlet.value
   if (!shell) {
     // A field editing this page's URL must not remount its own input.
-    if (editQuery && old && !('shell' in old)) {
-      old.query.value = match.query
+    if (reuse && old && !('shell' in old)) {
+      if (reuse !== 'refresh') old.query.value = match.query
       old.data.value = match.data
     } else
       outlet.value = {
@@ -155,8 +156,8 @@ function publish(outlet: Outlet, match: RouteMatch, editQuery = false, depth = 0
     old.shell.path === shell.path &&
     old.shell.pattern === shell.pattern
   ) {
-    publish(old.child, match, editQuery, depth + 1)
-    old.props.value = match
+    publish(old.child, match, reuse, depth + 1)
+    if (reuse !== 'refresh') old.props.value = match
     old.shell = shell
     old.data.value = shell.data
     return
@@ -204,32 +205,22 @@ function render(outlet: Outlet, active?: () => boolean): () => Child {
 
 type Source = 'navigate' | 'browser' | 'query'
 type Target = string | null
-function isPromise(value: GuardResult): value is PromiseLike<GuardDecision> {
-  return value != null && typeof (value as PromiseLike<GuardDecision>).then === 'function'
-}
-
 function isThenable<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
   return value != null && typeof (value as PromiseLike<T>).then === 'function'
 }
 
-const cancelledLoad = Symbol('bingo-router-load-cancelled')
+const cancelledLoad = Symbol()
 
-function waitForLoad<T>(
-  result: PromiseLike<T>,
-  abort: AbortSignal,
-): Promise<T | typeof cancelledLoad> {
+// Only race the raw promise. A long-lived producer must not retain the navigation.
+function waitFor<T, C>(result: PromiseLike<T>, abort: AbortSignal, fallback: C): Promise<T | C> {
   let cancel!: () => void
-  const cancelled = new Promise<typeof cancelledLoad>((resolve) => {
-    cancel = () => resolve(cancelledLoad)
+  const cancelled = new Promise<C>((resolve) => {
+    cancel = () => resolve(fallback)
     abort.addEventListener('abort', cancel, { once: true })
     if (abort.aborted) cancel()
   })
-  return Promise.race([Promise.resolve(result), cancelled]).finally(() =>
-    abort.removeEventListener('abort', cancel),
-  )
+  return Promise.race([result, cancelled]).finally(() => abort.removeEventListener('abort', cancel))
 }
-
-type LoadStep = { loader: RouteLoader; layout: number | null; cache?: RouteCachePolicy }
 
 function cacheKey(
   policy: RouteCachePolicy,
@@ -257,12 +248,16 @@ function cachedLoad(
   const key = cacheKey(policy, match, context, layout)
   return cache.get(
     key,
-    () =>
-      Promise.resolve(loader(context)).then((value) => {
-        context.signal.throwIfAborted()
-        return value
-      }),
+    // Older adapters call the loader without a shared signal. Check both
+    // sides of the await so even those adapters cannot store a late result.
+    async (signal = context.signal) => {
+      signal.throwIfAborted()
+      const value = await loader({ ...context, signal })
+      signal.throwIfAborted()
+      return value
+    },
     {
+      signal: context.signal,
       maxAge: policy.maxAge,
       staleWhileRevalidate: policy.staleWhileRevalidate,
     },
@@ -275,47 +270,42 @@ function loadMatch(
   active: () => boolean,
   cache?: RouteCache,
 ): RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad> {
-  const steps: LoadStep[] = []
-  for (let i = 0; i < match.layouts.length; i++) {
-    const loader = match.layouts[i].load
-    if (loader) steps.push({ loader, layout: i, cache: match.layouts[i].cache })
-  }
-  if (match.load) steps.push({ loader: match.load, layout: null, cache: match.cache })
-  if (!steps.length) return match
-
-  const layouts = match.layouts.map((entry) => ({ ...entry }))
-  const begin = { ...match, layouts }
+  const parents: unknown[] = []
+  // Each matcher result owns its layout records. Keep intermediate data
+  // private until the full chain succeeds, including any async parent.
+  const layouts = match.layouts
   const walk = (
     index: number,
-    current: RouteMatch,
-    parents: unknown[],
   ): RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad> => {
     if (!active()) return cancelledLoad
-    const step = steps[index]
-    if (!step) return current
+    while (index < layouts.length && !layouts[index].load) index++
+    const page = index === layouts.length
+    const target = page ? match : layouts[index]
+    const loader = target.load
+    if (!loader) return match
     const context = {
-      params: current.params,
-      query: current.query,
+      params: match.params,
+      query: match.query,
       signal: abort,
-      parent: parents.length ? parents[parents.length - 1] : undefined,
+      parent: parents.at(-1),
       parents: parents.slice(),
     }
     const value =
-      cache && step.cache
-        ? cachedLoad(cache, step.cache, match, context, step.layout, step.loader)
-        : step.loader(context)
+      cache && target.cache
+        ? cachedLoad(cache, target.cache, match, context, page ? null : index, loader)
+        : loader(context)
     const next = (
       result: unknown,
     ): RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad> => {
       if (result === cancelledLoad || !active()) return cancelledLoad
-      const nextMatch = { ...current }
-      if (step.layout === null) nextMatch.data = result
-      else nextMatch.layouts[step.layout].data = result
-      return walk(index + 1, nextMatch, [...parents, result])
+      target.data = result
+      if (page) return match
+      parents.push(result)
+      return walk(index + 1)
     }
-    return isThenable(value) ? waitForLoad(value, abort).then(next) : next(value)
+    return isThenable(value) ? waitFor(value, abort, cancelledLoad).then(next) : next(value)
   }
-  return walk(0, begin, [])
+  return walk(0)
 }
 
 function fromLoaderPayload(match: RouteMatch, payload: LoaderPayload) {
@@ -327,18 +317,6 @@ function fromLoaderPayload(match: RouteMatch, payload: LoaderPayload) {
   }
 }
 
-// Race the raw promise before attaching any closures that reference the
-// navigation. A guard can share a never-settling promise across many routers.
-function waitForGuard(result: PromiseLike<GuardDecision>, abort: AbortSignal) {
-  let cancel!: () => void
-  const cancelled = new Promise<false>((resolve) => {
-    cancel = () => resolve(false)
-    abort.addEventListener('abort', cancel, { once: true })
-    if (abort.aborted) cancel()
-  })
-  return Promise.race([result, cancelled]).finally(() => abort.removeEventListener('abort', cancel))
-}
-
 /** Create inside a component or root. Fully synchronous guards still return booleans. */
 export function createRouter(
   routes: RouteTree,
@@ -347,14 +325,7 @@ export function createRouter(
 export function createRouter(routes: RouteTree, options?: RouterOptions): Router
 export function createRouter(routes: RouteTree, options: RouterOptions = {}): Router {
   const { mode = 'hash', base = '/', beforeEach, loaderData, errorView, cache } = options
-  const restoreSetting = options.restoreState
-  const restoreScroll =
-    restoreSetting === true ||
-    !!(restoreSetting && typeof restoreSetting === 'object' && restoreSetting.scroll === true)
-  const restoreFocus =
-    restoreSetting === true ||
-    !!(restoreSetting && typeof restoreSetting === 'object' && restoreSetting.focus === true)
-  const restoreNavigation = restoreScroll || restoreFocus
+  const navigation = createNavigationState(options.restoreState)
   const intentPrefetch = options.prefetch
   let hydrationData = typeof loaderData === 'string' ? parseLoaderPayload(loaderData) : loaderData
   let hydrationAttempted = false
@@ -366,6 +337,8 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   const prefix = localURL(base).replace(/\/+$/, '')
   const event = mode === 'hash' ? 'hashchange' : 'popstate'
   const current = signal<string | null>(null)
+  const accepted = () => untrack(() => current.value)
+  const notify = () => window.dispatchEvent(new Event('bingox:location'))
   const outlet: Outlet = signal(null)
   const pending = signal(false)
   const error = signal<unknown>(null)
@@ -381,68 +354,15 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   let sequence = 0
   let evaluating = false
   let disposed = false
-  const preloads = new Map<string, Promise<boolean>>()
-  const navigationStateKey = '__bxNav'
+  const preloads = createPreloads(resolve)
 
-  type NavigationSnapshot = {
-    scroll?: { x: number; y: number }
-    focus?: { id?: string; name?: string; start?: number; end?: number }
-  }
-
-  function captureNavigationState() {
-    if (!restoreNavigation) return
-    const active = document.activeElement
-    const focus =
-      restoreFocus && active instanceof HTMLElement
-        ? (() => {
-            const id = active.id || undefined
-            const name = active.getAttribute('name') || undefined
-            if (!id && !name) return undefined
-            const control = active as HTMLInputElement | HTMLTextAreaElement
-            const start =
-              typeof control.selectionStart === 'number' ? control.selectionStart : undefined
-            const end = typeof control.selectionEnd === 'number' ? control.selectionEnd : undefined
-            return { id, name, start, end }
-          })()
-        : undefined
-    const scroll = restoreScroll ? { x: window.scrollX, y: window.scrollY } : undefined
-    const previous = history.state
-    const base =
-      previous && typeof previous === 'object' && !Array.isArray(previous) ? previous : {}
-    try {
-      history.replaceState({ ...base, [navigationStateKey]: { scroll, focus } }, '', location.href)
-    } catch {
-      // Some host history implementations reject non-cloneable state. Recovery
-      // remains best effort and never changes navigation semantics.
-    }
-  }
-
-  function restoreNavigationState(state: unknown) {
-    if (!restoreNavigation || !state || typeof state !== 'object') return
-    const snapshot = (state as Record<string, unknown>)[navigationStateKey] as
-      NavigationSnapshot | undefined
-    if (!snapshot) return
-    if (restoreScroll && snapshot.scroll) {
-      window.scrollTo(snapshot.scroll.x, snapshot.scroll.y)
-    }
-    if (!restoreFocus || !snapshot.focus) return
-    const { id, name, start, end } = snapshot.focus
-    const candidate =
-      (id && document.getElementById(id)) || (name && document.getElementsByName(name)[0])
-    if (!candidate || typeof candidate.focus !== 'function') return
-    candidate.focus({ preventScroll: true })
-    const control = candidate as HTMLInputElement | HTMLTextAreaElement
-    if (
-      typeof start === 'number' &&
-      typeof end === 'number' &&
-      typeof control.setSelectionRange === 'function'
-    ) {
-      try {
-        control.setSelectionRange(start, end)
-      } catch {
-        // Some controls do not expose a writable selection range.
-      }
-    }
+  function scheduleRestore(destination: string) {
+    if (!navigation) return
+    const id = sequence
+    const state = history.state
+    queueMicrotask(() => {
+      if (!disposed && sequence === id && read() === destination) navigation.restore(state)
+    })
   }
 
   function failureView(match: RouteMatch) {
@@ -478,9 +398,6 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       location.hash = url
       if (before !== location.href) hashWrite = location.href
     } else history.pushState(null, '', link(url))
-    // Notify query models after programmatic writes, redirects and rollbacks.
-    // This is distinct from a field edit, which must run the router guards.
-    window.dispatchEvent(new Event('bingox:location'))
   }
 
   // A query control owns only its provisional URL. Preserve host state
@@ -494,7 +411,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       // An untouched host entry may not use the router's canonical spelling.
       if (actual !== previous) history.replaceState(history.state, '', queryLink(previous))
     } finally {
-      window.dispatchEvent(new Event('bingox:location'))
+      notify()
     }
   }
 
@@ -524,8 +441,8 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       } finally {
         evaluating = false
       }
-      return isPromise(result)
-        ? waitForGuard(result, abort).then((action) => (currentRequest() ? decide(action) : null))
+      return isThenable(result)
+        ? waitFor(result, abort, false).then((action) => (currentRequest() ? decide(action) : null))
         : decide(result)
     }
     return step(request)
@@ -534,10 +451,13 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   function transition(request: Target, replace: boolean, source: Source): Navigation {
     const external = source !== 'navigate'
     if (disposed) return false
-    const previous = untrack(() => current.value)
+    const previous = accepted()
     if (!external && externalPending !== null && previous !== null) {
       if (provisional) restoreQuery(previous)
-      else write(previous, true)
+      else {
+        write(previous, true)
+        notify()
+      }
     }
     const old = running
     const controller = new AbortController()
@@ -547,7 +467,6 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     provisional = source === 'query'
     old?.abort()
     if (abort.aborted) return false
-    if (restoreNavigation && source === 'navigate' && !replace) captureNavigationState()
     pending.value = false
     dataPending.value = false
     error.value = null
@@ -567,10 +486,11 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     }
     // A hash write changes location before the browser sends hashchange.
     // Don't let an older guard overwrite a newer destination in that gap.
-    const startURL = beforeEach ? read() : null
+    // History fragments and host query parameters in hash mode are independent.
+    const startURL = read()
     function currentRequest() {
       if (abort.aborted) return false
-      if (beforeEach && read() !== startURL) {
+      if (read() !== startURL) {
         finish()
         controller.abort()
         return false
@@ -580,7 +500,10 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     function rollback() {
       if (previous === null || !external) return
       if (source === 'query') restoreQuery(previous, request)
-      else write(previous, true)
+      else {
+        write(previous, true)
+        notify()
+      }
     }
     function failed(reason: unknown): boolean {
       if (!currentRequest()) return false
@@ -596,6 +519,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       } else {
         if (loaded === cancelledLoad) return false
         routeFailure.value = null
+        let written = true
         if (source === 'query' && previous !== null) {
           // Older query controls write a provisional URL. Newer controls
           // leave the accepted entry intact while authorization is pending.
@@ -605,21 +529,26 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
             if (destination !== previous)
               history.pushState(history.state, '', queryLink(destination))
           }
-          window.dispatchEvent(new Event('bingox:location'))
-        } else if (external ? destination !== request : destination !== previous || replace)
+        } else if (
+          external
+            ? destination !== request
+            : destination !== previous || replace || read() !== destination
+        ) {
+          if (!external && !replace && destination !== previous) navigation?.capture()
           write(destination, replace)
-        if (destination !== previous) {
-          const match = loaded
-          const editQuery = source === 'query' && previous?.split('?')[0] === match.path
-          untrack(() => publish(outlet, match, editQuery))
+        } else written = false
+        const same = destination === previous
+        const editQuery = source === 'query' && previous?.split('?')[0] === loaded.path
+        if (!same || loaded.load || loaded.layouts.some((entry) => entry.load)) {
+          untrack(() => publish(outlet, loaded, same ? 'refresh' : editQuery))
           current.value = destination
-          data.value = match.data
-          if (source === 'browser' && restoreNavigation) {
-            queueMicrotask(() => {
-              if (!disposed && current.value === destination) restoreNavigationState(history.state)
-            })
-          }
+          data.value = loaded.data
         }
+        if (source === 'browser') scheduleRestore(destination)
+        // A listener can start another navigation, even one that is denied.
+        // Publish the accepted route before exposing its new location.
+        if (written) notify()
+        if (abort.aborted) return false
       }
       finish()
       return destination !== null
@@ -642,14 +571,10 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
           error: reason,
           match,
           view,
-          retry: () => {
-            if (disposed || routeFailure.value !== failure) return Promise.resolve(false)
+          async retry() {
+            if (disposed || routeFailure.value !== failure) return false
             routeFailure.value = null
-            try {
-              return Promise.resolve(start(match.url, true, 'navigate'))
-            } catch (retryError) {
-              return Promise.reject(retryError)
-            }
+            return start(match.url, true, 'navigate')
           },
         }
         routeFailure.value = failure
@@ -665,8 +590,10 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
         throw reason
       }
       if (!isThenable(loaded)) return apply(destination, loaded)
-      dataPending.value = true
-      pending.value = true
+      if (currentRequest()) {
+        dataPending.value = true
+        pending.value = true
+      }
       return loaded
         .then((value) => apply(destination, value))
         .catch((reason) => {
@@ -681,12 +608,14 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       if (request === null) {
         outlet.value = null
         current.value = null
+        data.value = undefined
         finish()
         return false
       }
       if (external && previous === request) {
+        if (source === 'browser') scheduleRestore(request)
         finish()
-        window.dispatchEvent(new Event('bingox:location'))
+        notify()
         return true
       }
       const result = guard(request, previous, abort, currentRequest)
@@ -721,29 +650,13 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     return result
   }
 
-  function preload(url: string): Promise<boolean> {
-    if (disposed) return Promise.resolve(false)
-    const request = localURL(url)
-    const match = resolve(request)
-    if (!match.page) return Promise.resolve(false)
-    const existing = preloads.get(request)
-    if (existing) return existing
-    const jobs = [
-      ...match.layouts.map((entry) => entry.preload).filter((load): load is RoutePreload => !!load),
-      match.preload,
-    ]
-      .filter((load): load is RoutePreload => !!load)
-      .map((load) => Promise.resolve().then(load))
-    if (!jobs.length) return Promise.resolve(true)
-    let task!: Promise<boolean>
-    task = Promise.all(jobs)
-      .then(() => true)
-      .catch((reason) => {
-        if (preloads.get(request) === task) preloads.delete(request)
-        throw reason
-      })
-    preloads.set(request, task)
-    return task
+  function preload(url: string, signal?: AbortSignal): Promise<boolean> {
+    if (disposed || signal?.aborted) return Promise.resolve(false)
+    try {
+      return preloads.read(localURL(url), signal)
+    } catch (error) {
+      return Promise.reject(error)
+    }
   }
 
   function prefetchIntent(change: Event) {
@@ -752,13 +665,8 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     if (!anchor || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download'))
       return
     const href = anchor.getAttribute('href') || ''
-    if (mode === 'hash') {
-      if (!href.startsWith('#')) return
-      void preload(href.slice(1) || '/').catch(() => {})
-      return
-    }
-    if (!href.startsWith(prefix + '/')) return
-    void preload(href.slice(prefix.length) || '/').catch(() => {})
+    const base = mode === 'hash' ? '#' : prefix
+    if (href.startsWith(base + '/')) void preload(href.slice(base.length)).catch(() => {})
   }
 
   // A guarded field owns the draft, not the browser entry. Merge successive
@@ -766,12 +674,12 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   function intent(change: Event) {
     if (!(change instanceof CustomEvent) || change.defaultPrevented || change.detail?.mode !== mode)
       return
-    const previous = untrack(() => current.value)
+    const previous = accepted()
     if ((externalPending !== null && !provisional) || (previous !== null && read() !== previous)) {
       // The browser has left the editing entry. A late change must not
       // overwrite the destination while its traversal guard is pending.
       change.preventDefault()
-      window.dispatchEvent(new Event('bingox:location'))
+      notify()
       return
     }
     if (previous === null) return
@@ -811,13 +719,12 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     if (request !== null) {
       // A late hashchange from the last accepted navigation must not
       // interrupt a query that is still waiting on that same page.
-      if (change.type === 'hashchange' && provisional && request === untrack(() => current.value))
-        return
+      if (change.type === 'hashchange' && provisional && request === accepted()) return
       if (externalPending === request && (query || !provisional)) return
       // Back and Forward can select another host entry at the same URL.
       // Let that traversal supersede a pending navigate() before it writes.
-      const traversal = change.type === 'popstate' && running !== undefined
-      if (!traversal && externalPending === null && request === untrack(() => current.value)) return
+      const traversal = change.type === 'popstate' && (running || navigation)
+      if (!traversal && externalPending === null && request === accepted()) return
     }
     try {
       start(request, !push, query ? 'query' : 'browser')
@@ -828,21 +735,14 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   // Traversing identical fragments only fires popstate. Exclude echoes of
   // our own write and let hashchange handle changes to other fragments.
   function sameHashTraversal(change: Event) {
-    if (running && hashWrite !== location.href && read() === untrack(() => current.value))
-      sync(change)
+    if (hashWrite !== location.href && read() === accepted()) sync(change)
   }
   onCleanup(() => {
     disposed = true
-    window.removeEventListener(event, sync)
-    window.removeEventListener('popstate', sameHashTraversal)
-    window.removeEventListener('bingox:query', sync)
-    window.removeEventListener('bingox:query-intent', intent)
-    if (intentPrefetch) {
-      window.removeEventListener('pointerover', prefetchIntent)
-      window.removeEventListener('focusin', prefetchIntent)
-    }
+    preloads.clear()
+    listen('removeEventListener')
     try {
-      if (provisional) restoreQuery(untrack(() => current.value))
+      if (provisional) restoreQuery(accepted())
     } finally {
       // History can reject a write even after accepting the initial edit.
       running?.abort()
@@ -851,17 +751,18 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       dataPending.value = false
     }
   })
-  start(read(), true, 'browser')
-  if (!disposed) {
-    window.addEventListener(event, sync)
-    if (mode === 'hash' && beforeEach) window.addEventListener('popstate', sameHashTraversal)
-    window.addEventListener('bingox:query', sync)
-    if (beforeEach) window.addEventListener('bingox:query-intent', intent)
+  function listen(method: 'addEventListener' | 'removeEventListener') {
+    window[method](event, sync)
+    if (mode === 'hash') window[method]('popstate', sameHashTraversal)
+    window[method]('bingox:query', sync)
+    if (beforeEach) window[method]('bingox:query-intent', intent)
     if (intentPrefetch) {
-      window.addEventListener('pointerover', prefetchIntent)
-      window.addEventListener('focusin', prefetchIntent)
+      window[method]('pointerover', prefetchIntent)
+      window[method]('focusin', prefetchIntent)
     }
   }
+  start(read(), true, 'browser')
+  if (!disposed) listen('addEventListener')
   const routeView = render(outlet)
   const viewWithErrors = () => {
     const failure = routeFailure.value

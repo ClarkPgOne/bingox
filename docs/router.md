@@ -21,6 +21,19 @@ await router.prefetch('/reports')
 
 The preload hook is explicit and side-effect aware. It does not run the route data loader or mount a component. Existing `bingox.lazy` route components continue to control dynamic module loading during navigation. Automatic intent prefetch is disabled by default so applications can choose their own network policy.
 
+### Cancel a preload in 1.8 development
+
+Pass a signal to `preload` or `prefetch` when a view owns the request. Cancelling a caller resolves its promise to `false`. Other callers still waiting for the same URL share the work. Cancelling the last caller or disposing the router aborts the signal supplied to the hooks. A dynamic import can still finish, but its late completion cannot mark a retry as loaded.
+
+```ts
+const interest = new AbortController()
+const ready = router.prefetch('/reports', interest.signal)
+interest.abort()
+await ready // false if cancelled while pending
+```
+
+A hook can pass its shared signal to `fetch`. Keep zero-argument hooks for work that does not support cancellation. A failed hook rejects the waiting callers with the original error, aborts its siblings and allows a new attempt.
+
 ## Restore navigation state
 
 History entries can optionally restore the window scroll position and a focused form control. Pass `restoreState` when creating the router. The default remains unchanged.
@@ -33,7 +46,9 @@ const router = createRouter(routes, {
 })
 ```
 
-When the application navigates with `router.navigate`, BingoX stores the current coordinates and the focused control's `id` or `name` on the current history entry. Back and Forward restore those values after the new route has mounted. Text controls also restore their selection when the browser exposes a writable selection range. A control without an `id` or `name` is not restored. Set `restoreState: true` to enable both options, or enable only one of `scroll` and `focus`. The state is best effort and is kept in the host history entry, so sensitive values are never serialized.
+BingoX saves window coordinates and a focused control's `id` or `name` on the history entry when leaving a page. Back and Forward restore those values after the new route has mounted. Text controls also restore their selection when the browser exposes a writable selection range. A control without an `id` or `name` is not restored. Set `restoreState: true` to enable both options, or enable only one of `scroll` and `focus`. The state is best effort and is kept in the host history entry, and the router never copies field values.
+
+In 1.8 development the router captures state just before an accepted programmatic push. It includes changes made while guards or loaders ran. Rejected navigations, same-URL refreshes and replacements skip capture. Restoration waits for the destination view and skips obsolete traversals. Use a stable unique ID or a unique name. Selection direction is preserved where available. Password and file inputs are excluded, and a missing ID never falls back to a different control with the same name. Host state that cannot safely hold the snapshot is left untouched.
 
 ## History mode
 
@@ -257,6 +272,19 @@ const router = createRouter(routes, { cache })
 Fresh entries avoid the loader. Stale entries render the last value while one background refresh runs. A failed refresh keeps the last good value according to the stale window. Loader cancellation still prevents a superseded navigation from publishing its result. Server hydration data takes precedence over the cache for the initial handoff.
 Call `invalidate` after a mutation and `clear` when a deployment or tenant boundary changes. Cache keys must include every parameter that affects the result. The cache does not serialize data into SSR HTML. Pair it with a request-scoped server cache before sharing data between users.
 `maxEntries` bounds the process-local cache with least-recently-used eviction. The default is unlimited for compatibility. `onEvent` receives cache hits, stale reads, misses, refreshes, writes, errors, evictions and invalidations. Observer exceptions are isolated from route loading. Persistence and cross-process invalidation remain adapter responsibilities.
+
+### Shared cache reads in 1.8 development
+
+Pass `{ signal }` to `cache.get` or `cache.revalidate` to cancel one read. The read rejects with the signal's reason. A superseded router navigation resolves to `false`. The built-in cache gives the loader a shared signal and aborts it only when the last waiting reader cancels and no background refresh is needed. Readers that omit a signal keep the request alive. A failed forced refresh preserves the original fresh lifetime.
+
+After a successful mutation, invalidate the affected keys before refreshing the accepted URL. This reruns guards and loaders. The current layout and page receive new data without remounting controls or changing the query object.
+
+```ts
+cache.invalidate('team:blue')
+if (router.url === '/teams/blue') await router.navigate(router.url, true)
+```
+
+Legacy adapters can still call `load()`. An adapter that deduplicates across callers should supply its own shared signal to `load(signal)` and track the individual read signals independently.
 
 ## Editing query parameters
 

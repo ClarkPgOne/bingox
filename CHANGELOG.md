@@ -8,6 +8,8 @@
 - Ordered SSR supports [named stream boundaries](docs/server.md#recover-independent-stream-boundaries), optional server fallbacks and independent hydration retries. Plain sections keep their existing markup.
 - Stream piping observes initial backpressure and releases the writer after cancellation or producer failure. Nested renders report the original failure once.
 - Retrying a failed keyed hydration preserves matching draft identities. Interaction replay respects updated island ownership and disabled controls.
+- Cancel a [route preload](docs/router.md#route-preloading) or cache read independently. Shared work continues for the remaining callers and cancelled results cannot replace newer data.
+- Navigating to the same URL refreshes layout and page data in place. Accepted pushes capture the latest scroll position and selection for Back, including edits made while a loader was pending.
 
 ## [BingoX 1.7.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.7.0)
 

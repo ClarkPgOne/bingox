@@ -57,7 +57,7 @@ const modules = join(dir, 'node_modules')
 const file = join(dir, 'inventory.mts')
 const fixtures = consumers.map(({ declarations }) => declarations)
 // Candidate-only contracts must not leak into historical declaration checks.
-if (!baseline) fixtures.push('stream-boundaries.ts')
+if (!baseline) fixtures.push('stream-boundaries.ts', 'router-recovery.ts')
 const link = (source, name) => symlinkSync(resolve(source), join(modules, name), 'dir')
 try {
   // Resolve only the packed packages, plus their locked build dependencies.

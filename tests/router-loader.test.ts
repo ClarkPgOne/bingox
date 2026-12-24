@@ -418,3 +418,165 @@ it('does not publish a canceled cached loader result', async () => {
   expect(mounted.router.path).toBe('/fast')
   expect(cache.has('slow')).toBe(false)
 })
+
+it('does not let an unguarded pending loader overwrite an intervening browser URL', async () => {
+  const work = deferred<string>()
+  const { router } = mount({
+    '/': () => 'Home',
+    '/slow': route(
+      () => 'Slow',
+      () => work.promise,
+    ),
+    '/other': () => 'Other',
+  })
+  const pending = router.navigate('/slow')
+  history.replaceState(null, '', '#/other')
+  work.resolve('stale')
+  await expect(pending).resolves.toBe(false)
+  expect(location.hash).toBe('#/other')
+  expect(router.pending).toBe(false)
+  expect(router.dataPending).toBe(false)
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  expect(router.url).toBe('/other')
+})
+
+it('clears pending state when a loader starts a newer synchronous navigation', async () => {
+  const work = deferred<string>()
+  const { router } = mount({
+    '/': () => 'Home',
+    '/slow': route(
+      () => 'Slow',
+      () => {
+        router.navigate('/other')
+        return work.promise
+      },
+    ),
+    '/other': () => 'Other',
+  })
+  const pending = router.navigate('/slow')
+  expect(router.url).toBe('/other')
+  expect(router.pending).toBe(false)
+  expect(router.dataPending).toBe(false)
+  await expect(pending).resolves.toBe(false)
+  await expect(router.ready).resolves.toBe(true)
+  work.reject(new Error('late rejection'))
+})
+
+it('keeps a newer navigation started synchronously by a location listener', async () => {
+  const { router } = mount(
+    {
+      '/': () => 'Home',
+      '/a': () => 'First',
+      '/b': () => 'Second',
+    },
+    { mode: 'history' },
+  )
+  window.addEventListener('bingox:location', () => router.navigate('/b'), { once: true })
+  expect(router.navigate('/a')).toBe(false)
+  expect(location.pathname).toBe('/b')
+  expect(router.url).toBe('/b')
+  await expect(router.ready).resolves.toBe(true)
+})
+
+it('discards the previous data when the browser leaves the application base', async () => {
+  history.replaceState(null, '', '/shop/')
+  const { router } = mount(
+    {
+      '/': route(
+        () => 'Home',
+        () => 'account',
+      ),
+    },
+    { mode: 'history', base: '/shop' },
+  )
+  expect(router.data).toBe('account')
+  history.replaceState(null, '', '/host')
+  window.dispatchEvent(new PopStateEvent('popstate'))
+  expect(router.url).toBeNull()
+  expect(router.data).toBeUndefined()
+})
+
+it('keeps late data out of a legacy cache that invokes loaders without a signal', async () => {
+  const work = deferred<string>()
+  const stored: unknown[] = []
+  const cache = createRouteCache()
+  cache.get = async (_key, load) => {
+    const value = await load()
+    stored.push(value)
+    return value
+  }
+  const { router } = mount(
+    {
+      '/': () => 'Home',
+      '/slow': route(
+        () => 'Slow',
+        () => work.promise,
+        { cache: {} },
+      ),
+      '/other': () => 'Other',
+    },
+    { cache },
+  )
+  const pending = router.navigate('/slow')
+  router.navigate('/other')
+  await expect(pending).resolves.toBe(false)
+  work.resolve('cancelled')
+  await work.promise
+  await Promise.resolve()
+  expect(stored).toEqual([])
+})
+
+it('keeps the committed page if a location listener starts a denied navigation', async () => {
+  const { router } = mount(
+    {
+      '/': () => 'Home',
+      '/first': route(
+        () => 'First',
+        () => 'accepted',
+      ),
+      '/denied': () => 'Denied',
+    },
+    { mode: 'history', beforeEach: (to) => to.path !== '/denied' },
+  )
+  let observed: string | null = null
+  window.addEventListener(
+    'bingox:location',
+    () => {
+      observed = router.url
+      router.navigate('/denied')
+    },
+    { once: true },
+  )
+  router.navigate('/first')
+  await expect(router.ready).resolves.toBe(false)
+  expect(location.pathname).toBe('/first')
+  expect(router.url).toBe('/first')
+  expect(observed).toBe('/first')
+  expect(router.data).toBe('accepted')
+})
+
+it.each([
+  ['history', '/item#intro', '/item#details'],
+  ['hash', '/app?ref=start#/item', '/app#/item'],
+] as const)(
+  'ignores host-only URL changes during initial %s loading',
+  async (mode, initial, next) => {
+    const work = deferred<string>()
+    history.replaceState(null, '', initial)
+    const { router } = mount(
+      {
+        '/item': route(
+          () => 'Item',
+          () => work.promise,
+        ),
+      },
+      { mode },
+    )
+    history.replaceState(null, '', next)
+    work.resolve('loaded')
+    await expect(router.ready).resolves.toBe(true)
+    expect(router.url).toBe('/item')
+    expect(router.data).toBe('loaded')
+    expect(location.href).toBe(new URL(next, location.origin).href)
+  },
+)

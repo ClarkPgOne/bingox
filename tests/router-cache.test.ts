@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createRouteCache, type RouteCacheEvent } from '@bingox/router'
 
 function deferred<T>() {
@@ -125,4 +125,183 @@ it('rejects invalid cache bounds and isolates observer failures', async () => {
   })
   await expect(cache.get('item', () => 1)).resolves.toBe(1)
   expect(cache.size).toBe(0)
+})
+
+it('cancels one reader without canceling a shared producer or retaining settled listeners', async () => {
+  const cache = createRouteCache()
+  const first = new AbortController()
+  const second = new AbortController()
+  const remove = vi.spyOn(second.signal, 'removeEventListener')
+  const request = deferred<string>()
+  const loader = vi.fn((_signal?: AbortSignal) => request.promise)
+  const a = cache.get('item', loader, first)
+  const b = cache.revalidate('item', loader, second)
+  await Promise.resolve()
+  expect(loader).toHaveBeenCalledOnce()
+  const shared = loader.mock.calls[0][0]!
+  expect(shared).not.toBe(first.signal)
+  expect(shared).not.toBe(second.signal)
+  const reason = new Error('left page')
+  first.abort(reason)
+  await expect(a).rejects.toBe(reason)
+  expect(shared.aborted).toBe(false)
+  request.resolve('result')
+  await expect(b).resolves.toBe('result')
+  expect(remove).toHaveBeenCalledWith('abort', expect.any(Function))
+  second.abort()
+  expect(shared.aborted).toBe(false)
+  expect(cache.peek('item')).toBe('result')
+})
+
+it('skips a canceled starter and rejects even a fresh hit for an already aborted caller', async () => {
+  const cache = createRouteCache()
+  const caller = new AbortController()
+  const load = vi.fn(() => 'first')
+  const pending = cache.get('item', load, caller)
+  caller.abort('canceled')
+  expect(cache.size).toBe(0)
+  const next = cache.get('item', () => 'second')
+  await expect(pending).rejects.toBe('canceled')
+  await expect(next).resolves.toBe('second')
+  await expect(cache.get('item', load, caller)).rejects.toBe('canceled')
+  await expect(cache.revalidate('other', load, caller)).rejects.toBe('canceled')
+  expect(load).not.toHaveBeenCalled()
+  expect(cache.peek('item')).toBe('second')
+  expect(cache.size).toBe(1)
+})
+
+it('detaches a last-reader cancellation before an abort handler retries and ignores late data', async () => {
+  const events: RouteCacheEvent[] = []
+  const cache = createRouteCache({ onEvent: (e) => events.push(e) })
+  const gate = deferred<string>()
+  const owner = new AbortController()
+  let retry: Promise<string> | undefined
+  const pending = cache.get(
+    'item',
+    (signal) => {
+      signal!.addEventListener('abort', () => {
+        retry = cache.get('item', () => 'new')
+      })
+      return gate.promise
+    },
+    owner,
+  )
+  await Promise.resolve()
+  owner.abort('superseded')
+  expect(retry).toBeDefined()
+  await expect(pending).rejects.toBe('superseded')
+  await expect(retry).resolves.toBe('new')
+  gate.resolve('late')
+  await gate.promise
+  await Promise.resolve()
+  expect(cache.peek('item')).toBe('new')
+  expect(events.map((e) => e.type)).toEqual(['miss', 'miss', 'set', 'hit'])
+})
+
+it('keeps a no-signal reader alive across repeated cancellations and releases failures', async () => {
+  const cache = createRouteCache()
+  const gate = deferred<string>()
+  const load = vi.fn((_signal?: AbortSignal) => gate.promise)
+  const first = cache.get('item', load)
+  expect(cache.get('item', load)).toBe(first)
+  for (let i = 0; i < 100; i++) {
+    const owner = new AbortController()
+    const joined = cache.get('item', load, owner)
+    owner.abort(i)
+    await expect(joined).rejects.toBe(i)
+  }
+  expect(load).toHaveBeenCalledOnce()
+  expect(load.mock.calls[0][0]?.aborted).toBe(false)
+  const failure = Error('offline')
+  gate.reject(failure)
+  await expect(first).rejects.toBe(failure)
+  expect(cache.size).toBe(0)
+  await expect(cache.get('item', () => 'recovered')).resolves.toBe('recovered')
+})
+
+it('keeps stale refreshes alive independently of a reader and an aborted forced refresh', async () => {
+  let time = 0
+  const cache = createRouteCache({ now: () => time, maxAge: 10, staleWhileRevalidate: 10 })
+  await cache.get('item', () => 'old')
+  time = 12
+  const gate = deferred<string>()
+  const load = vi.fn((_signal?: AbortSignal) => gate.promise)
+  const reader = new AbortController()
+  await expect(cache.get('item', load, reader)).resolves.toBe('old')
+  reader.abort()
+  const writer = new AbortController()
+  const update = cache.revalidate('item', load, writer)
+  writer.abort('closed')
+  await expect(update).rejects.toBe('closed')
+  expect(load.mock.calls[0][0]?.aborted).toBe(false)
+  const next = cache.revalidate('item', load)
+  gate.resolve('new')
+  await expect(next).resolves.toBe('new')
+  expect(load).toHaveBeenCalledOnce()
+  expect(cache.peek('item')).toBe('new')
+})
+
+it('preserves the remaining fresh lifetime after a forced refresh fails or is canceled', async () => {
+  let time = 0
+  const cache = createRouteCache({ now: () => time, maxAge: 100, staleWhileRevalidate: 0 })
+  await cache.get('item', () => 'original')
+  time = 5
+  await expect(
+    cache.revalidate('item', () => {
+      throw Error('offline')
+    }),
+  ).resolves.toBe('original')
+  const owner = new AbortController()
+  const refresh = cache.revalidate('item', () => new Promise(() => {}), owner)
+  await Promise.resolve()
+  owner.abort('canceled')
+  await expect(refresh).rejects.toBe('canceled')
+  time = 99
+  const next = vi.fn(() => 'new')
+  await expect(cache.get('item', next)).resolves.toBe('original')
+  expect(next).not.toHaveBeenCalled()
+  time = 100
+  await expect(cache.get('item', next)).resolves.toBe('new')
+})
+
+it.each(['clear', 'invalidate', 'evict'])(
+  'keeps a replacement intact after %s and late settlement',
+  async (mode) => {
+    const cache = createRouteCache({ maxEntries: 1 })
+    const gate = deferred<string>()
+    const original = cache.get('item', () => gate.promise)
+    if (mode === 'clear') cache.clear()
+    else if (mode === 'invalidate') cache.invalidate('item')
+    else await cache.get('other', () => 'ignored')
+    await cache.get('item', () => 'new')
+    gate.resolve('late')
+    await expect(original).resolves.toBe('late')
+    expect(cache.peek('item')).toBe('new')
+    expect(cache.size).toBe(1)
+  },
+)
+
+it('dispatches events after state changes and isolates rejected observer promises', async () => {
+  const other = vi.fn(() => 'unexpected')
+  let joined: Promise<string> | undefined
+  let added: Promise<string> | undefined
+  let size = -1
+  const cache = createRouteCache({
+    async onEvent(event) {
+      if (event.type === 'miss' && event.key === 'old') joined = cache.get('old', other)
+      if (event.type === 'clear') {
+        size = cache.size
+        added = cache.get('new', () => 'replacement')
+      }
+      throw Error('metrics failed')
+    },
+  })
+  const first = cache.get('old', () => 'first')
+  expect(joined).toBe(first)
+  await expect(first).resolves.toBe('first')
+  expect(other).not.toHaveBeenCalled()
+  cache.clear()
+  expect(size).toBe(0)
+  await expect(added).resolves.toBe('replacement')
+  expect(cache.peek('new')).toBe('replacement')
 })

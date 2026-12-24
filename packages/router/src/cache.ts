@@ -1,5 +1,5 @@
-/** A route data producer used by the adapter-neutral cache. */
-export type CacheLoader<T> = () => T | PromiseLike<T>
+/** The built-in cache supplies a signal shared by this load, independent of its readers. */
+export type CacheLoader<T> = (signal?: AbortSignal) => T | PromiseLike<T>
 
 export type RouteCacheEvent =
   | { type: 'hit' | 'stale' | 'miss' | 'revalidate'; key: string }
@@ -21,6 +21,8 @@ export interface RouteCacheOptions {
 }
 
 export interface RouteCacheReadOptions {
+  /** Stop waiting for this read. A shared load stops only when its last reader cancels. */
+  signal?: AbortSignal
   maxAge?: number
   staleWhileRevalidate?: number
 }
@@ -43,8 +45,31 @@ type Entry = {
   hasValue: boolean
   expires: number
   staleUntil: number
-  pending?: Promise<unknown>
-  generation: number
+  pending?: Pending
+}
+
+type Outcome = { value: unknown } | { error: unknown }
+type Pending = {
+  controller: AbortController
+  readers: Set<(outcome: Outcome) => void>
+  shared?: Promise<unknown>
+  background?: boolean
+  complete?: (outcome: Outcome) => void
+}
+
+// Use one continuation per producer. Detaching complete and the readers releases
+// the cache and navigation closures even if the underlying I/O never settles.
+function launch(load: CacheLoader<unknown>, pending: Pending) {
+  const signal = pending.controller.signal
+  void Promise.resolve()
+    .then(() => {
+      signal.throwIfAborted()
+      return load(signal)
+    })
+    .then(
+      (value) => pending.complete?.({ value }),
+      (error) => pending.complete?.({ error }),
+    )
 }
 
 const finiteDuration = (value: number | undefined, fallback: number, name: string) => {
@@ -73,7 +98,8 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
   const entries = new Map<string, Entry>()
   const emit = (event: RouteCacheEvent) => {
     try {
-      options.onEvent?.(event)
+      const result: unknown = options.onEvent?.(event)
+      if (result) void Promise.resolve(result).catch(() => {})
     } catch {
       // Observability must never change cache semantics.
     }
@@ -90,8 +116,7 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
     while (entries.size > maxEntries) {
       const first = entries.entries().next().value as [string, Entry] | undefined
       if (!first) return
-      const [key, entry] = first
-      entry.generation++
+      const [key] = first
       entries.delete(key)
       emit({ type: 'evict', key })
     }
@@ -102,48 +127,72 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
     stale: finiteDuration(read?.staleWhileRevalidate, defaultStale, 'staleWhileRevalidate'),
   })
 
-  const start = <T>(
+  function start(
     key: string,
-    load: CacheLoader<T>,
+    load: CacheLoader<unknown>,
     entry: Entry,
     maxAge: number,
     stale: number,
-  ): Promise<T> => {
-    if (entry.pending) return entry.pending as Promise<T>
-    const generation = entry.generation
-    const request = Promise.resolve()
-      .then(load)
-      .then((value) => {
-        if (entries.get(key) === entry && entry.generation === generation) {
-          const expires = now() + maxAge
-          entry.value = value
-          entry.hasValue = true
-          entry.expires = expires
-          entry.staleUntil = expires + stale
-          entry.pending = undefined
-          touch(key, entry)
-          emit({ type: 'set', key })
-        }
-        return value
-      })
-      .catch((error) => {
-        if (entries.get(key) === entry && entry.generation === generation) {
-          entry.pending = undefined
-          if (!entry.hasValue) entries.delete(key)
-          else {
-            // Keep stale content available after a failed refresh. A positive
-            // stale window also prevents a tight retry loop for ISR callers.
-            const current = now()
-            entry.expires = current
-            entry.staleUntil = current + stale
+  ) {
+    const pending: Pending = { controller: new AbortController(), readers: new Set() }
+    entry.pending = pending
+    pending.complete = (outcome) => {
+      pending.complete = undefined
+      entry.pending = undefined
+      let event: RouteCacheEvent | undefined
+      if (entries.get(key) === entry) {
+        try {
+          const current = now()
+          if ('value' in outcome) {
+            entry.value = outcome.value
+            entry.hasValue = true
+            entry.expires = current + maxAge
+            entry.staleUntil = entry.expires + stale
+            touch(key, entry)
+          } else if (entry.hasValue) {
+            // A failed forced refresh must not shorten an existing fresh lifetime.
+            entry.staleUntil = Math.max(entry.staleUntil, current + stale)
           }
-          emit({ type: 'error', key, error })
+        } catch (error) {
+          outcome = { error }
         }
-        if (entry.hasValue) return entry.value as T
-        throw error
-      })
-    entry.pending = request
-    return request
+        if (!entry.hasValue) entries.delete(key)
+        event =
+          'value' in outcome ? { type: 'set', key } : { type: 'error', key, error: outcome.error }
+      }
+      const result = 'error' in outcome && entry.hasValue ? { value: entry.value } : outcome
+      for (const done of pending.readers) done(result)
+      pending.readers.clear()
+      if (event) emit(event)
+    }
+    launch(load, pending)
+    return pending
+  }
+
+  function join<T>(key: string, entry: Entry, pending: Pending, signal?: AbortSignal) {
+    if (!signal && pending.shared) return pending.shared as Promise<T>
+    const result = new Promise<T>((resolve, reject) => {
+      const done = (outcome: Outcome) => {
+        signal?.removeEventListener('abort', cancel)
+        if ('value' in outcome) resolve(outcome.value as T)
+        else reject(outcome.error)
+      }
+      const cancel = () => {
+        pending.readers.delete(done)
+        reject(signal!.reason)
+        if (pending.readers.size || pending.background) return
+        // Detach before aborting. A loader's abort handler can immediately retry.
+        pending.complete = undefined
+        entry.pending = undefined
+        if (!entry.hasValue && entries.get(key) === entry) entries.delete(key)
+        pending.controller.abort(signal!.reason)
+      }
+      pending.readers.add(done)
+      signal?.addEventListener('abort', cancel, { once: true })
+      if (signal?.aborted) cancel()
+    })
+    if (!signal) pending.shared = result
+    return result
   }
 
   function read<T>(
@@ -153,27 +202,30 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
     force: boolean,
   ) {
     const { maxAge, stale } = durations(readOptions)
+    const signal = readOptions?.signal
+    if (signal?.aborted) return Promise.reject<T>(signal.reason)
     const current = now()
     let entry = entries.get(key)
+    const missing = !entry
     if (!entry) {
-      entry = { hasValue: false, expires: 0, staleUntil: 0, generation: 0 }
+      entry = { hasValue: false, expires: 0, staleUntil: 0 }
       entries.set(key, entry)
-      emit(force ? { type: 'revalidate', key } : { type: 'miss', key })
-      trim()
-    } else {
-      touch(key, entry)
-      if (force) emit({ type: 'revalidate', key })
-    }
+    } else touch(key, entry)
     if (!force && entry.hasValue && current < entry.expires) {
       emit({ type: 'hit', key })
       return Promise.resolve(entry.value as T)
     }
+    const pending = entry.pending ?? start(key, load, entry, maxAge, stale)
     if (!force && entry.hasValue && current < entry.staleUntil) {
+      pending.background = true
       emit({ type: 'stale', key })
-      void start(key, load, entry, maxAge, stale)
       return Promise.resolve(entry.value as T)
     }
-    return start(key, load, entry, maxAge, stale)
+    // Observers can reenter get() or invalidate(). Publish the pending load first.
+    const result = join<T>(key, entry, pending, signal)
+    if (force || missing) emit({ type: force ? 'revalidate' : 'miss', key })
+    if (missing) trim()
+    return result
   }
 
   return {
@@ -193,15 +245,13 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
       return true
     },
     invalidate: (key) => {
-      const entry = entries.get(key)
-      if (entry) entry.generation++
       entries.delete(key)
       emit({ type: 'invalidate', key })
     },
     clear: () => {
-      for (const entry of entries.values()) entry.generation++
-      if (entries.size) emit({ type: 'clear' })
+      if (!entries.size) return
       entries.clear()
+      emit({ type: 'clear' })
     },
     get size() {
       return entries.size

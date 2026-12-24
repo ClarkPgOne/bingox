@@ -11,7 +11,7 @@ export type RouteLoadContext = {
 }
 export type RouteLoader<T = unknown> = (context: RouteLoadContext) => T | PromiseLike<T>
 /** Load route code or other static resources without mounting the route. */
-export type RoutePreload = () => unknown | PromiseLike<unknown>
+export type RoutePreload = (signal?: AbortSignal) => unknown | PromiseLike<unknown>
 /** Build a stable cache key for one route loader invocation. */
 export type RouteCacheKey = string | ((context: RouteLoadContext) => string)
 /** Optional freshness policy for a route loader. */
@@ -189,33 +189,25 @@ export function createMatcher(routes: RouteTree) {
         if (new Set(names).size !== names.length)
           throw new Error('BingoX router: duplicate route parameter in ' + path)
       }
-      const page =
-        typeof value === 'function' ? value : isRouteDefinition(value) ? value.component : null
+      const definition = isRouteDefinition(value) ? value : undefined
+      const page = typeof value === 'function' ? value : definition?.component
       if (typeof page === 'function') {
-        if (key === '*') {
-          fallback.push({
-            pattern: parent ? parent + '/*' : '*',
-            parts: partsOf(parent || '/'),
-            layouts,
-            page,
-            load: isRouteDefinition(value) ? value.load : undefined,
-            preload: isRouteDefinition(value) ? value.preload : undefined,
-            error: isRouteDefinition(value) ? value.error : undefined,
-            cache: isRouteDefinition(value) ? value.cache : undefined,
-          })
+        const wildcard = key === '*'
+        const record = {
+          pattern: wildcard && !parent ? '*' : path,
+          parts: partsOf(wildcard ? parent || '/' : path),
+          layouts,
+          page,
+          load: definition?.load,
+          preload: definition?.preload,
+          error: definition?.error,
+          cache: definition?.cache,
+        }
+        if (wildcard) {
+          fallback.push(record)
           continue
         }
         if (pages.has(path)) throw new Error('BingoX router: duplicate route ' + path)
-        const record = {
-          pattern: path,
-          parts: partsOf(path),
-          layouts,
-          page,
-          load: isRouteDefinition(value) ? value.load : undefined,
-          preload: isRouteDefinition(value) ? value.preload : undefined,
-          error: isRouteDefinition(value) ? value.error : undefined,
-          cache: isRouteDefinition(value) ? value.cache : undefined,
-        }
         pages.set(path, record)
         if (record.parts.some((p) => p.startsWith(':'))) dynamic.push(record)
       } else {
@@ -269,15 +261,16 @@ export function createMatcher(routes: RouteTree) {
     })
     const exact = pages.get(path)
     if (exact && !exact.parts.some((p) => p.startsWith(':'))) return result(exact)
-    for (const record of dynamic) {
-      if (segments.length !== record.parts.length) continue
-      const params = capture(record.parts, segments)
-      if (params) return result(record, params)
-    }
-    for (const record of fallback) {
-      if (segments.length < record.parts.length) continue
-      const params = capture(record.parts, segments)
-      if (params) return result(record, params)
+    for (const list of [dynamic, fallback]) {
+      for (const record of list) {
+        if (
+          segments.length < record.parts.length ||
+          (list === dynamic && segments.length !== record.parts.length)
+        )
+          continue
+        const params = capture(record.parts, segments)
+        if (params) return result(record, params)
+      }
     }
     return result()
   }

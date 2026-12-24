@@ -21,6 +21,8 @@ Phase 1 tests upgrades from the published 1.7.0 runtime and both starter templat
 
 Phase 2 adds [independent recovery for ordered streams](server.md#recover-independent-stream-boundaries). A completed boundary can hydrate while later data is pending. Slow sinks, cancellation, partial documents, keyed draft recovery and nested interaction ownership have dedicated checks. Out-of-order patch delivery remains deferred.
 
+Phase 3 improves [route reliability](router.md#route-preloading). Cached readers can cancel independently. Reopening the current page refreshes data in place and an accepted navigation saves the latest selection and scroll position. Browser tests cover Back in both routing modes during asynchronous loads.
+
 Keep the 4,608-byte gzip limit on the full browser core. Run the automated browser checks throughout development and leave [physical keyboard verification](mobile.md#physical-validation) and manual screen-reader checks for final acceptance.
 
 ## 1.7.0 release

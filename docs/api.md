@@ -14,6 +14,8 @@ The [ordered stream boundary API](server.md#recover-independent-stream-boundarie
 | `bingox/server`  | `streamBoundary` | None              |
 | `bingox/hydrate` | `hydrateStream`  | `StreamHydration` |
 
+The generated [router](router.md#route-preloading) also accepts an optional `AbortSignal` on `Router.preload`, `Router.prefetch` and `RouteCacheReadOptions.signal`. `RoutePreload` and `CacheLoader` callbacks may take an optional shared signal. Existing zero-argument callbacks remain valid. These changes extend the 1.7 interfaces without adding exports.
+
 ## New in 1.7
 
 BingoX 1.7 adds optional diagnostics and bounded server delivery entries. They stay outside the browser core budget unless an application imports them.
