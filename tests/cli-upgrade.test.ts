@@ -177,25 +177,24 @@ it('stops when a local package cannot be inspected', () => {
   expectRefusal(root, /inspect.*widget/)
 })
 
-it('identifies workspace ownership before a hoisted install and permits nonmembers', () => {
-  const root = project()
+// Give each npm workspace pattern its own project and timeout. Each case invokes
+// the portable CLI three times, including the no-write check for a failed apply.
+it.each([
+  { kind: 'exact', workspaces: ['packages/member'] },
+  { kind: 'object', workspaces: { packages: ['packages/*'] } },
+  { kind: 'rooted', workspaces: ['/packages/*'] },
+  { kind: 'double negation', workspaces: ['!!packages/member'] },
+  { kind: 'Windows', workspaces: ['.\\packages\\*'] },
+])('distinguishes workspace members before install with a $kind pattern', ({ workspaces }) => {
   const parent = mkdtempSync(join(temp, 'workspace-'))
   const member = join(parent, 'packages', 'member')
   const other = join(parent, 'other')
   mkdirSync(join(parent, 'packages'))
-  cpSync(root, member, { recursive: true })
-  cpSync(root, other, { recursive: true })
-  for (const workspaces of [
-    ['packages/member'],
-    { packages: ['packages/*'] },
-    ['/packages/*'],
-    ['!!packages/member'],
-    ['.\\packages\\*'],
-  ]) {
-    writeFileSync(join(parent, 'package.json'), JSON.stringify({ private: true, workspaces }))
-    expectRefusal(member, /workspace member/)
-    expect(command(other, 'doctor').issues).toEqual([])
-  }
+  cpSync(starter, member, { recursive: true })
+  cpSync(starter, other, { recursive: true })
+  writeFileSync(join(parent, 'package.json'), JSON.stringify({ private: true, workspaces }))
+  expectRefusal(member, /workspace member/)
+  expect(command(other, 'doctor').issues).toEqual([])
 })
 
 it('applies later workspace inclusions to a whole matching exclusion, keeping unrelated exclusions', () => {
