@@ -596,3 +596,27 @@ it('stops a dynamic write when a ref unmounts the root while rendering', async (
   expect(host.innerHTML).toBe('')
   expect(cleanup).toHaveBeenCalledTimes(1)
 })
+
+it('keeps one live text node per direct read and projected row across scalar formats', async () => {
+  const label = signal<string | number | bigint>('')
+  const items = [{ id: 1, label }]
+  render(() => (
+    <section>
+      <b>{label.value}</b>
+      <For each={items} by={(item) => item.id}>
+        {(row) => <i>{row().label.value}</i>}
+      </For>
+    </section>
+  ))
+  const nodes = [find('b'), find('i')]
+  const text = nodes.map((node) => node.firstChild)
+  for (const value of [-0, Number.NaN, Infinity, -Infinity, 9007199254740993n, 'A', 'B', '']) {
+    label.value = value
+    await nextTick()
+    nodes.forEach((node, index) => {
+      expect(node.childNodes).toHaveLength(1)
+      expect(node.firstChild).toBe(text[index])
+      expect(node.textContent).toBe(String(value))
+    })
+  }
+})

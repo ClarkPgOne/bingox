@@ -84,3 +84,55 @@ it('uses the nearest layout error view before the router fallback', async () => 
   await expect(router.navigate('/account/reports')).rejects.toThrow('denied')
   await vi.waitFor(() => expect(host.textContent).toBe('layout: Error: denied'))
 })
+
+it('keeps old retry callbacks from replacing a newer nested failure', async () => {
+  history.replaceState(null, '', '/')
+  const host = document.createElement('main')
+  let router!: Router
+  let retry!: () => Promise<boolean>
+  let attempts = 0
+  const stop = mount(() => {
+    router = createRouter(
+      {
+        '/': () => 'Home',
+        '/reports': {
+          layout: ({ children }) => children(),
+          error: () => 'outer failure',
+          children: {
+            entries: {
+              layout: ({ children }) => children(),
+              error: (props) => {
+                retry = props.retry
+                return 'inner ' + String(props.error)
+              },
+              children: {
+                ':id': route(
+                  (props) => String(props.data),
+                  ({ params }) => {
+                    attempts++
+                    if (attempts <= 2) throw new Error(params.id)
+                    return params.id
+                  },
+                ),
+              },
+            },
+          },
+        },
+      },
+      { mode: 'history', errorView: () => 'global failure' },
+    )
+    return <router.View />
+  }, host)
+  disposers.push(stop)
+  expect(() => router.navigate('/reports/entries/one')).toThrow('one')
+  await vi.waitFor(() => expect(host.textContent).toBe('inner Error: one'))
+  const oldRetry = retry
+  expect(() => router.navigate('/reports/entries/two')).toThrow('two')
+  await vi.waitFor(() => expect(host.textContent).toBe('inner Error: two'))
+  await expect(oldRetry()).resolves.toBe(false)
+  expect(attempts).toBe(2)
+  await expect(retry()).resolves.toBe(true)
+  expect(router.url).toBe('/reports/entries/two')
+  await vi.waitFor(() => expect(host.textContent).toBe('two'))
+  await expect(retry()).resolves.toBe(false)
+})

@@ -77,7 +77,20 @@ async function bundle() {
     assert.ok(
       !Object.keys(chunk.modules).some((id) => /\/bingox\/(async|compute|memory)\.js$/.test(id)),
     )
-  assert.ok(Object.keys(editor.modules).some((id) => id.endsWith('/bingox/forms.js')))
+  // Warehouse needs context immediately. Only Editor uses the slot, ref and
+  // event bindings, even though both pages import from bingox/components.
+  assert.ok(Object.keys(entry.modules).some((id) => id.endsWith('/bingox/components.js')))
+  for (const name of ['forms', 'component-bindings']) {
+    const module = '/bingox/' + name + '.js'
+    assert.ok(
+      !Object.keys(entry.modules).some((id) => id.endsWith(module)),
+      name + ' loaded eagerly',
+    )
+    assert.ok(
+      Object.keys(editor.modules).some((id) => id.endsWith(module)),
+      name + ' missing from editor',
+    )
+  }
   for (const chunk of chunks) {
     for (const id of Object.keys(chunk.modules)) {
       if (!id.startsWith('\0'))

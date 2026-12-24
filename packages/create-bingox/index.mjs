@@ -88,6 +88,7 @@ await run(async (target, name, template) => {
             'cancellable-lazy',
             'row-key',
             'boundary',
+            'component-bindings',
             'readonly-context',
             'draft-context',
             'error-context',

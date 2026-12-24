@@ -41,8 +41,7 @@ class ProjectedRow<T> extends Binding<Projection<T>> implements Entry<T> {
   constructor(value: T, position: number, spec: Projection<T>) {
     super(spec, value, false)
     this.position = position
-    this.first = element(spec.tag, spec.attrs ?? null, [])
-    this.insert(this.first)
+    this.insert((this.first = element(spec.tag, spec.attrs ?? null, [])))
   }
   protected execute() {
     return this.renderValue(this.reader.read(this.input, this.position))
@@ -50,7 +49,7 @@ class ProjectedRow<T> extends Binding<Projection<T>> implements Entry<T> {
   update(value: T, index: number) {
     if (
       !Object.is(this.input, value) ||
-      (this.reader.indexed && this.position >= 0 && index !== this.position)
+      (index !== this.position && this.position >= 0 && this.reader.indexed)
     ) {
       this.input = value
       this.invalidate()

@@ -48,6 +48,22 @@ it('matches server paths without a browser and isolates each request', () => {
   }
 })
 
+it('distinguishes a literal colon in a path from a parameter pattern during exact lookup', () => {
+  const tree = { '/file:log': () => 'log', '/:name': () => 'named', '*': () => 'other' }
+  expect(matchRoute(tree, '/file:log')).toMatchObject({ pattern: '/file:log', params: {} })
+  expect(matchRoute(tree, '/:name')).toMatchObject({ pattern: '/:name', params: { name: ':name' } })
+  expect(matchRoute(tree, '/%ZZ').pattern).toBe('*')
+  expect(() =>
+    matchRoute(
+      {
+        '/report/:id': () => 'one',
+        '/report': { layout: () => 'parent', children: { ':id': () => 'two' } },
+      },
+      '/report/3',
+    ),
+  ).toThrow(/duplicate route/)
+})
+
 it('preserves hash links, redirects on initial load and removes the hash listener', () => {
   history.replaceState({ data: 1 }, '', '/static.html#/private')
   const { router, rendered, dispose } = setup({

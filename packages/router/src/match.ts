@@ -122,6 +122,8 @@ export function localURL(url: string) {
   return pathname + search
 }
 
+type Definition =
+  (RouteDefinition & { layout?: never }) | (LayoutDefinition & { component?: never })
 type Layout = Omit<MatchedLayout, 'path'> & { depth: number }
 type Route = {
   pattern: string
@@ -134,14 +136,6 @@ type Route = {
   cache?: RouteCachePolicy
 }
 const partsOf = (path: string) => (path === '/' ? [] : path.slice(1).split('/'))
-
-function isLayoutDefinition(value: RouteEntry): value is LayoutDefinition {
-  return typeof value === 'object' && value !== null && 'layout' in value
-}
-
-function isRouteDefinition(value: RouteEntry): value is RouteDefinition {
-  return typeof value === 'object' && value !== null && 'component' in value
-}
 
 function capture(parts: string[], segments: string[]) {
   const params: Record<string, string> = Object.create(null)
@@ -160,7 +154,8 @@ function capture(parts: string[], segments: string[]) {
 
 // Flatten once per router. Never cache request-specific parameter or query objects.
 export function createMatcher(routes: RouteTree) {
-  const pages = new Map<string, Route>()
+  // A null record reserves a parameterized pattern for duplicate detection.
+  const pages = new Map<string, Route | null>()
   const dynamic: Route[] = []
   const fallback: Route[] = []
   const ancestors = new Set<RouteTree>()
@@ -182,20 +177,19 @@ export function createMatcher(routes: RouteTree) {
         throw new Error('BingoX router: invalid route pattern ' + key)
       const child = key.replace(/^\//, '')
       const path = child ? parent + '/' + child : parent || '/'
-      if (path.includes(':')) {
-        const names = partsOf(path).filter((part) => part.startsWith(':'))
-        if (names.includes(':'))
-          throw new Error('BingoX router: unnamed route parameter in ' + path)
-        if (new Set(names).size !== names.length)
-          throw new Error('BingoX router: duplicate route parameter in ' + path)
-      }
-      const definition = isRouteDefinition(value) ? value : undefined
+      const parts = partsOf(path)
+      const names = path.includes(':') ? parts.filter((part) => part.startsWith(':')) : []
+      if (names.includes(':')) throw new Error('BingoX router: unnamed route parameter in ' + path)
+      if (names.length > 1 && new Set(names).size !== names.length)
+        throw new Error('BingoX router: duplicate route parameter in ' + path)
+      const definition: Definition | undefined =
+        value && typeof value === 'object' ? value : undefined
       const page = typeof value === 'function' ? value : definition?.component
       if (typeof page === 'function') {
         const wildcard = key === '*'
         const record = {
           pattern: wildcard && !parent ? '*' : path,
-          parts: partsOf(wildcard ? parent || '/' : path),
+          parts: wildcard ? partsOf(parent || '/') : parts,
           layouts,
           page,
           load: definition?.load,
@@ -208,20 +202,20 @@ export function createMatcher(routes: RouteTree) {
           continue
         }
         if (pages.has(path)) throw new Error('BingoX router: duplicate route ' + path)
-        pages.set(path, record)
-        if (record.parts.some((p) => p.startsWith(':'))) dynamic.push(record)
+        pages.set(path, names.length ? null : record)
+        if (names.length) dynamic.push(record)
       } else {
-        if (key === '*' || !isLayoutDefinition(value) || typeof value.layout !== 'function')
+        if (key === '*' || typeof definition?.layout !== 'function')
           throw new Error('BingoX router: expected a page or layout for ' + path)
         const prefix = path.replace(/\/$/, '')
-        visit(value.children, prefix, [
+        visit(definition.children, prefix, [
           ...layouts,
           {
-            layout: value.layout,
-            load: value.load,
-            preload: value.preload,
-            error: value.error,
-            cache: value.cache,
+            layout: definition.layout,
+            load: definition.load,
+            preload: definition.preload,
+            error: definition.error,
+            cache: definition.cache,
             pattern: prefix || '/',
             depth: partsOf(prefix || '/').length,
           },
@@ -249,28 +243,22 @@ export function createMatcher(routes: RouteTree) {
       error: record?.error,
       cache: record?.cache,
       layouts:
-        record?.layouts.map(({ pattern, layout, load, preload, error, cache, depth }) => ({
-          pattern,
-          layout,
-          load,
-          preload,
-          error,
-          cache,
+        record?.layouts.map(({ depth, ...entry }) => ({
+          ...entry,
           path: '/' + segments.slice(0, depth).join('/'),
         })) ?? [],
     })
     const exact = pages.get(path)
-    if (exact && !exact.parts.some((p) => p.startsWith(':'))) return result(exact)
-    for (const list of [dynamic, fallback]) {
-      for (const record of list) {
-        if (
-          segments.length < record.parts.length ||
-          (list === dynamic && segments.length !== record.parts.length)
-        )
-          continue
-        const params = capture(record.parts, segments)
-        if (params) return result(record, params)
-      }
+    if (exact) return result(exact)
+    for (const record of dynamic) {
+      if (segments.length !== record.parts.length) continue
+      const params = capture(record.parts, segments)
+      if (params) return result(record, params)
+    }
+    for (const record of fallback) {
+      if (segments.length < record.parts.length) continue
+      const params = capture(record.parts, segments)
+      if (params) return result(record, params)
     }
     return result()
   }

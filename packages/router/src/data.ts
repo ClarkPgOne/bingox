@@ -19,10 +19,14 @@ const MAX_LOADER_PAYLOAD = 64 * 1024
 const SCRIPT_ATTRIBUTE = 'data-bingox-loader'
 
 function assertPayload(value: unknown): asserts value is LoaderPayload {
-  if (!value || typeof value !== 'object')
-    throw new TypeError('BingoX router: invalid loader payload')
-  const payload = value as Partial<LoaderPayload>
-  if (payload.version !== 1 || typeof payload.url !== 'string' || !Array.isArray(payload.layouts))
+  const payload = value as Partial<LoaderPayload> | null
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    payload.version !== 1 ||
+    typeof payload.url !== 'string' ||
+    !Array.isArray(payload.layouts)
+  )
     throw new TypeError('BingoX router: invalid loader payload')
   localURL(payload.url)
 }

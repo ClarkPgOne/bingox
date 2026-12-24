@@ -17,12 +17,18 @@ function eligible(element: Element | null): element is HTMLElement {
   return element instanceof HTMLElement && !element.matches('input[type=password],input[type=file]')
 }
 
+function uniqueNamed(name?: string) {
+  if (typeof name !== 'string' || !name) return null
+  const nodes = document.getElementsByName(name)
+  return nodes.length === 1 ? nodes[0] : null
+}
+
 function captureFocus(): Snapshot['focus'] {
   const node = document.activeElement
   if (!eligible(node)) return
   const id = node.id || undefined
   const name = node.getAttribute('name') || undefined
-  if (!id && (!name || document.getElementsByName(name).length !== 1)) return
+  if (!id && !uniqueNamed(name)) return
   const field = node as HTMLInputElement
   return {
     id,
@@ -35,16 +41,18 @@ function captureFocus(): Snapshot['focus'] {
   }
 }
 
+function isOffset(value?: number): value is number {
+  return Number.isSafeInteger(value)
+}
+
 function restoreFocus(saved: NonNullable<Snapshot['focus']>) {
   const { id, name, tag, type, start, end, direction } = saved
   // A missing ID must never fall through to an unrelated same-name control.
-  const byName = !id && typeof name === 'string' && name && document.getElementsByName(name)
-  const node =
-    typeof id === 'string' && id
+  const node = id
+    ? typeof id === 'string'
       ? document.getElementById(id)
-      : byName && byName.length === 1
-        ? byName[0]
-        : null
+      : null
+    : uniqueNamed(name)
   if (!eligible(node)) return
   const field = node as HTMLInputElement
   // Older history entries omit element kind and selection direction.
@@ -57,10 +65,8 @@ function restoreFocus(saved: NonNullable<Snapshot['focus']>) {
   node.focus({ preventScroll: true })
   if (
     node === document.activeElement &&
-    typeof start === 'number' &&
-    typeof end === 'number' &&
-    Number.isSafeInteger(start) &&
-    Number.isSafeInteger(end) &&
+    isOffset(start) &&
+    isOffset(end) &&
     start >= 0 &&
     end >= start
   )
@@ -79,14 +85,11 @@ export function createNavigationState(setting?: boolean | NavigationStateOptions
         // A host may use a primitive, array or structured value as its state.
         // Wrapping or spreading it would change its shape on the next traversal.
         if (state !== null && Object.getPrototypeOf(state) !== Object.prototype) return
+        const saved = state?.__bxNav
         if (
           state &&
           '__bxNav' in state &&
-          !(
-            state.__bxNav &&
-            typeof state.__bxNav === 'object' &&
-            ('focus' in state.__bxNav || 'scroll' in state.__bxNav)
-          )
+          !(saved && typeof saved === 'object' && ('focus' in saved || 'scroll' in saved))
         )
           return
         const snapshot: Snapshot = {

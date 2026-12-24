@@ -62,6 +62,11 @@ it('builds a portable app and refuses to overwrite an existing directory', () =>
   expect(core.version).toBe(workspace.version)
   expect(core.previewVersion).toBeUndefined()
   expect(core.exports['./memory']).toBeDefined()
+  // The public components entry re-exports the bindings. Ship both the implementation
+  // and its declarations without making the helper a new public entry.
+  expect(core.exports['./component-bindings']).toBeUndefined()
+  expect(existsSync(join(target, 'vendor/core/component-bindings.js'))).toBe(true)
+  expect(existsSync(join(target, 'vendor/core/core/component-bindings.d.ts'))).toBe(true)
   expect(router.peerDependencies.bingox).toBe(core.version)
   expect(existsSync(join(target, 'vendor/router', router.types))).toBe(true)
   expect(existsSync(join(target, 'vendor/core/core/index.d.ts'))).toBe(true)

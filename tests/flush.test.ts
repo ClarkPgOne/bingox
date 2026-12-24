@@ -237,6 +237,28 @@ it.each([false, true])(
   },
 )
 
+it('does not charge a cancelled initial slot against the reentrant run limit', async () => {
+  const later = vi.fn()
+  let runs = 0
+  const repeat = () => {
+    runs++
+    queueJob(repeat)
+    if (runs === 100) queueJob(later)
+  }
+  queueJob(() => {
+    cancelJob(repeat)
+    queueJob(repeat)
+  })
+  queueJob(repeat)
+  expect(flushSync).toThrow(/circular/)
+  expect(runs).toBe(100)
+  expect(later).not.toHaveBeenCalled()
+  // The failed drain must release slots even for jobs beyond the overflow.
+  queueJob(later)
+  await nextTick()
+  expect(later).toHaveBeenCalledOnce()
+})
+
 it('reports a cleanup failure in a group after all tasks have run', () => {
   const after = vi.fn()
   const stop = createRoot((dispose) => {

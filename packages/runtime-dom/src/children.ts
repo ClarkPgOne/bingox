@@ -72,7 +72,8 @@ export class Binding<Row extends object = never> extends Reaction<Child> {
       (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint')
     )
       return this.region(value, text)
-    const next = String(value)
+    // Only primitive text, numbers and bigints reach this conversion.
+    const next = '' + value
     if (!text) return next
     // Avoid two DOM reads during an equal-length run. A length mismatch
     // alone proves that a growing or shrinking string needs a write.

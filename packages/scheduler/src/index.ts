@@ -69,13 +69,13 @@ function flush() {
       // All initial entries are unique. Track run counts only when a job schedules more work.
       if (i >= initialSize) {
         runs ??= new Map()
-        // Count completed runs after the initial queue, excluding this attempt.
-        const count = runs.get(job) ?? 0
-        if (count === 100 || (count === 99 && queue.indexOf(job) < initialSize)) {
+        // Budget the extra runs. An initial job already spent one before counting began.
+        const remaining = runs.get(job) ?? 100
+        if (!remaining || (remaining === 1 && queue.indexOf(job) < initialSize)) {
           errors.push(Error('BingoX: circular updates'))
           break
         }
-        runs.set(job, count + 1)
+        runs.set(job, remaining - 1)
       }
       try {
         job.run()

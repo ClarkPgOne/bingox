@@ -116,6 +116,7 @@ try {
     for (const key of ['Reaction', 'memoryScope', 'action', 'sumBy', 'remember', 'queryParam']) {
       assert.equal(Object.hasOwn(root, key), false)
     }
+    await assert.rejects(import('bingox/component-bindings'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
     await assert.rejects(import('bingox/draft-context'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
     const order = createRoot(dispose => {
       const units = signal(2)

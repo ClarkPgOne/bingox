@@ -23,6 +23,8 @@ Phase 2 adds [independent recovery for ordered streams](server.md#recover-indepe
 
 Phase 3 improves [route reliability](router.md#route-preloading). Cached readers can cancel independently. Reopening the current page refreshes data in place and an accepted navigation saves the latest selection and scroll position. Browser tests cover Back in both routing modes during asynchronous loads.
 
+Phase 4 reduces core and [production entry size](application-checks.md#what-gets-built). The application shell can use context while the lazy editor retains its component bindings. Compare cold tree mounts and 10,000-row edits with the previous phase and a same-build control on the three pinned engines.
+
 Keep the 4,608-byte gzip limit on the full browser core. Run the automated browser checks throughout development and leave [physical keyboard verification](mobile.md#physical-validation) and manual screen-reader checks for final acceptance.
 
 ## 1.7.0 release

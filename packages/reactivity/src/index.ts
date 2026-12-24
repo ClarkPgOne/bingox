@@ -250,9 +250,9 @@ export abstract class Reaction<Result = unknown> extends Scope {
   protected unlink() {
     this.firstDep?.remove(this)
     this.firstDep = undefined
-    // Avoid materializing an unused second slot on single-source rows.
-    if (!this.secondDep) return
-    this.secondDep.remove(this)
+    const second = this.secondDep
+    if (!second) return
+    second.remove(this)
     this.secondDep = undefined
     const deps = this.rest
     // Reuse short arrays and release oversized buffers after a large read.
@@ -268,10 +268,9 @@ export abstract class Reaction<Result = unknown> extends Scope {
   stop() {
     if (this.stopped) return
     this.stopped = true
-    this.context = undefined
     cancel(this)
     this.parent?.delete(this, true)
-    this.parent = undefined
+    this.context = this.parent = undefined
     this.reset()
   }
   // Reruns keep any new dependencies on failure so a later write can recover.
