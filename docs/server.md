@@ -162,6 +162,69 @@ The helper waits for the destination writer before pulling the next section, so 
 
 The example sends the product and estimate as two sections. Its [HTTP adapter](../examples/server/respond.mjs) waits for socket capacity, aborts when the client disconnects and keeps the trusted document shell separate. After the response starts, a rendering failure closes the response.
 
+## Recover independent stream boundaries
+
+This feature requires the 1.8 development build on both sides. The 1.7 ordered stream API continues to yield the same HTML for ordinary sections. Add a named boundary only for a region that can activate independently. Render it directly inside a flow container such as `<main id="orders">`. Keep the document shell in the application adapter.
+
+```tsx
+// Server entry compiled for SSR.
+import { defer, renderToStream, streamBoundary } from 'bingox/server'
+
+export function orders(signal: AbortSignal) {
+  return renderToStream([
+    () => <h1>Orders</h1>,
+    streamBoundary('counter', () => <button type="button">0</button>),
+    streamBoundary(
+      'notice',
+      () => defer(async () => 'Ready', (text) => <p>{text}</p>),
+      () => <p>Temporarily unavailable</p>,
+    ),
+  ], signal, {
+    onError({ boundary, error }) {
+      console.warn('Server section failed', boundary, error)
+    },
+  })
+}
+```
+
+Each boundary returns one escaped, ordered chunk with a `div` host and an inert completion comment. The next loader starts on the next pull. Use a unique public ID of up to 128 characters, beginning with an ASCII letter and continuing with letters, digits or `_.:-`. Never put sensitive data in the ID. Preserve the completion comment and the adjacency to its host in HTML transforms. Keep boundaries out of table, select and text-only contexts.
+
+A failed render reports the boundary ID and uses the optional fallback in a fresh scope. No error text is serialized automatically. Omit the fallback to fail the pull. Cancellation, cleanup errors and a throwing fallback still end the stream. Forward the request signal to both rendering and piping and pass the loader signal to the underlying I/O.
+
+```tsx
+// Client entry compiled for hydration. Start after the stream container opens.
+import { signal } from 'bingox'
+import { hydrateStream } from 'bingox/hydrate'
+
+const count = signal(0)
+const regions = hydrateStream(document.querySelector('#orders')!, {
+  counter: () => <button type="button" onClick={() => count.value++}>{count.value}</button>,
+  notice: () => <p>Ready</p>,
+}, {
+  onError({ boundary, kind }) {
+    console.warn('Region needs attention', boundary, kind)
+  },
+})
+
+function finish() {
+  const unresolved = regions.finish()
+  if (unresolved.length) console.warn('Inactive regions', unresolved)
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', finish, { once: true })
+} else {
+  finish()
+}
+window.addEventListener('pagehide', (event) => {
+  if (!event.persisted) regions.dispose()
+})
+```
+
+- Start the client while the document is arriving to activate early regions, or attach after parsing to reuse complete HTML. Only registered, direct children followed by a parsed completion comment are claimed. The comment establishes that the preceding host has closed, even if the browser finalizes the comment at end of input. Static siblings and truncated regions keep their markup. Use one controller per container. Do not also hydrate the parent.
+- Provide synchronous client views and the same public data as the server. A client view can replace server fallback content through ordinary mismatch repair. If data is unavailable, throw before changing the view and call `regions.retry('notice')` after the data arrives. A retry returns `true` for a successful or already active region. Missing, incomplete, disposed and still-failing regions return `false`. Retries leave active siblings alone.
+- `finish()` drains pending markers, disconnects observation and returns unresolved IDs. Call it after the last HTML chunk, including on a truncated response. Completed regions can still be retried. While observation is active, replacing a host releases its previous subscriptions. After `finish()`, call `dispose()` before replacing or permanently removing the container.
+- Use matching `keyed: true` options for editable lists. A failed claim retains server key markers for retry. This protects matching drafts and selection but does not roll back arbitrary DOM mutations or application side effects. The controller tracks ongoing text composition for committed and smart inputs without replaying events. Use an island for [interaction replay](#replay-interactions-while-loading).
+
 ## Reuse a region
 
 The [browser entry](../examples/server/src/boot.ts) observes the host with `activateWhenVisible` from `bingox/island`. The [loaded module](../examples/server/src/activate.tsx) uses the same [quantity component](../examples/server/src/Quantity.tsx) as the server.

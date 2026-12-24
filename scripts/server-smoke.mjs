@@ -1,5 +1,6 @@
 import { checkAsyncIsland } from './check-async-island.mjs'
 import { checkHydratedRows } from './check-hydrated-rows.mjs'
+import { checkStreamBoundaries } from './check-stream-boundaries.mjs'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { chromium, firefox, webkit } from 'playwright'
@@ -45,6 +46,7 @@ try {
     try {
       await checkHydratedRows(browser)
       await checkAsyncIsland(browser)
+      await checkStreamBoundaries(browser)
       const staticPage = await browser.newPage({
         javaScriptEnabled: false,
         viewport: { width: 320, height: 740 },
@@ -131,7 +133,7 @@ try {
       assert.deepEqual(errors, [])
       console.log(
         engine.name() +
-          ' server HTML, asynchronous components, replay, navigation, hydration, keyed reorder, repair and form state OK',
+          ' server HTML, asynchronous components, progressive recovery, replay, navigation, hydration, keyed reorder, repair and form state OK',
       )
     } finally {
       await browser.close()

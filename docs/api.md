@@ -1,9 +1,18 @@
 # API reference
 
-Use the runtime and JSX compiler from the same build. This inventory covers [BingoX 1.7.0](release.md), the current stable release. Combine the additions for each version with the 1.0 compatibility surface. For 1.2.0 packages, start at [1.2](#new-in-12) and combine its additions with the 1.1 and 1.0 tables. The [starter](getting-started.md) includes the router, store and Vite plugin under `vendor/`. Import those packages by their `@bingox/` names inside the starter. The standalone `bingox` package supplies the runtime entries and styles below. The compiler ships inside the plugin, with no separate compiler install.
+Use the runtime and JSX compiler from the same build. The current stable release is [BingoX 1.7.0](release.md). The 1.8 table applies only to the development checkout. Combine the additions for each version with the 1.0 compatibility surface. For 1.2.0 packages, start at [1.2](#new-in-12) and combine its additions with the 1.1 and 1.0 tables. The [starter](getting-started.md) includes the router, store and Vite plugin under `vendor/`. Import those packages by their `@bingox/` names inside the starter. The standalone `bingox` package supplies the runtime entries and styles below. The compiler ships inside the plugin, with no separate compiler install.
 
 The 1.7 release adds the opt-in `bingox/lazy` entry. Import `cancellableLazy` when a component loader must receive an `AbortSignal` and stop after its last consumer leaves. It also adds `RouteCacheKey`, `RouteCachePolicy`, `NavigationStateOptions`, `Router.prefetch`, the opt-in `restoreState` router option, versioned `bingox/devtools` transport types and `pipeToWritable` with `StreamPipeEvent` and `StreamPipeOptions` for bounded server stream delivery.
 The optional `@bingox/language-service` package adds `createBingoLanguageService` for in-memory TypeScript and BingoX diagnostics. It is a development-tool package and is not bundled into `bingox`.
+
+## New in 1.8 (development)
+
+The [ordered stream boundary API](server.md#recover-independent-stream-boundaries) is optional. Existing ordered sections keep their original markup. Both error handlers receive an optional public `boundary` ID in `RenderErrorContext`.
+
+| Module           | Runtime names    | Type-only names   |
+| ---------------- | ---------------- | ----------------- |
+| `bingox/server`  | `streamBoundary` | None              |
+| `bingox/hydrate` | `hydrateStream`  | `StreamHydration` |
 
 ## New in 1.7
 

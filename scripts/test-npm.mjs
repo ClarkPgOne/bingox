@@ -102,7 +102,13 @@ try {
     import { ErrorBoundary } from 'bingox/errors'
     assert.equal(typeof ErrorBoundary, 'function')
     assert.equal(typeof traceContext, 'function')
-    import { renderToString } from 'bingox/server'
+    import { renderToString, renderToStream, streamBoundary } from 'bingox/server'
+    import { hydrateStream } from 'bingox/hydrate'
+    assert.equal(typeof hydrateStream, 'function')
+    const sections = renderToStream([() => 'first', streamBoundary('cart', () => '<cart>')])
+    assert.equal((await sections.next()).value, 'first')
+    assert.equal((await sections.next()).value, '<div data-bingox-boundary="cart">&lt;cart&gt;</div><!--bx:ready-->')
+    assert.equal((await sections.next()).done, true)
     for (const name of ${JSON.stringify(entries)}) await import(name)
     import * as root from 'bingox'
     import { action } from 'bingox/async'

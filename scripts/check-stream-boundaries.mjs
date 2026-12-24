@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { compile } from '@bingox/compiler'
+import { build } from 'esbuild'
+import { defer, element, renderToStream, streamBoundary } from 'bingox/server'
+
+const client = compile(
+  `
+  import { signal } from 'bingox'
+  import { hydrateStream } from 'bingox/hydrate'
+  const count = signal(0)
+  const draft = signal('start')
+  const state = window.state = { mounts: 0, attempts: 0, errors: [] }
+  state.stream = hydrateStream(document.querySelector('main'), {
+    counter() {
+      state.mounts++
+      return <button type="button" onClick={() => count.value++}>{count.value}</button>
+    },
+    editor() {
+      if (++state.attempts === 1) throw new Error('Editor unavailable')
+      return <><input name="draft" bind:value={draft.value} /><output>{draft.value}</output></>
+    },
+  }, { onError: event => state.errors.push(event.boundary) })
+  `,
+  { hydrate: true },
+).code
+const bundle = await build({
+  stdin: { contents: client, resolveDir: process.cwd() },
+  bundle: true,
+  platform: 'browser',
+  format: 'iife',
+  target: 'es2022',
+  minify: true,
+  write: false,
+})
+
+export async function checkStreamBoundaries(browser) {
+  const gate = Promise.withResolvers()
+  const stream = renderToStream([
+    streamBoundary('counter', () => element('button', { type: 'button' }, ['0'])),
+    streamBoundary('editor', () =>
+      defer(
+        () => gate.promise,
+        (value) => [
+          element('input', { name: 'draft', value }, []),
+          element('output', null, [value]),
+        ],
+      ),
+    ),
+  ])
+  const first = await stream.next()
+  const page = await browser.newPage()
+  page.setDefaultTimeout(8000)
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  let response
+  const server = createServer((req, res) => {
+    if (req.url !== '/') return res.writeHead(404).end()
+    response = res
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    res.write(
+      '<!doctype html><main><script>' + bundle.outputFiles[0].text + '</script>' + first.value,
+    )
+  })
+  try {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    await page.goto('http://127.0.0.1:' + server.address().port, { waitUntil: 'commit' })
+    const pending = stream.next()
+    // The first region must be interactive while the response is still open.
+    await page.waitForFunction(() => window.state?.mounts === 1)
+    const button = page.locator('button')
+    const original = await button.elementHandle()
+    // WebKit may defer the actionability check's animation frames while the
+    // parser awaits the next chunk. Exercise hit testing with a real pointer.
+    const box = await button.boundingBox()
+    assert.ok(box && box.width > 0 && box.height > 0)
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await page.waitForFunction(() => document.querySelector('button')?.textContent === '1')
+
+    gate.resolve('start')
+    const { value } = await pending
+    assert.equal((await stream.next()).done, true)
+    // Deliberately split a completion marker across two HTTP writes.
+    const marker = value.lastIndexOf('<!--')
+    assert.ok(marker > 0)
+    response.write(value.slice(0, marker + 4))
+    await page.locator('input').fill('Edited')
+    await page.evaluate(() => {
+      window.field = document.querySelector('input')
+      window.field.setSelectionRange(1, 4)
+    })
+    assert.equal(await page.evaluate(() => window.state.attempts), 0)
+    response.end(value.slice(marker + 4) + '</main>')
+    await page.waitForLoadState('load')
+    assert.deepEqual(await page.evaluate(() => window.state.errors), ['editor'])
+    assert.equal(await page.evaluate(() => window.state.stream.retry('editor')), true)
+    assert.deepEqual(await page.evaluate(() => window.state.stream.finish()), [])
+    assert.deepEqual(
+      await page.evaluate(() => [
+        window.state.attempts,
+        window.state.mounts,
+        window.field === document.querySelector('input'),
+        window.field === document.activeElement,
+        window.field.selectionStart,
+        window.field.selectionEnd,
+        document.querySelector('output').textContent,
+      ]),
+      [2, 1, true, true, 1, 4, 'Edited'],
+    )
+    assert.ok(await original.evaluate((node) => node === document.querySelector('button')))
+    await button.click()
+    assert.equal(await button.textContent(), '2')
+    await page.evaluate(() => window.state.stream.dispose())
+    assert.deepEqual(errors, [])
+  } finally {
+    gate.resolve('start')
+    await stream.return()
+    server.close()
+    server.closeAllConnections()
+    await page.close()
+  }
+}

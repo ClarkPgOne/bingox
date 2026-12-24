@@ -48,6 +48,152 @@ describe('ordered server streaming', () => {
     expect(events).toEqual(['write:0', 'write:1', 'close'])
   })
 
+  it('waits for an existing write before pulling and releases an open destination', async () => {
+    let resume!: () => void
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const writes: string[] = []
+    const output = new WritableStream<string>({
+      write(value) {
+        writes.push(value)
+        if (value === 'header') return paused
+      },
+    })
+    const first = output.getWriter()
+    const header = first.write('header')
+    first.releaseLock()
+    const view = vi.fn(() => 'body')
+    const events: string[] = []
+    const pending = pipeToWritable(renderToStream([view]), output, {
+      close: false,
+      onEvent: async (event) => {
+        events.push(event.type)
+        throw Error('observer rejected')
+      },
+    })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(view).not.toHaveBeenCalled()
+    resume()
+    await header
+    await pending
+    expect(output.locked).toBe(false)
+    expect(events).toEqual(['write'])
+    const last = output.getWriter()
+    await last.write('footer')
+    await last.close()
+    last.releaseLock()
+    expect(writes).toEqual(['header', 'body', 'footer'])
+  })
+
+  it('skips an already cancelled iterator and releases the writer on startup failure', async () => {
+    const controller = new AbortController()
+    const failure = Error('cannot open')
+    const open = vi.fn(() => {
+      throw failure
+    })
+    const source = { [Symbol.asyncIterator]: open }
+    for (const reason of [failure, Error('cancelled')]) {
+      if (reason !== failure) controller.abort(reason)
+      const abort = vi.fn()
+      const output = new WritableStream<string>({ abort })
+      const onEvent = vi.fn()
+      await expect(
+        pipeToWritable(source, output, { signal: controller.signal, onEvent }),
+      ).rejects.toBe(reason)
+      expect(output.locked).toBe(false)
+      expect(abort).toHaveBeenCalledWith(reason)
+      expect(onEvent).toHaveBeenCalledExactlyOnceWith({ type: 'abort', error: reason })
+    }
+    expect(open).toHaveBeenCalledOnce()
+  })
+
+  it('preserves the producer error when return throws synchronously', async () => {
+    const failure = Error('pull')
+    const cleanup = vi.fn(() => {
+      throw Error('cleanup')
+    })
+    const source = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.reject(failure),
+        return: cleanup,
+      }),
+    }
+    const abort = vi.fn()
+    const output = new WritableStream<string>({ abort })
+    await expect(pipeToWritable(source, output)).rejects.toBe(failure)
+    expect(cleanup).toHaveBeenCalledOnce()
+    expect(abort).toHaveBeenCalledWith(failure)
+    expect(output.locked).toBe(false)
+  })
+
+  it('does not pull when the destination has already closed', async () => {
+    const output = new WritableStream<string>()
+    await output.close()
+    const view = vi.fn()
+    await expect(pipeToWritable(renderToStream([view]), output)).rejects.toThrow(TypeError)
+    expect(view).not.toHaveBeenCalled()
+    expect(output.locked).toBe(false)
+  })
+
+  it.each([Error('socket'), undefined])(
+    'interrupts a pending pull and preserves the sink failure (%s)',
+    async (failure) => {
+      let fail!: () => void
+      const output = new WritableStream<string>({
+        start(controller) {
+          fail = () => controller.error(failure)
+        },
+      })
+      let reject!: (error: Error) => void
+      const pull = new Promise<IteratorResult<string>>((_, stop) => {
+        reject = stop
+      })
+      const cleanup = vi.fn(async () => ({ done: true as const, value: undefined }))
+      const source = {
+        [Symbol.asyncIterator]: () => ({
+          next() {
+            fail()
+            return pull
+          },
+          return: cleanup,
+        }),
+      }
+      const onEvent = vi.fn()
+      await expect(pipeToWritable(source, output, { onEvent })).rejects.toBe(failure)
+      expect(output.locked).toBe(false)
+      expect(cleanup).toHaveBeenCalledOnce()
+      reject(Error('late data'))
+      expect(onEvent).toHaveBeenCalledExactlyOnceWith({ type: 'abort', error: failure })
+    },
+  )
+
+  it('cancels a blocked close without reporting late completion', async () => {
+    const controller = new AbortController()
+    const failure = Error('cancel close')
+    let finish!: () => void
+    const closing = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const output = new WritableStream<string>({
+      close() {
+        controller.abort(failure)
+        return closing
+      },
+    })
+    const onEvent = vi.fn()
+    const result = pipeToWritable(renderToStream([]), output, {
+      signal: controller.signal,
+      onEvent,
+    })
+    await expect(result).rejects.toBe(failure)
+    expect(output.locked).toBe(false)
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
+    finish()
+    await closing
+    expect(onEvent).toHaveBeenCalledExactlyOnceWith({ type: 'abort', error: failure })
+  })
+
   it('aborts the destination and source when a pipe request is cancelled', async () => {
     const controller = new AbortController()
     const aborted = vi.fn()
@@ -473,6 +619,27 @@ describe('asynchronous stream sections', () => {
 })
 
 describe('async components inside server views', () => {
+  it.each(['render', 'cleanup'])('reports a nested %s failure once per request', async (kind) => {
+    const failure = Error(kind)
+    const onError = vi.fn()
+    const child = asyncComponent(
+      async () => 1,
+      () => {
+        if (kind === 'render') throw failure
+        onCleanup(() => {
+          throw failure
+        })
+        return 'done'
+      },
+    )
+    const view = () => child({})
+    await expect(renderToStringAsync(view, { onError })).rejects.toBe(failure)
+    expect(onError).toHaveBeenCalledExactlyOnceWith({ phase: 'server', kind, error: failure })
+    onError.mockClear()
+    await expect(renderToStream([view], undefined, { onError }).next()).rejects.toBe(failure)
+    expect(onError).toHaveBeenCalledExactlyOnceWith({ phase: 'server', kind, error: failure })
+  })
+
   it('renders nested JSX tokens in order and escapes untrusted data exactly once', async () => {
     const events: string[] = []
     const signal = new AbortController().signal

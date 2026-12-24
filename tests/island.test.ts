@@ -467,3 +467,36 @@ it.each(['before', 'after'])(
     }
   },
 )
+
+it('drops queued interactions moved under another island before activation', async () => {
+  visibility()
+  const outer = replayFixture()
+  const inner = replayFixture()
+  outer.host.appendChild(inner.host)
+  outer.label.click()
+  outer.input.dispatchEvent(new Event('input', { bubbles: true }))
+  inner.host.append(outer.button, outer.input)
+  outer.finish()
+  expect(await outer.island.ready).toBe('active')
+  expect(outer.events).toEqual([])
+  expect(inner.load).not.toHaveBeenCalled()
+  outer.label.click()
+  inner.finish()
+  expect(await inner.island.ready).toBe('active')
+  expect(inner.events).toEqual(['click 0'])
+  inner.island.dispose()
+  outer.island.dispose()
+})
+
+it('does not replay a descendant click when the button becomes disabled by a fieldset', async () => {
+  visibility()
+  const { host, button, label, events, finish, island } = replayFixture()
+  const fieldset = host.appendChild(document.createElement('fieldset'))
+  fieldset.appendChild(button)
+  label.click()
+  fieldset.disabled = true
+  finish()
+  expect(await island.ready).toBe('active')
+  expect(events).toEqual([])
+  island.dispose()
+})

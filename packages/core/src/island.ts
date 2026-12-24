@@ -1,4 +1,4 @@
-import { claimPreedits, type Preedits } from './preedit.js'
+import { claimPreedits, preeditEvents, trackPreedit, type Preedits } from './preedit.js'
 
 type Unmount = () => void
 type Loader = () => Promise<{ default: (host: Element) => Unmount }>
@@ -20,8 +20,7 @@ export interface IslandOptions {
 // An outer inactive island must leave its nested islands in charge of their own events.
 const islands = new WeakSet<Element>()
 const synthetic = new WeakSet<Event>()
-const phases = ['compositionstart', 'compositionend', 'input', 'focus']
-const interactions = [...phases, 'click', 'change']
+const interactions = [...preeditEvents, 'click', 'change']
 
 function action(target: Element) {
   // Replaying a native activation could follow a link, submit twice or toggle a control.
@@ -34,7 +33,7 @@ function action(target: Element) {
   const button = target.closest('button')
   return (
     !button ||
-    (!button.disabled &&
+    (!button.matches(':disabled') &&
       (!button.form || button.type === 'button') &&
       !button.hasAttribute('popovertarget') &&
       !button.hasAttribute('commandfor'))
@@ -45,7 +44,7 @@ function action(target: Element) {
 // live draft and selection. Discard targets that were replaced during local repair.
 function record(host: Element, activate: () => void, replay: boolean) {
   const fields: Preedits = new WeakMap()
-  const events = replay ? interactions : phases
+  const events = replay ? interactions : preeditEvents
   const queue: (() => void)[] = []
   function capture(event: Event) {
     const target = event.target
@@ -55,30 +54,13 @@ function record(host: Element, activate: () => void, replay: boolean) {
       if (node instanceof Element && islands.has(node)) return
     }
     const { type, bubbles, cancelable, composed } = event
-    // A composition can straddle the asynchronous import. Pass its phase
-    // to the matching control even when interaction replay is disabled.
-    if (type === 'compositionstart') {
-      fields.set(target, 'explicit')
+    trackPreedit(fields, target, event)
+    if (
+      !replay ||
+      fields.has(target) ||
+      (type !== 'input' && type !== 'click' && type !== 'change')
+    )
       return
-    }
-    if (type === 'focus') {
-      // An interrupted session can leave the unfinished text in the DOM.
-      if (fields.has(target)) fields.set(target, 'abandoned')
-      return
-    }
-    if (type === 'compositionend') {
-      fields.delete(target)
-      return
-    }
-    if (type === 'input') {
-      if (fields.get(target) === 'abandoned') fields.delete(target)
-      if ((event as InputEvent).isComposing) {
-        if (!fields.has(target)) fields.set(target, 'implicit')
-        return
-      }
-      if (fields.get(target) === 'implicit') fields.delete(target)
-    }
-    if (!replay || fields.has(target)) return
     const init = { bubbles, cancelable, composed }
     let dispatch: () => void
     if (type === 'click') {
@@ -119,7 +101,11 @@ function record(host: Element, activate: () => void, replay: boolean) {
     event.stopImmediatePropagation()
     if (queue.length === 64) queue.shift()
     queue.push(() => {
-      if (host.contains(target) && !target.matches(':disabled') && !fields.has(target)) dispatch()
+      // A surviving target may have moved under a different island during the import.
+      for (let node: Element | null = target; node !== host; node = node.parentElement) {
+        if (!node || islands.has(node)) return
+      }
+      if (!target.matches(':disabled') && !fields.has(target)) dispatch()
     })
     activate()
   }

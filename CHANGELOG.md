@@ -5,6 +5,9 @@
 - The development CLI recognizes the four vendor directories from the published 1.7.0 starter. Run `doctor` and `upgrade --dry-run` on an application copy before applying the [upgrade](docs/starter-upgrade.md).
 - Upgrade checks now catch conflicting installed packages, invalid lockfile identities and incompatible peer ranges hidden by private dependencies.
 - Compatibility tests cover the 1.7.0 runtime, default starter and large two-entry starter, including clean installs and rollback.
+- Ordered SSR supports [named stream boundaries](docs/server.md#recover-independent-stream-boundaries), optional server fallbacks and independent hydration retries. Plain sections keep their existing markup.
+- Stream piping observes initial backpressure and releases the writer after cancellation or producer failure. Nested renders report the original failure once.
+- Retrying a failed keyed hydration preserves matching draft identities. Interaction replay respects updated island ownership and disabled controls.
 
 ## [BingoX 1.7.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.7.0)
 

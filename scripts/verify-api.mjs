@@ -33,7 +33,7 @@ const archives = baseline || resolve('dist/development/npm', version)
 const consumers = baseline ? consumersThrough(version) : Object.values(baselines)
 // API additions are independent of the starter versions in the upgrade matrix.
 // The 1.7 starter includes the 1.5 and 1.6 additions even without those fixtures.
-const surfaces = ['1.7', '1.6', '1.5', '1.3', '1.2', '1.1', '1.0']
+const surfaces = ['1.8', '1.7', '1.6', '1.5', '1.3', '1.2', '1.1', '1.0']
 const tables = marked
   .lexer(readFileSync('docs/api.md', 'utf8'))
   .filter((t) => t.type === 'table' && t.header[0].text === 'Module')
@@ -56,7 +56,8 @@ const dir = mkdtempSync(join(tmpdir(), 'bingox-api-'))
 const modules = join(dir, 'node_modules')
 const file = join(dir, 'inventory.mts')
 const fixtures = consumers.map(({ declarations }) => declarations)
-// Add a new line's candidate-only type fixture here until its first release.
+// Candidate-only contracts must not leak into historical declaration checks.
+if (!baseline) fixtures.push('stream-boundaries.ts')
 const link = (source, name) => symlinkSync(resolve(source), join(modules, name), 'dir')
 try {
   // Resolve only the packed packages, plus their locked build dependencies.

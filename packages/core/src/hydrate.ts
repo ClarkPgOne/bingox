@@ -17,7 +17,8 @@ import {
   type ForProps,
   type Signal,
 } from './index.js'
-import { preedit } from './preedit.js'
+import { boundaryAttribute, boundaryEnd, checkBoundaryId } from './boundary.js'
+import { claimPreedits, observePreedits, preedit } from './preedit.js'
 import { formElement } from './forms.js'
 import { listStart, listEnd, rowStart, rowEnd, rowKey } from './row-key.js'
 import { reportRenderError, type RenderErrorHandler } from './error-context.js'
@@ -56,7 +57,9 @@ class Claim {
     if (frame) this.run = frame.capture(run)
   }
 }
-let collecting = false
+// Keep the original list identities available if a later claim throws.
+type Claims = { commit: (() => void)[]; inserted: Bounds[] }
+let collecting: Claims | undefined
 
 const fieldKeys = ['id', 'name', 'type'] as const
 type Identity = Record<(typeof fieldKeys)[number], string>
@@ -525,11 +528,17 @@ function claimList(pos: Position, keys: PropertyKey[]) {
     )
   )
     report()
-  for (const row of rows.values()) remove(row)
   pos.next = last.nextSibling
-  start.remove()
-  last.data = ''
-  return { tail: last, matches }
+  const tail = last
+  const commit = () => {
+    for (const row of rows.values()) remove(row)
+    start.remove()
+    tail.data = ''
+    for (const match of matches) if (match) match.first.data = match.last.data = ''
+  }
+  if (collecting) collecting.commit.push(commit)
+  else commit()
+  return { tail, matches }
 }
 
 function rowsAt(
@@ -588,13 +597,15 @@ function rowsAt(
             )
             if (cursor && !marked && child instanceof Claim && child.tag === 'tr')
               position = cursor = cursor.rows()
-            if (match) match.first.data = match.last.data = ''
             const first = match?.first ?? position.marker()
             consume(position, child)
             if (match) position.finish()
             return { first, last: match?.last ?? position.marker(), dispose, item, index }
           }, true)
           created.push(row)
+          // New client-only rows have no server key. Discard them on failure
+          // so a retry can parse the original keyed range without ambiguity.
+          if (marked && !match) collecting?.inserted.push(row)
           next.set(id, row)
         }
         // A row ref may synchronously unmount the entire list during setup.
@@ -674,7 +685,8 @@ export function hydrate(
   }
   return mount(() => {
     const previous = collecting
-    collecting = true
+    const claims: Claims = { commit: [], inserted: [] }
+    collecting = claims
     try {
       const report = options.onMismatch
       const position = new Position(
@@ -695,12 +707,186 @@ export function hydrate(
       )
       consume(position, view())
       position.finish()
+      for (const commit of claims.commit) commit()
       return host
     } catch (error) {
+      for (const row of claims.inserted) remove(row)
       reportRenderError(options.onError, { phase: 'hydrate', kind: 'render', target: host, error })
       throw error
     } finally {
       collecting = previous
     }
   }, host)
+}
+
+export interface StreamHydration {
+  /** Retry a failed complete region. A region already active is left alone. */
+  retry(id: string): boolean
+  /** Drain pending markers, stop observing and return unresolved IDs in registration order. */
+  finish(): string[]
+  /** Stop observing and release all successfully activated regions. */
+  dispose(): void
+}
+
+type Region = {
+  view: () => unknown
+  host?: Element
+  busy?: boolean
+  stop?: () => void
+}
+
+const streams = new WeakSet<Element>()
+
+/** Activate complete, explicitly registered children without claiming the stream container. */
+export function hydrateStream(
+  root: Element,
+  views: Readonly<Record<string, () => unknown>>,
+  options: HydrationOptions = {},
+): StreamHydration {
+  if (streams.has(root)) throw new Error('BingoX: stream already attached')
+  const regions = new Map<string, Region>()
+  for (const [id, view] of Object.entries(views)) {
+    checkBoundaryId(id)
+    if (typeof view !== 'function') throw new TypeError('BingoX: expected a stream view for ' + id)
+    regions.set(id, { view })
+  }
+  const owners = new WeakMap<Node, string>()
+  const edits = observePreedits(root)
+  let disposed = false
+  let finished = false
+  let pendingEdits: Set<string> | undefined
+  const report = (id: string, kind: 'render' | 'cleanup', error: unknown) =>
+    reportRenderError(options.onError, {
+      phase: 'hydrate',
+      kind,
+      boundary: id,
+      target: regions.get(id)?.host,
+      error,
+    })
+
+  function owned(id: string, host: Element) {
+    return host.parentNode === root && host.getAttribute(boundaryAttribute) === id
+  }
+
+  function releaseRegion(id: string, region: Region) {
+    const stop = region.stop
+    region.stop = undefined
+    if (region.host) owners.delete(region.host)
+    try {
+      stop?.()
+    } catch (error) {
+      report(id, 'cleanup', error)
+    } finally {
+      region.host = undefined
+    }
+  }
+
+  function retry(id: string) {
+    const region = regions.get(id)
+    const host = region?.host
+    if (disposed || !region || region.busy || !host || !owned(id, host)) return false
+    if (region.stop) return true
+    region.busy = true
+    let reported = false
+    try {
+      const stop = claimPreedits(edits.fields, () =>
+        hydrate(region.view, host, {
+          ...options,
+          onError(context) {
+            if (context.kind !== 'mismatch') reported = true
+            reportRenderError(options.onError, { ...context, boundary: id })
+          },
+        }),
+      )
+      if (disposed || !owned(id, host)) {
+        stop()
+        return false
+      }
+      region.stop = stop
+      if (pendingEdits?.delete(id) && !pendingEdits.size) edits.dispose()
+      return true
+    } catch (error) {
+      // A failed view stays local. Its siblings can still activate in this batch.
+      if (!reported) report(id, 'render', error)
+      return false
+    } finally {
+      region.busy = false
+    }
+  }
+
+  function accept(marker: Node) {
+    if (
+      disposed ||
+      marker.nodeType !== 8 ||
+      marker.nodeValue !== boundaryEnd ||
+      marker.parentNode !== root
+    )
+      return
+    const host = marker.previousSibling
+    if (!(host instanceof HTMLDivElement)) return
+    const id = host.getAttribute(boundaryAttribute)
+    if (!id) return
+    const region = regions.get(id)
+    if (!region) return
+    if (region.host) {
+      if (region.host !== host)
+        report(id, 'render', new Error('BingoX: duplicate stream boundary ' + id))
+      return
+    }
+    region.host = host
+    owners.set(host, id)
+    retry(id)
+  }
+  function collect(records: MutationRecord[]) {
+    // A move within this root retains ownership. Teardown only detached
+    // regions before accepting a replacement in the same delivery batch.
+    for (const record of records) {
+      for (const node of record.removedNodes) {
+        const id = owners.get(node)
+        if (!id) continue
+        const region = regions.get(id)
+        if (region?.host && !owned(id, region.host)) releaseRegion(id, region)
+      }
+    }
+    for (const record of records) for (const node of record.addedNodes) accept(node)
+  }
+  const observer = new MutationObserver(collect)
+  observer.observe(root, { childList: true })
+  streams.add(root)
+  // A cached document may already contain some or all of its sections.
+  for (const node of Array.from(root.childNodes)) accept(node)
+  return {
+    retry,
+    finish() {
+      if (!finished) {
+        finished = true
+        const pending = observer.takeRecords()
+        observer.disconnect()
+        collect(pending)
+      }
+      const unresolved: string[] = []
+      for (const [id, region] of regions) {
+        if (region.host && !owned(id, region.host)) releaseRegion(id, region)
+        if (!region.stop) unresolved.push(id)
+      }
+      // No new regions can arrive after finish. Only failed, complete hosts
+      // can still carry a composition through a future retry.
+      pendingEdits = new Set(unresolved.filter((id) => regions.get(id)?.host))
+      if (!pendingEdits.size) edits.dispose()
+      return unresolved
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      observer.disconnect()
+      edits.dispose()
+      try {
+        for (const [id, region] of regions) releaseRegion(id, region)
+      } finally {
+        regions.clear()
+        pendingEdits = undefined
+        streams.delete(root)
+      }
+    },
+  }
 }

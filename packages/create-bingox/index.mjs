@@ -87,6 +87,7 @@ await run(async (target, name, template) => {
             ...entries.filter((name) => name !== 'compute'),
             'cancellable-lazy',
             'row-key',
+            'boundary',
             'readonly-context',
             'draft-context',
             'error-context',

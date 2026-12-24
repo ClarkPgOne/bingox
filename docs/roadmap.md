@@ -19,6 +19,8 @@ The [1.7.0 release](#170-release) provides route recovery, bounded SSR delivery,
 
 Phase 1 tests upgrades from the published 1.7.0 runtime and both starter templates. The [upgrade matrix](migration.md#what-the-upgrade-test-covers) checks linked and copied installs, dependency conflicts and rollback. The development version has its own archive directory. Stable installation commands still target 1.7.0.
 
+Phase 2 adds [independent recovery for ordered streams](server.md#recover-independent-stream-boundaries). A completed boundary can hydrate while later data is pending. Slow sinks, cancellation, partial documents, keyed draft recovery and nested interaction ownership have dedicated checks. Out-of-order patch delivery remains deferred.
+
 Keep the 4,608-byte gzip limit on the full browser core. Run the automated browser checks throughout development and leave [physical keyboard verification](mobile.md#physical-validation) and manual screen-reader checks for final acceptance.
 
 ## 1.7.0 release

@@ -1,4 +1,5 @@
 import { createRoot, For, scopeContext, untrack } from './index.js'
+import { boundaryAttribute, boundaryEnd, checkBoundaryId } from './boundary.js'
 import { listStart, listEnd, rowStart, rowEnd, rowKey } from './row-key.js'
 import { reportRenderError, type RenderErrorHandler } from './error-context.js'
 export { signal, computed } from './index.js'
@@ -20,7 +21,7 @@ export type StreamPipeEvent =
 export interface StreamPipeOptions {
   /** Abort the producer and destination when the request is cancelled. */
   signal?: AbortSignal
-  /** Leave the destination open after the final chunk. Defaults to true. */
+  /** Close the destination after the final chunk. Defaults to true. */
   close?: boolean
   /** Observe pipe progress without changing backpressure or error behavior. */
   onEvent?: (event: StreamPipeEvent) => void
@@ -42,7 +43,13 @@ type Selection = { value: string; matched: boolean } | Set<string>
 // carrying it through fragments and lists without replaying user expressions.
 type Snapshot = string | ((selection?: Selection) => string)
 type Body = Snapshot | PendingBody
-type Request = { keyed: boolean; signal?: AbortSignal; onError?: RenderErrorHandler }
+type Request = {
+  keyed: boolean
+  signal?: AbortSignal
+  onError?: RenderErrorHandler
+  reported?: boolean
+  cleanupFailed?: boolean
+}
 
 // Delay only the affected subtree. The synchronous renderer never starts a loader.
 class PendingBody {
@@ -189,10 +196,10 @@ async function renderSection(view: View, request: Request): Promise<Snapshot> {
   // Keep the parent scope alive through all nested loads and views. Cleanup can
   // reject an otherwise successful render, never a previously failed one.
   let completed = false
-  let reported = false
   const report = (kind: 'render' | 'cleanup', error: unknown) => {
-    if (reported) return
-    reported = true
+    // Nested sections share the request. Keep the innermost error and its kind.
+    if (request.reported) return
+    request.reported = true
     reportRenderError(request.onError, { phase: 'server', kind, error })
   }
   try {
@@ -212,6 +219,7 @@ async function renderSection(view: View, request: Request): Promise<Snapshot> {
     try {
       task.release()
     } catch (error) {
+      request.cleanupFailed = true
       if (completed) {
         report('cleanup', error)
         throw error
@@ -225,17 +233,20 @@ export async function renderToStringAsync(
   view: View,
   options?: RenderOptions & { signal?: AbortSignal },
 ): Promise<string> {
-  const request = {
+  return renderRequest(view, {
     keyed: options?.keyed === true,
     signal: options?.signal,
     onError: options?.onError,
-  }
+  })
+}
+
+async function renderRequest(view: View, request: Request) {
   const body = await renderSection(view, request)
   request.signal?.throwIfAborted()
   try {
     return output(body)
   } catch (error) {
-    reportRenderError(options?.onError, { phase: 'server', kind: 'render', error })
+    reportRenderError(request.onError, { phase: 'server', kind: 'render', error })
     throw error
   }
 }
@@ -246,7 +257,25 @@ class DeferredSection {
   constructor(readonly resolve: (signal?: AbortSignal) => Promise<View>) {}
 }
 
+// Keep the public 1.7 StreamSection union intact. The outer stream recognizes
+// the wrapper and its deferred view uses the normal ordered pull path.
+class Boundary extends DeferredSection {
+  constructor(
+    readonly id: string,
+    view: View,
+    readonly fallback?: View,
+  ) {
+    super(async () => view)
+  }
+}
+
 export type StreamSection = View | PromiseLike<View> | DeferredSection
+
+/** Opt into independent hydration for one complete, ordered stream section. */
+export function streamBoundary(id: string, view: View, fallback?: View): StreamSection {
+  checkBoundaryId(id)
+  return Object.freeze(new Boundary(id, view, fallback))
+}
 
 /** Create a server JSX component. Data loading and reactive view setup run in separate phases. */
 export function asyncComponent<P extends object, T>(
@@ -300,17 +329,20 @@ export async function* renderToStream(
   signal?.throwIfAborted()
   const source =
     Symbol.asyncIterator in views ? views[Symbol.asyncIterator]() : views[Symbol.iterator]()
+  let boundaries: Set<string> | undefined
   let done = false
   let failed = false
   try {
     while (true) {
-      let reported = false
-      const onError = options?.onError
-        ? (context: Parameters<RenderErrorHandler>[0]) => {
-            reported = true
-            reportRenderError(options.onError, context)
-          }
-        : undefined
+      let boundary: { id: string; fallback?: View } | undefined
+      let reported: 'render' | 'cleanup' | 'mismatch' | undefined
+      const onError: RenderErrorHandler = (context) => {
+        reported = context.kind
+        reportRenderError(
+          options?.onError,
+          boundary ? { ...context, boundary: boundary.id } : context,
+        )
+      }
       try {
         const step = await waitFor(signal, () => source.next())
         signal?.throwIfAborted()
@@ -319,6 +351,14 @@ export async function* renderToStream(
           return
         }
         const section = step.value
+        if (section instanceof Boundary) {
+          const { id, fallback } = section
+          checkBoundaryId(id)
+          boundary = { id, fallback }
+          boundaries ??= new Set()
+          if (boundaries.has(id)) throw new Error('BingoX: duplicate stream boundary ' + id)
+          boundaries.add(id)
+        }
         const view =
           typeof section === 'function'
             ? section
@@ -328,16 +368,36 @@ export async function* renderToStream(
         signal?.throwIfAborted()
         if (typeof view !== 'function')
           throw new TypeError('BingoX: a stream section must resolve to a synchronous view')
-        const chunk = await renderToStringAsync(view, {
-          keyed: options?.keyed,
-          signal,
-          onError,
-        })
+        const settings: Request = { keyed: options?.keyed === true, signal, onError }
+        let chunk: string
+        try {
+          chunk = await renderRequest(view, settings)
+        } catch (error) {
+          // An explicit fallback handles only a failed render, never cancellation
+          // or a failed cleanup. Its view gets a fresh owner and the same key mode.
+          if (
+            !boundary?.fallback ||
+            signal?.aborted ||
+            settings.cleanupFailed ||
+            reported !== 'render'
+          )
+            throw error
+          chunk = await renderToStringAsync(boundary.fallback, settings)
+        }
         signal?.throwIfAborted()
-        yield chunk
+        yield boundary
+          ? '<div ' +
+            boundaryAttribute +
+            '="' +
+            boundary.id +
+            '">' +
+            chunk +
+            '</div><!--' +
+            boundaryEnd +
+            '-->'
+          : chunk
       } catch (error) {
-        if (!reported)
-          reportRenderError(options?.onError, { phase: 'server', kind: 'render', error })
+        if (!reported) onError({ phase: 'server', kind: 'render', error })
         throw error
       }
     }
@@ -377,43 +437,72 @@ export async function pipeToWritable(
   destination: WritableStream<string>,
   options: StreamPipeOptions = {},
 ): Promise<void> {
-  const writer = destination.getWriter()
-  const iterator = source[Symbol.asyncIterator]()
-  let completed = false
+  const { signal: request, close = true, onEvent } = options
+  const failure = new AbortController()
+  // AbortController replaces undefined with an AbortError. A sink can reject
+  // with any value, so keep its original reason separate from the wake-up.
+  let sinkError: unknown
+  const signal = request ? AbortSignal.any([request, failure.signal]) : failure.signal
+  let iterator: AsyncIterator<string> | undefined
+  let writer: WritableStreamDefaultWriter<string> | undefined
   let index = 0
   const emit = (event: StreamPipeEvent) => {
     try {
-      options.onEvent?.(event)
+      const pending: unknown = onEvent?.(event)
+      if (pending) void Promise.resolve(pending).catch(() => {})
     } catch {
       // Observability must never change streaming semantics.
     }
   }
   try {
+    writer = destination.getWriter()
+    // Subscribe only once. Racing every pull against writer.closed would retain
+    // one promise per section until the response ends.
+    void writer.closed.then(
+      () => {
+        if (iterator) {
+          sinkError = new TypeError('BingoX: the destination is already closed')
+          failure.abort()
+        }
+      },
+      (error) => {
+        sinkError = error
+        failure.abort()
+      },
+    )
+    signal.throwIfAborted()
+    iterator = source[Symbol.asyncIterator]()
     while (true) {
-      const step = await waitFor(options.signal, () => iterator.next())
-      options.signal?.throwIfAborted()
-      if (step.done) break
+      // An adapter may have filled the queue before handing us the writer.
+      await waitFor(signal, () => writer!.ready)
+      const step = await waitFor(signal, () => iterator!.next())
+      signal.throwIfAborted()
+      if (step.done) {
+        iterator = undefined
+        break
+      }
       const chunk = step.value
-      await waitFor(options.signal, () => writer.ready)
-      options.signal?.throwIfAborted()
-      await waitFor(options.signal, () => writer.write(chunk))
+      await waitFor(signal, () => writer!.write(chunk))
+      signal.throwIfAborted()
       emit({ type: 'write', index: index++, length: chunk.length })
     }
-    options.signal?.throwIfAborted()
-    if (options.close !== false) await writer.close()
-    if (options.close !== false) emit({ type: 'close' })
-    completed = true
-  } catch (error) {
-    emit({ type: 'abort', error })
-    if (!completed) {
-      void Promise.resolve(iterator.return?.()).catch(() => {})
-      // Do not wait for a blocked sink write. WritableStream.abort() is
-      // allowed to settle after the request has already been rejected.
-      void writer.abort(error).catch(() => {})
+    if (close) {
+      await waitFor(signal, () => writer!.close())
+      signal.throwIfAborted()
+      emit({ type: 'close' })
     }
+  } catch (reason) {
+    const error = failure.signal.aborted && reason === failure.signal.reason ? sinkError : reason
+    emit({ type: 'abort', error })
+    // Neither a synchronous return() failure nor an outstanding sink operation
+    // may mask the original failure or delay cancellation.
+    void Promise.resolve()
+      .then(() => iterator?.return?.())
+      .catch(() => {})
+    void writer?.abort(error).catch(() => {})
     throw error
   } finally {
-    writer.releaseLock()
+    writer?.releaseLock()
   }
 }
 

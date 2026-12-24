@@ -1,0 +1,340 @@
+import { describe, expect, it, vi } from 'vitest'
+import { flushSync, onCleanup, signal } from 'bingox'
+import { element as h, hydrateStream, type StreamHydration } from 'bingox/hydrate'
+import {
+  defer,
+  element,
+  renderToStream,
+  streamBoundary,
+  type RenderErrorContext,
+  type StreamSection,
+} from 'bingox/server'
+
+async function render(...sections: StreamSection[]) {
+  const html: string[] = []
+  for await (const chunk of renderToStream(sections)) html.push(chunk)
+  return html.join('')
+}
+
+describe('ordered stream boundaries', () => {
+  it('leaves plain chunks intact and starts a named loader only on pull', async () => {
+    const load = vi.fn(async () => '</div><!--bx:ready--><script>')
+    const section = streamBoundary('orders.1', () =>
+      defer(load, (data) => element('p', null, [data])),
+    )
+    const stream = renderToStream([() => '<start>', section, () => 'end'])
+    expect((await stream.next()).value).toBe('&lt;start&gt;')
+    expect(load).not.toHaveBeenCalled()
+    expect((await stream.next()).value).toBe(
+      '<div data-bingox-boundary="orders.1"><p>&lt;/div&gt;&lt;!--bx:ready--&gt;&lt;script&gt;</p></div><!--bx:ready-->',
+    )
+    expect(load).toHaveBeenCalledOnce()
+    expect((await stream.next()).value).toBe('end')
+    expect((await stream.next()).done).toBe(true)
+  })
+
+  it('rejects unsafe and duplicate IDs without running a duplicate view', async () => {
+    for (const id of ['', 'order" onclick="x', 'bad name', '<script>', 'a'.repeat(129)])
+      expect(() => streamBoundary(id, () => '')).toThrow(/invalid stream boundary/)
+    const view = vi.fn(() => 'a')
+    const section = streamBoundary('orders', view)
+    await expect(render(section, section)).rejects.toThrow(/duplicate stream boundary/)
+    expect(view).toHaveBeenCalledOnce()
+    await expect(render(section)).resolves.toContain('orders')
+  })
+
+  it('isolates a failed render with an escaped fallback and reports its ID exactly once', async () => {
+    const failure = new Error('private data')
+    const onError = vi.fn(() => {
+      throw Error('observer failed')
+    })
+    const stream = renderToStream(
+      [
+        streamBoundary(
+          'notice',
+          () =>
+            defer(
+              async () => {
+                throw failure
+              },
+              () => 'unreachable',
+            ),
+          () => '<retry>',
+        ),
+        () => 'later',
+      ],
+      undefined,
+      { onError },
+    )
+    expect((await stream.next()).value).toBe(
+      '<div data-bingox-boundary="notice">&lt;retry&gt;</div><!--bx:ready-->',
+    )
+    expect((await stream.next()).value).toBe('later')
+    expect(onError).toHaveBeenCalledExactlyOnceWith({
+      phase: 'server',
+      boundary: 'notice',
+      kind: 'render',
+      error: failure,
+    })
+  })
+
+  it('locks marker names and stops after a failed view also fails cleanup', async () => {
+    const failed = new Error('failed view')
+    const fallback = vi.fn(() => 'unused')
+    const section = streamBoundary(
+      'safe',
+      () => {
+        onCleanup(() => {
+          throw new Error('cleanup failed')
+        })
+        throw failed
+      },
+      fallback,
+    )
+    expect(Reflect.set(section, 'id', 'bad" id="other')).toBe(false)
+    const onError = vi.fn(async () => {
+      throw new Error('observer failure')
+    })
+    const stream = renderToStream([section, () => 'later'], undefined, { onError })
+    await expect(stream.next()).rejects.toBe(failed)
+    expect(onError).toHaveBeenCalledExactlyOnceWith({
+      phase: 'server',
+      boundary: 'safe',
+      kind: 'render',
+      error: failed,
+    })
+    expect(fallback).not.toHaveBeenCalled()
+    expect((await stream.next()).done).toBe(true)
+  })
+
+  it('keeps failures fatal without a fallback and never masks failed cleanup or cancellation', async () => {
+    const error = Error('failed')
+    const fail = () => {
+      throw error
+    }
+    const fallback = vi.fn(() => 'unused')
+    await expect(render(streamBoundary('one', fail))).rejects.toBe(error)
+    await expect(
+      render(
+        streamBoundary(
+          'two',
+          () => {
+            onCleanup(fail)
+            return 'two'
+          },
+          fallback,
+        ),
+      ),
+    ).rejects.toBe(error)
+    const request = new AbortController()
+    const pending = renderToStream(
+      [
+        streamBoundary(
+          'three',
+          () =>
+            defer(
+              async () => {
+                request.abort(error)
+                return 'late'
+              },
+              (data) => data,
+            ),
+          fallback,
+        ),
+      ],
+      request.signal,
+    )
+    await expect(pending.next()).rejects.toBe(error)
+    expect(fallback).not.toHaveBeenCalled()
+  })
+})
+
+describe('progressive hydration', () => {
+  it('hydrates complete direct children only and drains the final delivery synchronously', async () => {
+    const root = document.createElement('main')
+    const view = vi.fn(() => 'ready')
+    const stream = hydrateStream(root, { orders: view, missing: view })
+    const markup = await render(streamBoundary('orders', () => 'ready'))
+    const nested = document.createElement('aside')
+    nested.innerHTML = markup
+    root.append(nested)
+    root.insertAdjacentHTML('beforeend', markup.split('<!--')[0]!)
+    await Promise.resolve()
+    expect(stream.retry('orders')).toBe(false)
+    expect(view).not.toHaveBeenCalled()
+    root.append(document.createComment('bx:ready'))
+    expect(stream.finish()).toEqual(['missing'])
+    expect(stream.retry('orders')).toBe(true)
+    root.insertAdjacentHTML('beforeend', await render(streamBoundary('missing', () => 'late')))
+    await Promise.resolve()
+    expect(stream.finish()).toEqual(['missing'])
+    expect(view).toHaveBeenCalledOnce()
+    stream.dispose()
+    expect(nested.textContent).toBe('ready')
+    expect(root.lastElementChild?.textContent).toBe('late')
+  })
+
+  it('keeps incomplete and unregistered markup inert even after finish', () => {
+    const root = document.createElement('div')
+    root.innerHTML =
+      '<div data-bingox-boundary="toString">ignore</div><!--bx:ready--><div data-bingox-boundary="open">partial</div>'
+    const before = root.innerHTML
+    const view = vi.fn()
+    const stream = hydrateStream(root, { open: view })
+    expect(stream.finish()).toEqual(['open'])
+    expect(stream.retry('open')).toBe(false)
+    expect(view).not.toHaveBeenCalled()
+    stream.dispose()
+    expect(root.innerHTML).toBe(before)
+  })
+
+  it('retains successful siblings, reports mismatches by ID and retries after finish', async () => {
+    const root = document.createElement('main')
+    root.innerHTML = await render(
+      streamBoundary('editor', () => 'loading'),
+      streamBoundary('count', () => element('b', null, ['0'])),
+    )
+    const count = signal(0)
+    const before = root.querySelector('b')
+    const error = Error('not ready')
+    const errors: RenderErrorContext[] = []
+    let ready = false
+    const view = vi.fn(() => h('b', null, [() => count.value]))
+    const stream = hydrateStream(
+      root,
+      {
+        editor() {
+          if (!ready) throw error
+          return 'ready'
+        },
+        count: view,
+      },
+      {
+        onError(e) {
+          errors.push(e)
+          throw new Error('logging')
+        },
+      },
+    )
+    expect(stream.finish()).toEqual(['editor'])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({ phase: 'hydrate', kind: 'render', boundary: 'editor', error })
+    ready = true
+    expect(stream.retry('editor')).toBe(true)
+    expect(stream.retry('unknown')).toBe(false)
+    expect(stream.finish()).toEqual([])
+    expect(errors[1]).toMatchObject({ kind: 'mismatch', boundary: 'editor' })
+    count.value++
+    flushSync()
+    expect(root.textContent).toBe('ready1')
+    expect(root.querySelector('b')).toBe(before)
+    expect(view).toHaveBeenCalledOnce()
+    stream.dispose()
+    stream.dispose()
+    expect(stream.retry('count')).toBe(false)
+    expect(root.textContent).toBe('')
+  })
+
+  it('ignores duplicate hosts and refuses concurrent ownership', async () => {
+    const root = document.createElement('main')
+    const html = await render(streamBoundary('same', () => 'old'))
+    root.innerHTML = html + html
+    const onError = vi.fn()
+    const stream = hydrateStream(root, { same: () => 'new' }, { onError })
+    expect(root.textContent).toBe('newold')
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'render', boundary: 'same' }),
+    )
+    expect(() => hydrateStream(root, {})).toThrow(/already attached/)
+    stream.dispose()
+    expect(root.textContent).toBe('old')
+    hydrateStream(root, {}).dispose()
+  })
+
+  it('releases replaced hosts but preserves a same-root move and new sibling ownership', async () => {
+    const root = document.createElement('main')
+    const html = await render(streamBoundary('editor', () => 'one'))
+    root.innerHTML = html
+    const original = root.firstElementChild!
+    const stop = vi.fn()
+    const value = signal('one')
+    const view = vi.fn(() => {
+      onCleanup(stop)
+      return () => value.value
+    })
+    const stream = hydrateStream(root, { editor: view })
+    root.append(original, original.nextSibling!)
+    await Promise.resolve()
+    expect(stop).not.toHaveBeenCalled()
+    expect(view).toHaveBeenCalledOnce()
+    root.innerHTML = html
+    await Promise.resolve()
+    expect(stop).toHaveBeenCalledOnce()
+    expect(view).toHaveBeenCalledTimes(2)
+    value.value = 'changed'
+    flushSync()
+    expect(root.textContent).toBe('changed')
+    expect(original.textContent).toBe('')
+    root.firstElementChild!.removeAttribute('data-bingox-boundary')
+    expect(stream.finish()).toEqual(['editor'])
+    expect(stream.retry('editor')).toBe(false)
+    expect(stop).toHaveBeenCalledTimes(2)
+    stream.dispose()
+    expect(stop).toHaveBeenCalledTimes(2)
+  })
+
+  it('cleans up all siblings when a boundary disposer throws', async () => {
+    const root = document.createElement('main')
+    root.innerHTML = await render(
+      streamBoundary('a', () => ''),
+      streamBoundary('b', () => ''),
+    )
+    const cleanup = vi.fn()
+    const onError = vi.fn()
+    const stream = hydrateStream(
+      root,
+      {
+        a() {
+          onCleanup(() => {
+            throw new Error('dispose')
+          })
+        },
+        b() {
+          onCleanup(cleanup)
+        },
+      },
+      { onError },
+    )
+    stream.dispose()
+    expect(cleanup).toHaveBeenCalledOnce()
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'cleanup', boundary: 'a' }),
+    )
+    expect(root.textContent).toBe('')
+  })
+
+  it('cancels queued activation and permits reentrant disposal during a view', async () => {
+    const root = document.createElement('main')
+    const html = await render(streamBoundary('key', () => 'SSR'))
+    const view = vi.fn()
+    const first = hydrateStream(root, { key: view })
+    root.innerHTML = html
+    first.dispose()
+    await Promise.resolve()
+    expect(view).not.toHaveBeenCalled()
+    expect(root.textContent).toBe('SSR')
+    root.replaceChildren()
+    const cleanup = vi.fn()
+    const stream: StreamHydration = hydrateStream(root, {
+      key: () => {
+        onCleanup(cleanup)
+        stream.dispose()
+        return 'SSR'
+      },
+    })
+    root.innerHTML = html
+    await Promise.resolve()
+    expect(cleanup).toHaveBeenCalledOnce()
+    expect(stream.retry('key')).toBe(false)
+  })
+})

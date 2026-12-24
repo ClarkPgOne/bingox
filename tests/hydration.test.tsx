@@ -1104,3 +1104,63 @@ it('reports structured hydration mismatches and render failures', () => {
     error: failure,
   })
 })
+
+it('preserves keyed drafts and focus when a later claim fails and the host is retried', () => {
+  const host = hostWith(serverFields(['a', 'b', 'c']) + '<button>Save</button>')
+  document.body.append(host)
+  const [a, b, c] = host.querySelectorAll('input')
+  a.value = 'Ada'
+  b.value = 'Brian'
+  c.value = 'Cora'
+  b.focus()
+  b.setSelectionRange(1, 4, 'backward')
+  const failed = ['b', 'new', 'a'].map(editor)
+  const click = vi.fn()
+  const fail = () => {
+    throw Error('late ref')
+  }
+  try {
+    expect(() =>
+      hydrate(
+        () => (
+          <>
+            <Editors rows={failed} />
+            <button onClick={click} ref={fail}>
+              Save
+            </button>
+          </>
+        ),
+        host,
+        { keyed: true },
+      ),
+    ).toThrow('late ref')
+    host.querySelector('button')!.click()
+    expect(click).not.toHaveBeenCalled()
+    expect([b.selectionStart, b.selectionEnd, b.selectionDirection]).toEqual([1, 4, 'backward'])
+    b.value = 'Bryan'
+    b.dispatchEvent(new Event('input'))
+    expect(failed[0].text.value).toBe('Brian')
+    const rows = ['a', 'b', 'c'].map(editor)
+    const dispose = hydrate(
+      () => (
+        <>
+          <Editors rows={rows} />
+          <button onClick={click}>Save</button>
+        </>
+      ),
+      host,
+      { keyed: true },
+    )
+    expect(host.querySelectorAll('input')[0]).toBe(a)
+    expect(host.querySelectorAll('input')[1]).toBe(b)
+    expect(host.querySelectorAll('input')[2]).toBe(c)
+    expect(rows.map((row) => row.text.value)).toEqual(['Ada', 'Bryan', 'Cora'])
+    expect(document.activeElement).toBe(b)
+    expect(host.innerHTML).not.toContain('b:row')
+    host.querySelector('button')!.click()
+    expect(click).toHaveBeenCalledOnce()
+    dispose()
+  } finally {
+    host.remove()
+  }
+})
