@@ -27,6 +27,8 @@ Phase 4 reduces core and [production entry size](application-checks.md#what-gets
 
 Phase 5 focuses on [large form updates](forms.md#measure-form-updates), [asynchronous row checks](forms.md#validate-repeatable-order-lines) and [draft recovery](interactive-state.md#save-or-discard-a-draft). The browser suite exercises live validity, resubmission during product checks and an interrupted write with a newer draft in another tab.
 
+Phase 6 checks [form update costs](forms.md#measure-form-updates) on WebKit, Chromium and Firefox. Compare single edits and batches in both orders with a same-build control. Check that dynamic checkboxes and option changes update native errors and save buttons during mount and hydration.
+
 Keep the 4,608-byte gzip limit on the full browser core. Run the automated browser checks throughout development and leave [physical keyboard verification](mobile.md#physical-validation) and manual screen-reader checks for final acceptance.
 
 ## 1.7.0 release

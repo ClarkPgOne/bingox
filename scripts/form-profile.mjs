@@ -16,10 +16,29 @@ const { values } = parseArgs({
     baseline: { type: 'string', multiple: true },
     smoke: { type: 'boolean' },
     samples: { type: 'string' },
+    batch: { type: 'string', default: '1' },
+    browser: { type: 'string' },
+    'invalid-last': { type: 'boolean' },
+    'large-only': { type: 'boolean' },
+    control: { type: 'boolean' },
   },
 })
 const count = values.smoke ? 1 : Number(values.samples ?? 20)
 assert(Number.isSafeInteger(count) && count > 0)
+const batch = Number(values.batch)
+assert(Number.isSafeInteger(batch) && batch > 0, 'Batch must be a positive integer')
+const invalidLast = !!values['invalid-last']
+if (values.control) {
+  assert.equal(values.baseline?.length, 1, 'A same-build control requires exactly one baseline')
+  assert(!values.smoke, 'Control comparisons require both run orders')
+}
+const engines = { chromium, firefox, webkit }
+const names = values.browser ? [values.browser] : values.smoke ? ['chromium'] : Object.keys(engines)
+assert(
+  names.every((name) => Object.hasOwn(engines, name)),
+  'Unknown browser',
+)
+const sizes = values['large-only'] ? [1000] : values.smoke ? [50] : [50, 1000]
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version
 const archives = (values.baseline ?? []).map((path) => ({ path: resolve(path) }))
 archives.push({
@@ -32,6 +51,7 @@ import {createRoot,signal,effect,nextTick} from 'bingox'
 import {createForm,formElement,smartInput} from 'bingox/forms'
 
 function assert(ok,label) { if (!ok) throw Error(label) }
+const invalidLast = ${invalidLast}
 function mountCase(size,mode,metrics) {
   const names = Array.from({length:size},(_,i)=>'field'+i)
   const model = Object.fromEntries(names.map(name=>[name,signal('')]))
@@ -54,6 +74,10 @@ function mountCase(size,mode,metrics) {
   }
   const inputs=form.querySelectorAll('input')
   const input=inputs[0]
+  const last=inputs[size-1]
+  if(invalidLast)last.required=true
+  let invalidEvents=0
+  form.addEventListener('invalid',()=>invalidEvents++,true)
   let state, observed
   const dispose=createRoot(stop=>{
     state=createForm(()=>{
@@ -80,11 +104,15 @@ function mountCase(size,mode,metrics) {
     },
     verify(value) {
       assert(model.field0.value===value,'model must match input')
-      assert(JSON.stringify(observed)===(mode==='dirty'?'[true]':'[true,true,false,0,1]'),'unexpected form status')
+      const dirty=value!==''
+      const expected=mode==='dirty'?[dirty]:[dirty,!invalidLast,false,Number(invalidLast),Number(dirty)]
+      assert(JSON.stringify(observed)===JSON.stringify(expected),'unexpected form status')
+      assert(!invalidEvents,'reading form status dispatched invalid')
     },
     checkNative() {
       // No tick or input event between these property writes and reads.
       const target=inputs[size-1], key=target.name
+      if(invalidLast)assert(state.errors[key]===target.validationMessage,'wrong error name')
       target.required=true
       assert(!state.valid && state.errors[key]===target.validationMessage,'required')
       target.value='ok'
@@ -100,6 +128,7 @@ function mountCase(size,mode,metrics) {
       assert(!state.valid && !!state.errors[key],'owner restored')
       target.remove()
       assert(state.valid && !state.errors[key],'node removed')
+      assert(!invalidEvents,'reading native status dispatched invalid')
     },
     close(){dispose();form.remove()}
   }
@@ -107,39 +136,52 @@ function mountCase(size,mode,metrics) {
 
 const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(performance.now())))
 window.work=async ([size,mode])=>{
-  const metrics={}
+  const empty=()=>({iteratorVisits:0,iterations:0,modelReads:0,statusEffects:0})
+  const metrics=empty()
   const instance=mountCase(size,mode,metrics)
   try {
     await nextTick()
     await frame()
-    Object.assign(metrics,{iteratorVisits:0,iterations:0,modelReads:0,statusEffects:0})
+    Object.assign(metrics,empty())
     instance.edit('updated')
     await nextTick()
     await frame()
     instance.verify('updated')
     const result={...metrics}
+    Object.assign(metrics,empty())
+    instance.edit('again')
+    await nextTick()
+    await frame()
+    instance.verify('again')
+    result.repeat={...metrics}
     instance.checkNative()
     return result
   } finally { instance.close() }
 }
 
-window.measure=async ([size,mode,count,warmup])=>{
+window.measure=async ([size,mode,count,warmup,batch])=>{
   const instance=mountCase(size,mode)
   const settle=[], raf=[]
   try {
     await nextTick()
     await frame()
-    // Start immediately after a frame, with one synthetic edit per frame.
+    // Start immediately after a frame, with a separate reactive flush for each edit in a batch.
     for(let i=0;i<count+warmup;i++){
-      const value='x'+String(i).padStart(6,'0')
+      const values=Array.from({length:batch},(_,j)=>'x'+String(i*batch+j).padStart(6,'0'))
       const start=performance.now()
-      instance.edit(value)
-      await nextTick()
+      for(const value of values){
+        instance.edit(value)
+        await nextTick()
+      }
       const end=performance.now()
       const next=await frame()
-      if(i>=warmup){settle.push(end-start);raf.push(next-start)}
-      instance.verify(value)
+      if(i>=warmup){settle.push((end-start)/batch);raf.push(next-start)}
+      instance.verify(values[batch-1])
     }
+    // A repeated truthy status alone cannot detect a missing subscription.
+    instance.edit('')
+    await nextTick()
+    instance.verify('')
     return {settle,raf}
   } finally { instance.close() }
 }
@@ -226,20 +268,27 @@ async function memory(page, size, cycles) {
 
 const temp = mkdtempSync(join(tmpdir(), 'bx-forms-'))
 try {
-  const bundles = archives.map((archive) => prepare(archive, temp))
-  const engines = values.smoke ? { chromium } : { chromium, firefox, webkit }
-  for (const [engine, launcher] of Object.entries(engines)) {
-    const browser = await launchPinned(launcher)
+  const bundles = archives.map((archive, i) => ({
+    ...prepare(archive, temp),
+    role: i === archives.length - 1 ? 'candidate' : 'baseline',
+  }))
+  // Each copy runs in a fresh page. Reverse all four slots in the second round.
+  if (values.control)
+    bundles.push({ ...bundles[0], role: 'copy-a' }, { ...bundles[0], role: 'copy-b' })
+  for (const engine of names) {
+    const browser = await launchPinned(engines[engine])
     try {
       const rounds =
         values.smoke || bundles.length === 1 ? [bundles] : [bundles, [...bundles].reverse()]
       for (const [round, order] of rounds.entries()) {
-        for (const { version, sha256, code } of order) {
+        for (const { version, sha256, code, role } of order) {
           const info = {
             engine,
             browser: browser.version(),
             version,
             sha256,
+            role,
+            invalidLast,
             round: round + 1,
             smoke: !!values.smoke,
           }
@@ -248,13 +297,13 @@ try {
             const errors = []
             page.on('pageerror', (e) => errors.push(e.message))
             await page.addScriptTag({ content: code })
-            for (const size of values.smoke ? [50] : [50, 1000]) {
+            for (const size of sizes) {
               for (const mode of ['dirty', 'status', 'mixed']) {
                 const work = await page.evaluate((args) => window.work(args), [size, mode])
                 const warmup = values.smoke ? 1 : 5
                 const { settle, raf } = await page.evaluate(
                   (args) => window.measure(args),
-                  [size, mode, count, warmup],
+                  [size, mode, count, warmup, batch],
                 )
                 assert.deepEqual(errors, [])
                 console.log(
@@ -263,17 +312,21 @@ try {
                     size,
                     mode,
                     count,
+                    batch,
                     warmup,
                     work,
                     nativeChecks: true,
                     settleMs: stats(settle),
-                    inputToNextRafMs: stats(raf),
+                    // The frame callback follows the full burst, not each edit.
+                    ...(batch === 1
+                      ? { inputToNextRafMs: stats(raf) }
+                      : { batchToNextRafMs: stats(raf) }),
                   }),
                 )
               }
             }
             if (engine === 'chromium') {
-              const report = await memory(page, values.smoke ? 50 : 1000, values.smoke ? 1 : 25)
+              const report = await memory(page, sizes.at(-1), values.smoke ? 1 : 25)
               assert.deepEqual(errors, [])
               console.log(JSON.stringify({ ...info, mode: 'heap', ...report }))
             }

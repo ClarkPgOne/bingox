@@ -145,11 +145,21 @@ The editor indexes accepted codes by stable line ID. A late event from a deleted
 
 Run `npm run bench:forms` with the pinned browsers installed. To compare an earlier installation archive, pass `-- --baseline=/path/to/bingox-1.3.0.tgz`. Repeat the flag for additional trusted local archives. Use `-- --smoke` for a quick Chromium check.
 
-The runner measures dirty-only, full-status and mixed smart-input forms with 50 and 1,000 controls. It counts model reads, effect runs and control iterations separately from timing. JSON lines include median and p95 times through the reactive flush and to the next animation-frame callback. The callback precedes presentation. Chromium also records post-collection heap and DOM counters around repeated mounting and disposal. Compare multiple runs before interpreting small heap or timing changes.
+The runner measures dirty-only, full-status and mixed smart-input forms with 50 and 1,000 controls. It counts model reads, status effect runs and JavaScript visits through the form’s control iterator separately from timing. `work` reports the first edit and `work.repeat` reports the next one. Iterator counts exclude the browser’s internal selector work. JSON lines include median and p95 times through the reactive flush and to the next animation-frame callback. The callback precedes presentation. Chromium also records post-collection heap and DOM counters around repeated mounting and disposal. Compare multiple runs before interpreting small heap or timing changes.
+
+For short operations, run both orders against one trusted archive and add two copies of that same archive as a control pair.
+
+```sh
+npm run bench:forms -- --baseline=/path/to/bingox.tgz --control --browser=webkit --large-only --batch=8 --samples=12 --invalid-last
+```
+
+Omit `--invalid-last` to test a valid form, omit `--browser` to run all three engines, and use `--batch=1` for individual edits. Each edit waits for its own reactive flush. For a batch, `settleMs` reports elapsed time per edit and `batchToNextRafMs` covers the whole batch through the next frame callback. Single edits keep `inputToNextRafMs`. Compare both run orders and the same-build control. Short single edits may round to zero on a coarse clock.
 
 ### Read validity without a submit
 
-In the 1.8 development build, a valid form can skip JavaScript iteration over its controls when the browser provides a silent `:valid` selector. The controller probes a detached form once. Environments that dispatch `invalid` while matching the selector use the control list instead. The controller checks current native state on each read, including external fields. A direct value change or `setCustomValidity()` is visible immediately, even before another event.
+In the 1.8 development build, a controller that only tracks changes such as `dirty` skips an extra model read. The first reactive read of `valid` or `errors` enables model tracking for the controller so validity can update after bindings write to the DOM. Reading these properties outside a reactive computation does not enable this tracking.
+
+The controller tests selectors on a detached form. Where supported, it reads native validity and looks up invalid named controls in tree order, including external fields. If a selector dispatches `invalid` or can return stale results for the form’s select controls, the controller checks the live control list. A direct value change or `setCustomValidity()` is visible on the next read, even before another event. Changing the `checked` attribute on an untouched required checkbox also refreshes rendered status.
 
 Custom server messages and active composition still participate in the result. Forms with invalid controls retain per-control validation messages. Use `validate()` for an explicit validation attempt. It settles pending edits and can dispatch native `invalid` events.
 

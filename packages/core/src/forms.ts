@@ -4,6 +4,7 @@ import {
   effect,
   element,
   flushSync,
+  isTracking,
   signal,
   onCleanup,
   untrack,
@@ -325,26 +326,61 @@ function controlsOf(form: HTMLFormElement) {
 // implementations dispatch invalid events while matching it. Probe a detached
 // control once, then read live validity without checking or caching user data.
 let silentValidity: boolean | undefined
-function allValid(form: HTMLFormElement) {
+let staleOptions = false
+function nativeValidity(form: HTMLFormElement) {
   if (silentValidity === undefined) {
     const probe = document.createElement('form')
     const field = document.createElement('input')
+    field.name = 'probe'
     field.required = true
     probe.append(field)
     let emitted = false
     field.oninvalid = () => {
       emitted = true
     }
-    const rejected = !probe.matches(':valid')
+    const rejected = !probe.matches(':valid') && probe.querySelector('[name]:invalid') === field
     field.value = 'ok'
     silentValidity = rejected && probe.matches(':valid') && !emitted
+    if (silentValidity) {
+      // Some engines keep both :valid and :invalid stale after changing
+      // the selected option's value, even though select.validity is current.
+      const select = document.createElement('select')
+      const option = document.createElement('option')
+      select.required = true
+      select.append(option)
+      probe.append(select)
+      option.value = 'ok'
+      staleOptions = !probe.matches(':valid') || select.matches(':invalid')
+      option.value = ''
+      staleOptions ||= probe.matches(':valid') || !select.matches(':invalid')
+    }
   }
-  return silentValidity && window.Element.prototype.matches.call(form, ':valid')
+  if (!silentValidity) return
+  if (staleOptions) {
+    for (const select of fieldsInTree(form, 'select')) {
+      if ((select as HTMLSelectElement).form === form) return
+    }
+  }
+  return window.Element.prototype.matches.call(form, ':valid')
+}
+
+// External controls participate in tree order, including those outside the form
+// in the same shadow root. A named field can mask either method on a detached form.
+function fieldsInTree(form: HTMLFormElement, selector: string) {
+  const root = window.Node.prototype.getRootNode.call(form) as ParentNode
+  const prototype =
+    root.nodeType === window.Node.DOCUMENT_NODE
+      ? window.Document.prototype
+      : root.nodeType === window.Node.DOCUMENT_FRAGMENT_NODE
+        ? window.DocumentFragment.prototype
+        : window.Element.prototype
+  return prototype.querySelectorAll.call(root, selector)
 }
 
 const constraints = [
   'value',
   'selected',
+  'checked',
   'size',
   'required',
   'disabled',
@@ -908,9 +944,13 @@ export function createForm<
   function refresh() {
     revision.value = ++serial
   }
-  function validationFields() {
+  // Only tracked native validity readers need a second notification after
+  // model bindings update the DOM. Imperative reads always inspect the live form.
+  const watchValidity = signal(false)
+  function validity() {
     void revision.value
-    return form && !allValid(form) ? controlsOf(form) : []
+    if (isTracking()) watchValidity.value = true
+    return form ? nativeValidity(form) : true
   }
   function* active() {
     void revision.value
@@ -956,7 +996,9 @@ export function createForm<
   }
   function valid() {
     for (const node of active()) if (edits.get(node)?.composing) return false
-    for (const node of validationFields()) {
+    const native = validity()
+    if (native !== undefined) return native && !messages.size
+    for (const node of controlsOf(form!)) {
       const control = node as HTMLInputElement
       if (control.willValidate && !control.validity.valid) return false
     }
@@ -998,7 +1040,7 @@ export function createForm<
       // Native validity is stored on the DOM. The model subscription schedules
       // readers behind ordinary value bindings, even for a preceding button.
       effect(() => {
-        read()
+        if (watchValidity.value) read()
         refresh()
       })
       watchFields(node, doc, refresh, () => serial)
@@ -1035,11 +1077,20 @@ export function createForm<
     },
     get errors() {
       const errors: Partial<Record<Field<T>, string>> = Object.create(null)
-      for (const node of validationFields()) {
-        if (!('willValidate' in node)) continue
-        const control = node as HTMLInputElement
-        if (control.name && control.willValidate && !control.validity.valid)
-          errors[control.name as Field<T>] = control.validationMessage
+      const native = validity()
+      if (form && !native) {
+        const fields =
+          native === undefined ? controlsOf(form) : fieldsInTree(form, '[name]:invalid')
+        for (const node of fields) {
+          const control = node as HTMLInputElement
+          if (
+            control.form === form &&
+            control.name &&
+            control.willValidate &&
+            !control.validity.valid
+          )
+            errors[control.name as Field<T>] = control.validationMessage
+        }
       }
       for (const [key, value] of messages) errors[key] = value
       return errors

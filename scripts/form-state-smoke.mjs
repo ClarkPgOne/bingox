@@ -264,9 +264,26 @@ for (const engine of [chromium, firefox, webkit]) {
       await valid(false)
       await page.locator('#choices').evaluate((select) => select.remove())
       await valid(true)
-      // Updating a selected option or changing the first legend can affect
-      // validity with no input event or model change, even for external fields.
+      // Attribute and tree changes can affect validity without an input event or model write.
       for (const external of [false, true]) {
+        await page.evaluate((outside) => {
+          const box = document.createElement('input')
+          box.id = 'agreement'
+          box.type = 'checkbox'
+          box.required = true
+          box.name = 'note'
+          if (outside) box.setAttribute('form', 'profile')
+          const parent = outside ? document.body : document.querySelector('#profile')
+          parent.append(box)
+        }, external)
+        const box = page.locator('#agreement')
+        await valid(false)
+        await box.evaluate((node) => node.setAttribute('checked', ''))
+        await valid(true)
+        await box.evaluate((node) => node.removeAttribute('checked'))
+        await valid(false)
+        await box.evaluate((node) => node.remove())
+        await valid(true)
         await page.evaluate((outside) => {
           const form = document.querySelector('#profile')
           const select = document.createElement('select')
@@ -280,6 +297,15 @@ for (const engine of [chromium, firefox, webkit]) {
         await valid(false)
         await page.locator('#choice option').evaluate((node) => {
           node.value = 'yes'
+        })
+        await valid(true)
+        await page.locator('#choice option').evaluate((node) => {
+          node.value = ''
+        })
+        await valid(false)
+        // Start valid and change only the option. Some engines retain :valid.
+        await page.locator('#choice').evaluate((select) => {
+          select.replaceChildren(new Option('Ready', 'yes'))
         })
         await valid(true)
         await page.locator('#choice option').evaluate((node) => {
@@ -331,7 +357,7 @@ for (const engine of [chromium, firefox, webkit]) {
           dirty: false,
         },
       )
-      // Exercise the valid fast path without mistaking imperative changes for a cached result.
+      // Both reads should skip collection iteration, even with an invalid final control.
       assert.deepEqual(
         await page.evaluate(() => {
           const form = document.querySelector('#profile')
@@ -339,7 +365,8 @@ for (const engine of [chromium, firefox, webkit]) {
           const region = document.createElement('div')
           region.innerHTML =
             '<input name="line">'.repeat(1000) +
-            '<input name="ownerDocument"><input name="contains"><input name="matches">'
+            '<input name="ownerDocument"><input name="contains"><input name="matches">' +
+            '<input name="getRootNode"><input name="querySelectorAll">'
           form.append(region)
           const controls = form.elements
           let scans = 0
@@ -355,25 +382,124 @@ for (const engine of [chromium, firefox, webkit]) {
           const external = document.querySelector('#extra')
           const record = () => invalid++
           external.addEventListener('invalid', record)
+          const mask = document.createElement('form')
+          mask.name = 'querySelectorAll'
+          document.body.append(mask)
           try {
             const ready = state.valid && !Object.keys(state.errors).length
             const cleanScans = scans
             external.setCustomValidity('Unavailable')
             const blocked = !state.valid && state.errors.note === 'Unavailable'
-            external.setCustomValidity('')
+            const blockedScans = scans - cleanScans
             state.setError('note', 'Server error')
             const server = !state.valid && state.errors.note === 'Server error'
+            external.setCustomValidity('')
             external.dispatchEvent(new Event('change', { bubbles: true }))
             const cleared = state.valid && !state.errors.note
-            return { ready, cleanScans, blocked, server, cleared, invalid }
+            return { ready, cleanScans, blocked, blockedScans, server, cleared, invalid }
           } finally {
             external.setCustomValidity('')
+            mask.remove()
             external.removeEventListener('invalid', record)
             delete controls[Symbol.iterator]
             region.remove()
           }
         }),
-        { ready: true, cleanScans: 0, blocked: true, server: true, cleared: true, invalid: 0 },
+        {
+          ready: true,
+          cleanScans: 0,
+          blocked: true,
+          blockedScans: 0,
+          server: true,
+          cleared: true,
+          invalid: 0,
+        },
+      )
+      // Read before observer delivery. Only the current owner's controls participate, in tree order.
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const form = document.querySelector('#profile')
+          const state = window.profile.form
+          const region = document.createElement('div')
+          region.innerHTML = '<input name="note"><input name="note" form="draft">'
+          form.append(region)
+          const [first, second] = region.children
+          const last = document.querySelector('#extra')
+          let invalid = 0
+          const record = () => invalid++
+          document.addEventListener('invalid', record, true)
+          const read = () => [state.valid, { ...state.errors }]
+          try {
+            first.setCustomValidity('First')
+            second.setCustomValidity('Second')
+            last.setCustomValidity('Last')
+            const duplicate = read()
+            last.disabled = true
+            const foreign = read()
+            second.removeAttribute('form')
+            const reassigned = read()
+            second.readOnly = true
+            first.removeAttribute('name')
+            const unnamed = read()
+            first.setCustomValidity('')
+            const cleared = read()
+            return { duplicate, foreign, reassigned, unnamed, cleared, invalid }
+          } finally {
+            document.removeEventListener('invalid', record, true)
+            last.setCustomValidity('')
+            last.disabled = false
+            region.remove()
+          }
+        }),
+        {
+          duplicate: [false, { note: 'Last' }],
+          foreign: [false, { note: 'First' }],
+          reassigned: [false, { note: 'Second' }],
+          unnamed: [false, {}],
+          cleared: [true, {}],
+          invalid: 0,
+        },
+      )
+      // Moving a form between trees switches its external controls synchronously.
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const form = document.querySelector('#profile')
+          const state = window.profile.form
+          const light = document.querySelector('#extra')
+          const parent = form.parentNode
+          const next = form.nextSibling
+          const host = document.createElement('div')
+          const root = host.attachShadow({ mode: 'open' })
+          const field = document.createElement('input')
+          field.name = 'note'
+          field.setAttribute('form', 'profile')
+          const frame = document.createElement('iframe')
+          document.body.append(host, frame)
+          try {
+            light.setCustomValidity('Light')
+            field.setCustomValidity('Shadow')
+            root.append(form, field)
+            const shadow = [state.valid, state.errors.note]
+            field.setCustomValidity('')
+            const clear = state.valid && !Object.keys(state.errors).length
+            frame.contentDocument.body.append(form, field)
+            field.setCustomValidity('Frame')
+            const adopted = [state.valid, state.errors.note]
+            parent.insertBefore(form, next)
+            return { shadow, clear, adopted, light: [state.valid, state.errors.note] }
+          } finally {
+            if (form.parentNode !== parent) parent.insertBefore(form, next)
+            light.setCustomValidity('')
+            frame.remove()
+            host.remove()
+          }
+        }),
+        {
+          shadow: [false, 'Shadow'],
+          clear: true,
+          adopted: [false, 'Frame'],
+          light: [false, 'Light'],
+        },
       )
       // Named controls shadow native properties even when added after mount.
       assert.deepEqual(

@@ -536,6 +536,167 @@ it('keeps malformed smart edits and controller errors out of unvalidated submiss
   }
 })
 
+it.each(['ordinary', 'smart'])(
+  'reads the model once per %s input when only dirty is observed',
+  async (mode) => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const note = signal('')
+    const read = vi.fn(() => ({ note: note.value }))
+    const state = createForm(read, () => {})
+    const render = vi.fn()
+    const stop = mount(() => {
+      const view = (
+        <form ref={state.ref}>
+          {mode === 'ordinary' ? (
+            <input name="note" required bind:value={note.value} />
+          ) : (
+            <input name="note" required bind:value={note.value} debounce={0} />
+          )}
+        </form>
+      )
+      effect(() => render(state.dirty))
+      return view
+    }, host)
+    try {
+      const input = host.querySelector('input')!
+      // Imperative validation reads must not turn on a model subscription.
+      expect(state.valid).toBe(false)
+      expect(state.errors.note).toBe(input.validationMessage)
+      await nextTick()
+      for (const value of ['Ada', '']) {
+        render.mockClear()
+        read.mockClear()
+        edit(input, value)
+        await nextTick()
+        expect(render).toHaveBeenLastCalledWith(!!value)
+        expect(read).toHaveBeenCalledOnce()
+        expect(render).toHaveBeenCalledOnce()
+        expect(state.valid).toBe(!!value)
+      }
+    } finally {
+      stop()
+    }
+  },
+)
+
+it('tracks validity and errors when their first readers appear after mount', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const { state, note } = basic()
+  const show = signal(false)
+  const stop = mount(
+    () => (
+      <form ref={state.ref}>
+        <button disabled={show.value && !state.valid}>Save</button>
+        <output>{show.value && (state.errors.note ?? 'OK')}</output>
+        <input name="note" required bind:value={note.value} />
+      </form>
+    ),
+    host,
+  )
+  try {
+    const input = host.querySelector('input')!
+    async function check(valid: boolean) {
+      await nextTick()
+      expect(host.querySelector('button')!.disabled).toBe(!valid)
+      expect(host.querySelector('output')!.textContent).toBe(valid ? 'OK' : input.validationMessage)
+    }
+    await nextTick()
+    show.value = true
+    note.value = 'Ada'
+    await check(true)
+    note.value = ''
+    await check(false)
+    note.value = 'Bea'
+    await check(true)
+    input.setCustomValidity('Taken')
+    note.value = 'Cal'
+    await check(false)
+    input.setCustomValidity('')
+    note.value = 'Dan'
+    await check(true)
+  } finally {
+    stop()
+  }
+})
+
+it('rechecks the model and native validity when another signal reruns the reader', async () => {
+  const host = document.createElement('div')
+  const model = { note: '' }
+  const state = createForm(
+    () => ({ ...model }),
+    () => {},
+  )
+  const tick = signal(0)
+  const render = vi.fn()
+  const stop = mount(() => {
+    const view = (
+      <form ref={state.ref}>
+        <input name="note" required />
+      </form>
+    )
+    effect(() => render(tick.value, state.dirty, state.valid, state.errors.note))
+    return view
+  }, host)
+  try {
+    const input = host.querySelector('input')!
+    await nextTick()
+    expect(render).toHaveBeenLastCalledWith(0, false, false, input.validationMessage)
+    // Neither the plain object nor these DOM writes send input events.
+    model.note = 'Ada'
+    input.value = model.note
+    tick.value++
+    await nextTick()
+    expect(render).toHaveBeenLastCalledWith(1, true, true, undefined)
+    input.setCustomValidity('Taken')
+    tick.value++
+    await nextTick()
+    expect(render).toHaveBeenLastCalledWith(2, true, false, 'Taken')
+  } finally {
+    stop()
+  }
+})
+
+it.each(['internal', 'external'])(
+  'refreshes rendered validity when the checked attribute of an %s checkbox changes',
+  async (location) => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const { state } = basic()
+    const stop = mount(
+      () => (
+        <form id="choice" ref={state.ref}>
+          <button disabled={!state.valid}>Save</button>
+          <output>{state.errors.note ?? 'OK'}</output>
+        </form>
+      ),
+      host,
+    )
+    try {
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      input.name = 'note'
+      input.required = true
+      if (location === 'external') {
+        input.setAttribute('form', 'choice')
+        host.append(input)
+      } else host.querySelector('form')!.append(input)
+      for (const checked of [false, true, false]) {
+        input.toggleAttribute('checked', checked)
+        await nextTick()
+        expect(input.checked).toBe(checked)
+        expect(host.querySelector('button')!.disabled).toBe(!checked)
+        expect(host.querySelector('output')!.textContent).toBe(
+          checked ? 'OK' : input.validationMessage,
+        )
+      }
+    } finally {
+      stop()
+    }
+  },
+)
+
 it.each(['ordinary', 'mixed'])(
   'avoids control scans for pending and edited state while reading native validity live for %s controls',
   async (mode) => {
