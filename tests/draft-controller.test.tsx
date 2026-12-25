@@ -712,6 +712,86 @@ it.each(['capture', 'acknowledgement'] as const)(
 )
 
 for (const storage of ['local', 'session'] as const) {
+  const disk = storage === 'local' ? localStorage : sessionStorage
+  async function openNote() {
+    const note = signal({ text: 'original' })
+    let draft!: DraftController
+    function Editor() {
+      remember.cell(note, 'note')
+      draft = useDraft()
+      return null
+    }
+    const stop = mount(
+      () => (
+        <Remember id="ack-echo" storage={storage}>
+          <Editor />
+        </Remember>
+      ),
+      document.createElement('div'),
+    )
+    note.value = { text: 'submitted' }
+    await nextTick()
+    return { note, draft, stop }
+  }
+
+  it('keeps a revert flushed while reading the same field in ' + storage, async () => {
+    const { note, draft, stop } = await openNote()
+    try {
+      const accept = draft.beginSave()
+      note.value = {
+        get text() {
+          note.value = { text: 'submitted' }
+          flushSync()
+          return 'transient'
+        },
+      }
+      expect(accept()).toBe(true)
+      expect(note.value.text).toBe('submitted')
+      expect(disk.length).toBe(0)
+    } finally {
+      stop()
+    }
+  })
+
+  it.each(['echo', 'new edit', 'submitted'])(
+    'settles synchronous ' + storage + ' echoes during acknowledgement (%s)',
+    async (change) => {
+      const { note, draft, stop } = await openNote()
+      try {
+        const accept = draft.beginSave()
+        note.value = { text: 'later' }
+        await nextTick()
+        const original = Storage.prototype.setItem
+        let writes = 0
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+          this: Storage,
+          key,
+          raw,
+        ) {
+          original.call(this, key, raw)
+          // Model a same-document subscriber. Cap feedback even on a broken build.
+          if (this !== disk || ++writes >= 8) return
+          note.value =
+            writes === 1 && change !== 'echo' ? { text: change } : JSON.parse(JSON.parse(raw).data)
+          flushSync()
+        })
+        expect(accept()).toBe(true)
+        await nextTick()
+        expect(writes).toBeLessThan(8)
+        if (change === 'echo') expect(writes).toBe(1)
+        const expected = { text: change === 'echo' ? 'later' : change }
+        expect(note.value).toEqual(expected)
+        if (change === 'submitted') expect(disk.length).toBe(0)
+        else expect(JSON.parse(disk.getItem(disk.key(0)!)!).data).toBe(JSON.stringify(expected))
+        draft.discard()
+        expect(note.value.text).toBe('submitted')
+        expect(disk.length).toBe(0)
+      } finally {
+        stop()
+      }
+    },
+  )
+
   it.each(['new edit', 'original', 'submitted'])(
     'keeps a synchronous edit to an earlier field during acknowledgement in ' + storage + ' (%s)',
     async (edit) => {
@@ -763,7 +843,6 @@ for (const storage of ['local', 'session'] as const) {
         expect(note.value).toBe(edit)
         expect(readDirty()).toBe(edit !== 'submitted')
         // Read the bytes before unmount. Teardown could otherwise hide a lost write.
-        const disk = storage === 'local' ? localStorage : sessionStorage
         if (edit === 'submitted') expect(disk.length).toBe(0)
         else {
           expect(disk.length).toBe(1)

@@ -2,7 +2,7 @@
   "name": "bingox-snippets",
   "displayName": "BingoX Snippets",
   "description": "BingoX components, state, forms, routing and server rendering for JSX and TSX.",
-  "version": "1.8.0-rc.3",
+  "version": "1.8.0-rc.4",
   "publisher": "clarkpgone",
   "private": true,
   "license": "MIT",

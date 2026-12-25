@@ -304,6 +304,14 @@ function fromLoaderPayload(match: RouteMatch, payload: LoaderPayload) {
   return match
 }
 
+// Match the runtime's callable check, including optional methods and
+// callback thenables that return void instead of another promise.
+type HasThen<Value> = Value extends { then?: infer Method }
+  ? Extract<Method, (...args: never[]) => unknown> extends never
+    ? false
+    : true
+  : false
+
 // A guard can redirect to any page. A potentially asynchronous loader in any
 // branch therefore affects the return type of the whole router.
 type LoadMayWait<Load, Cache> = Load extends RouteLoader
@@ -311,9 +319,7 @@ type LoadMayWait<Load, Cache> = Load extends RouteLoader
     ? true
     : unknown extends ReturnType<Load>
       ? true
-      : Extract<ReturnType<Load>, PromiseLike<unknown>> extends never
-        ? false
-        : true
+      : HasThen<ReturnType<Load>>
   : false
 type EntryMayWait<Entry, Cache> =
   | (Entry extends { load?: infer Load; cache?: infer Policy }

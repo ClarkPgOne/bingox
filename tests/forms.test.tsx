@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { compile } from '@bingox/compiler'
-import { computed, mount, nextTick, signal } from 'bingox'
+import { computed, effect, mount, nextTick, signal } from 'bingox'
 import { formElement } from 'bingox/forms'
 import { element as claim, hydrate } from 'bingox/hydrate'
 import { element, renderToString } from 'bingox/server'
@@ -396,3 +396,46 @@ it('recognizes a numeric key and its string spelling as the same property', () =
     stop()
   }
 })
+
+it.each(['explicit', 'implicit'])(
+  'tracks the current branch of an older accessor before an %s preedit',
+  async (mode) => {
+    for (const change of ['selected', 'retired']) {
+      const retired = signal({ name: 'equal' })
+      const editing = { name: 'equal' }
+      const selected = signal(editing)
+      const tab = signal(retired)
+      const replacement = { name: 'equal' }
+      const host = document.createElement('div')
+      const set = vi.fn((value: unknown) => {
+        tab.value.value.name = String(value)
+      })
+      const rendered = vi.fn()
+      const stop = mount(() => {
+        effect(() => rendered(tab.value))
+        return formElement('input', { 'bind:committed': [() => tab.value.value.name, set] }, [])
+      }, host)
+      try {
+        const field = host.querySelector('input')!
+        tab.value = selected
+        if (mode === 'explicit') field.dispatchEvent(new CompositionEvent('compositionstart'))
+        field.value = 'draft'
+        field.dispatchEvent(new InputEvent('input', { isComposing: true }))
+        expect(rendered).toHaveBeenCalledTimes(1)
+        const changed = change === 'selected' ? selected : retired
+        changed.value = replacement
+        if (mode === 'implicit') await nextTick()
+        expect(field.value).toBe('draft')
+        field.dispatchEvent(
+          mode === 'explicit' ? new CompositionEvent('compositionend') : new InputEvent('input'),
+        )
+        await nextTick()
+        const expected = change === 'selected' ? 'equal' : 'draft'
+        expect([editing.name, replacement.name, field.value]).toEqual([expected, 'equal', expected])
+        expect(set).toHaveBeenCalledTimes(change === 'selected' ? 0 : 1)
+      } finally {
+        stop()
+      }
+    }
+  },
+)

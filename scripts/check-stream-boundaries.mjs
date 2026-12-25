@@ -17,11 +17,54 @@ const client = compile(
       state.mounts++
       return <button type="button" onClick={() => count.value++}>{count.value}</button>
     },
+    fields() {
+      return <form><input name="matches" /><input name="querySelectorAll" /><input name="children" /><input name="parentElement" /></form>
+    },
     editor() {
       if (++state.attempts === 1) throw new Error('Editor unavailable')
       return <><input name="draft" bind:value={draft.value} /><output>{draft.value}</output></>
     },
   }, { onError: event => state.errors.push(event.boundary) })
+  state.formRoot = () => {
+    const root = document.createElement('form')
+    document.body.append(root)
+    root.innerHTML = '<div data-bingox-boundary="a"><input name="children"><input name="childNodes"></div><!--bx:ready-->'
+    const field = root.querySelector('input')
+    field.value = 'edited'
+    const model = signal('start')
+    const stream = hydrateStream(root, {
+      a: () => <><input name="children" bind:value={model.value} /><input name="childNodes" /></>,
+    })
+    try {
+      return [stream.finish(), model.value, root.querySelector('input') === field]
+    } finally {
+      stream.dispose()
+      root.remove()
+    }
+  }
+  state.move = () => {
+    const root = document.querySelector('main')
+    root.innerHTML = '<aside><input name="record"></aside><div data-bingox-boundary="a"></div>'
+    const host = root.lastElementChild
+    const field = root.querySelector('input')
+    const b = signal('account B')
+    const stream = hydrateStream(root, {
+      a: () => null,
+      b: () => <input name="record" bind:value={b.value} />,
+    })
+    host.append(field)
+    state.complete = () => {
+      host.setAttribute('data-bingox-boundary', 'b')
+      root.append(document.createComment('bx:ready'))
+      try {
+        const pending = stream.finish()
+        const current = host.querySelector('input')
+        return [pending, field.value, b.value, current.value, current === field]
+      } finally {
+        stream.dispose()
+      }
+    }
+  }
   state.rename = async (markup, sync) => {
     const root = document.querySelector('main')
     root.innerHTML = markup
@@ -73,6 +116,15 @@ export async function checkStreamBoundaries(browser) {
         ],
       ),
     ),
+    streamBoundary('fields', () =>
+      element(
+        'form',
+        null,
+        ['matches', 'querySelectorAll', 'children', 'parentElement'].map((name) =>
+          element('input', { name }, []),
+        ),
+      ),
+    ),
   ])
   const first = await stream.next()
   const page = await browser.newPage()
@@ -106,6 +158,7 @@ export async function checkStreamBoundaries(browser) {
 
     gate.resolve('start')
     const { value } = await pending
+    const fields = await stream.next()
     assert.equal((await stream.next()).done, true)
     // Deliberately split a completion marker across two HTTP writes.
     const marker = value.lastIndexOf('<!--')
@@ -117,7 +170,9 @@ export async function checkStreamBoundaries(browser) {
       window.field.setSelectionRange(1, 4)
     })
     assert.equal(await page.evaluate(() => window.state.attempts), 0)
-    response.end(value.slice(marker + 4) + '</main>')
+    // The parser delivers each form element as a separate mutation. Named
+    // controls override methods and properties on HTMLFormElement instances.
+    response.end(value.slice(marker + 4) + fields.value + '</main>')
     await page.waitForLoadState('load')
     assert.deepEqual(await page.evaluate(() => window.state.errors), ['editor'])
     assert.equal(await page.evaluate(() => window.state.stream.retry('editor')), true)
@@ -149,6 +204,18 @@ export async function checkStreamBoundaries(browser) {
       )
       assert.deepEqual(values, [['a'], 'account A', 'account B', 'account B', false])
     }
+    assert.deepEqual(await page.evaluate(() => window.state.formRoot()), [[], 'edited', true])
+    // The same element first arrives in an incomplete host from a static sibling.
+    await page.evaluate(() => window.state.move())
+    await page.locator('input').focus()
+    await page.keyboard.type('account A')
+    assert.deepEqual(await page.evaluate(() => window.state.complete()), [
+      ['a'],
+      'account A',
+      'account B',
+      'account B',
+      false,
+    ])
     assert.deepEqual(errors, [])
   } finally {
     gate.resolve('start')

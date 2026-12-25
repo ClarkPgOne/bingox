@@ -207,6 +207,7 @@ export async function checkOwnership(browser) {
       'late-contents',
       'late-zero',
       'late-boxless',
+      'late-boxless-hidden',
     ]) {
       const validity = await page.evaluate(async (kind) => {
         const { createForm, createRoot, effect } = window.testApi
@@ -224,8 +225,15 @@ export async function checkOwnership(browser) {
         const input = root.querySelector('input'),
           form = root.querySelector('form'),
           button = root.querySelector('button')
-        if (kind === 'late-boxless') root.style.display = 'contents'
-        if (kind === 'late-contents' || kind === 'late-boxless') form.style.display = 'contents'
+        if (kind === 'late-boxless-hidden') {
+          const cancel = document.createElement('button')
+          cancel.type = 'button'
+          cancel.hidden = true
+          form.prepend(cancel)
+        }
+        if (kind.startsWith('late-boxless')) root.style.display = 'contents'
+        if (kind === 'late-contents' || kind.startsWith('late-boxless'))
+          form.style.display = 'contents'
         if (kind === 'late-zero') form.style.cssText = 'width:0;height:0;overflow:visible'
         const s = createForm(
           () => ({ x: '' }),

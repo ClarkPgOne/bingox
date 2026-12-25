@@ -375,9 +375,10 @@ function restore<T>(
     // fields to keep tracking future edits, but never store the transient reset.
     const data = serialize(cell.value)
     if (scope?.resetting || data === undefined) return
-    // A synchronous edit can supersede a staged read even when it reverts
-    // to the last stored value. Only the ordinary write can skip that case.
-    if (member) scope?.pending?.writes?.set(member, data)
+    // A revert can supersede a pending read. Once that write has started,
+    // an equal storage echo must not put the field back in the queue.
+    const writes = scope?.pending?.writes
+    if (member && writes && (data !== last || writes.has(member))) writes.set(member, data)
     if (data !== last) {
       revision++
       last = data
@@ -499,9 +500,11 @@ export function useDraft<T>(form?: {
           save.writes = writes
           for (const [field, sent] of values) {
             if (sent === undefined) continue
-            writes.delete(field)
+            // Reserve the slot while the getter runs. A nested flush can
+            // replace it even if the edit returns to the last stored value.
+            writes.set(field, undefined)
             const live = untrack(field.read)
-            if (!writes.has(field)) writes.set(field, live)
+            if (writes.get(field) === undefined) writes.set(field, live)
             if (scope.pending !== save) return false
           }
           if (!current()) return false

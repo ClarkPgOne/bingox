@@ -500,6 +500,112 @@ describe('progressive hydration', () => {
       stream.dispose()
     })
 
+    it.each(['static', 'parked field', 'parked wrapper', 'parked host'])(
+      'remembers the first named region across deliveries (%s)',
+      async (mode) => {
+        const root = document.createElement('main')
+        root.innerHTML = '<aside></aside><div data-bingox-boundary="a"></div>'
+        const host = root.lastElementChild!
+        const field = document.createElement('input')
+        field.name = 'customer'
+        if (mode === 'static') root.firstElementChild!.append(field)
+        const write = vi.fn()
+        const stream = hydrateStream(root, { a: () => null, b: () => successor(write) })
+        if (mode === 'parked wrapper') {
+          const wrapper = document.createElement('section')
+          wrapper.append(field)
+          host.append(wrapper)
+          wrapper.remove()
+        } else {
+          host.append(field)
+          if (mode === 'parked field') field.remove()
+          if (mode === 'parked host') host.remove()
+        }
+        await Promise.resolve()
+        field.value = 'draft A'
+        host.setAttribute('data-bingox-boundary', 'b')
+        if (!host.parentNode) root.append(host)
+        if (field.parentNode !== host) host.append(field)
+        root.append(document.createComment('bx:ready'))
+        expect(stream.finish()).toEqual(['a'])
+        expect(write).not.toHaveBeenCalled()
+        expect(host.querySelector('input')!.value).toBe('account B')
+        stream.dispose()
+      },
+    )
+
+    it('checks pending moves on retry without activating other pending regions early', async () => {
+      const root = document.createElement('main')
+      root.innerHTML =
+        '<div data-bingox-boundary="a"></div><div data-bingox-boundary="b"></div><!--bx:ready-->'
+      const host = root.lastElementChild!
+      const write = vi.fn()
+      const sibling = vi.fn(() => 'ready')
+      let waiting = true
+      const stream = hydrateStream(root, {
+        a: () => null,
+        b() {
+          if (waiting) throw Error('Waiting for data')
+          return successor(write)
+        },
+        c: sibling,
+      })
+      const field = document.createElement('input')
+      field.name = 'customer'
+      field.value = 'draft A'
+      root.firstElementChild!.append(field)
+      host.append(field)
+      root.insertAdjacentHTML(
+        'beforeend',
+        '<div data-bingox-boundary="c">ready</div><!--bx:ready-->',
+      )
+      waiting = false
+      expect(stream.retry('b')).toBe(true)
+      expect(write).not.toHaveBeenCalled()
+      expect(host.querySelector('input')!.value).toBe('account B')
+      expect(sibling).not.toHaveBeenCalled()
+      await Promise.resolve()
+      expect(sibling).toHaveBeenCalledOnce()
+      expect(stream.finish()).toEqual(['a'])
+      stream.dispose()
+    })
+
+    it.each(['initial', 'delivery', 'finish'])(
+      'checks a sibling inserted and renamed by an earlier diagnostic (%s)',
+      async (mode) => {
+        const root = document.createElement('main')
+        const html =
+          '<div data-bingox-boundary="x"></div><!--bx:ready--><div data-bingox-boundary="a"></div><!--bx:ready-->'
+        if (mode === 'initial') root.innerHTML = html
+        const write = vi.fn()
+        const stream = hydrateStream(
+          root,
+          {
+            x() {
+              throw Error('Waiting for data')
+            },
+            a: () => null,
+            b: () => successor(write),
+          },
+          {
+            onError({ kind, boundary }) {
+              if (kind !== 'render' || boundary !== 'x') return
+              const host = root.lastElementChild!
+              host.innerHTML = markup
+              host.querySelector('input')!.value = 'draft A'
+              host.setAttribute('data-bingox-boundary', 'b')
+            },
+          },
+        )
+        if (mode !== 'initial') root.innerHTML = html
+        if (mode === 'delivery') await Promise.resolve()
+        expect(stream.finish()).toEqual(['x', 'a'])
+        expect(write).not.toHaveBeenCalled()
+        expect(root.querySelector('input')!.value).toBe('account B')
+        stream.dispose()
+      },
+    )
+
     it('protects parsed fields before invoking the first error handler', () => {
       const root = document.createElement('main')
       root.innerHTML = '<div data-bingox-boundary="a">' + markup + '</div><!--bx:ready-->'

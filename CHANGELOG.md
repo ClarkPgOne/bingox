@@ -1,5 +1,12 @@
 # Changelog
 
+## BingoX 1.8.0-rc.4 (local release candidate)
+
+- Preserve draft ownership across stream retries, detached controls, moves from static content and reentrant callbacks. Forms with controls named `matches` or `querySelectorAll` can activate normally.
+- Keep composition updates with their original record, including legacy accessors and repeated completion events. Accept new edits after a reset and refresh delayed inputs when replacing selected text.
+- Refresh validation for late-mounted shadow forms with a hidden first button. Stop equal-value storage feedback during draft acknowledgement without losing subsequent edits.
+- Account for callback-style thenables when inferring whether page or layout navigation may suspend.
+
 ## BingoX 1.8.0-rc.3 (local release candidate)
 
 - Keep edits on the original stream boundary even if the host changes identity before the DOM observer runs or the completion marker arrives.

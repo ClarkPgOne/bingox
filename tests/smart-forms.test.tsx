@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount, nextTick, signal } from 'bingox'
-import { defineBinding, queryParam, smartInput } from 'bingox/forms'
+import { createForm, defineBinding, queryParam, smartInput } from 'bingox/forms'
 import { element as claim, hydrate } from 'bingox/hydrate'
 import { element as server, renderToString } from 'bingox/server'
 import { compile } from '@bingox/compiler'
@@ -1141,3 +1141,166 @@ it.each(['committed', 'delayed'])('accepts final conversions and fresh %s edits'
     stop()
   }
 })
+
+it.each(['committed', 'delayed'])(
+  'recognizes either untyped %s echo after a repeated end reports the conversion',
+  async (kind) => {
+    vi.useFakeTimers()
+    for (const echo of ['kan', '\u6f22']) {
+      const row = signal({ name: 'old' })
+      const host = document.createElement('div')
+      const stop = mount(
+        () =>
+          kind === 'committed' ? (
+            <input bind:committed={row.value.name} />
+          ) : (
+            <input bind:value={row.value.name} debounce={20} />
+          ),
+        host,
+      )
+      try {
+        const field = host.querySelector('input')!
+        field.dispatchEvent(new CompositionEvent('compositionstart'))
+        field.value = 'kan'
+        field.dispatchEvent(new CompositionEvent('compositionend', { data: 'kan' }))
+        row.value = { name: 'replacement' }
+        await nextTick()
+        field.value = '\u6f22'
+        field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+        field.value = echo
+        field.dispatchEvent(new InputEvent('input', { data: echo }))
+        vi.advanceTimersByTime(20)
+        expect([field.value, row.value.name]).toEqual(['replacement', 'replacement'])
+        field.value = echo
+        field.dispatchEvent(new InputEvent('input', { data: echo, inputType: 'insertText' }))
+        vi.advanceTimersByTime(20)
+        expect(row.value.name).toBe(echo)
+      } finally {
+        stop()
+      }
+    }
+  },
+)
+
+it.each(['committed', 'delayed'])(
+  'accepts a new implicit %s session after reset and refocus but rejects a lone conversion',
+  (kind) => {
+    vi.useFakeTimers()
+    const note = signal('saved')
+    const state = createForm(
+      () => ({ note: note.value }),
+      (saved) => {
+        note.value = saved.note
+      },
+    )
+    const host = document.createElement('div')
+    document.body.append(host)
+    const stop = mount(
+      () => (
+        <form ref={state.ref}>
+          {kind === 'committed' ? (
+            <input name="note" bind:committed={note.value} />
+          ) : (
+            <input name="note" bind:value={note.value} debounce={20} />
+          )}
+        </form>
+      ),
+      host,
+    )
+    try {
+      const field = host.querySelector('input')!
+      field.focus()
+      for (const fresh of [false, true]) {
+        field.dispatchEvent(new CompositionEvent('compositionstart'))
+        field.value = 'unfinished'
+        field.blur()
+        state.reset()
+        field.focus()
+        const inputType = 'insertCompositionText'
+        if (fresh) {
+          field.value = 'fr'
+          field.dispatchEvent(new InputEvent('input', { inputType, isComposing: true }))
+          expect(state.pending).toBe(true)
+          expect(field.value).toBe('fr')
+        }
+        field.value = fresh ? 'fresh' : 'stale'
+        field.dispatchEvent(new InputEvent('input', { inputType, data: field.value }))
+        vi.advanceTimersByTime(20)
+        const expected = fresh ? 'fresh' : 'saved'
+        expect([note.value, field.value, state.pending]).toEqual([expected, expected, false])
+      }
+    } finally {
+      stop()
+    }
+  },
+)
+
+it.each(['insertFromPaste', 'insertReplacementText', 'deleteContentBackward'])(
+  'applies %s to a selected replacement before the delayed binding renders',
+  (inputType) => {
+    vi.useFakeTimers()
+    const first = { name: 'old' }
+    const row = signal(first)
+    const host = document.createElement('div')
+    const stop = mount(() => <input bind:value={row.value.name} debounce={20} />, host)
+    try {
+      const field = host.querySelector('input')!
+      field.dispatchEvent(new CompositionEvent('compositionstart'))
+      field.value = 'kan'
+      field.dispatchEvent(new CompositionEvent('compositionend', { data: 'kan' }))
+      row.value = { name: 'replacement' }
+      field.select()
+      field.dispatchEvent(new InputEvent('beforeinput', { inputType }))
+      const expected = inputType === 'deleteContentBackward' ? '' : 'pasted'
+      field.setRangeText(expected)
+      field.dispatchEvent(new InputEvent('input', { inputType }))
+      vi.advanceTimersByTime(19)
+      expect(row.value.name).toBe('replacement')
+      vi.advanceTimersByTime(1)
+      expect([first.name, row.value.name, field.value]).toEqual(['old', expected, expected])
+    } finally {
+      stop()
+    }
+  },
+)
+
+it.each(['committed', 'delayed'])(
+  'starts another %s composition on the new record before a render',
+  (kind) => {
+    vi.useFakeTimers()
+    const row = signal({ name: 'old' })
+    const host = document.createElement('div')
+    const stop = mount(
+      () =>
+        kind === 'committed' ? (
+          <input bind:committed={row.value.name} />
+        ) : (
+          <input bind:value={row.value.name} debounce={20} />
+        ),
+      host,
+    )
+    try {
+      const field = host.querySelector('input')!
+      for (const implicit of [false, true]) {
+        field.dispatchEvent(new CompositionEvent('compositionstart'))
+        field.value = 'previous draft'
+        field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+        row.value = { name: 'replacement' }
+        if (implicit) {
+          field.value = 'new'
+          field.dispatchEvent(new InputEvent('input', { isComposing: true }))
+          field.dispatchEvent(new InputEvent('input'))
+        } else {
+          field.dispatchEvent(new CompositionEvent('compositionstart'))
+          // Cancel without changing the field.
+          field.dispatchEvent(new CompositionEvent('compositionend'))
+        }
+        vi.advanceTimersByTime(20)
+        const expected = implicit ? 'new' : 'replacement'
+        expect([row.value.name, field.value]).toEqual([expected, expected])
+      }
+    } finally {
+      stop()
+    }
+  },
+)

@@ -19,7 +19,7 @@ import { stableSource } from './stable.mjs'
 
 test('development builds and release candidates cannot pass final verification', () => {
   verifyBuildVersion('1.7.0', true)
-  for (const version of ['1.8.0-dev.0', '1.8.0-rc.1', '1.8.0-rc.2', '1.8.0-rc.3']) {
+  for (const version of ['1.8.0-dev.0', '1.8.0-rc.1', '1.8.0-rc.2', '1.8.0-rc.3', '1.8.0-rc.4']) {
     verifyBuildVersion(version)
     assert.throws(() => verifyBuildVersion(version, true), /stable version/)
   }

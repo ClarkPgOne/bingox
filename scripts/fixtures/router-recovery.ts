@@ -112,3 +112,30 @@ export function checkLoaders(enabled: boolean) {
   const unsafeCache: boolean = cached.navigate('/')
   return { sync, unsafeDynamic, unsafePage, unsafeLayout, unsafeCache }
 }
+
+// A callback-style thenable is awaited by the runtime even if its then()
+// does not implement the chainable PromiseLike signature.
+export function checkThenables(enabled: boolean) {
+  const page = () => null
+  const deferred = {
+    then(resolve: (value: string) => void) {
+      resolve('ready')
+    },
+  }
+  const loader = () => deferred
+  const conditional = () => (enabled ? deferred : 'immediate')
+  const optional: { then?: typeof deferred.then } = enabled ? deferred : {}
+  const leaf = createRouter({ '/': route(page, loader) })
+  const shell = createRouter({ '/': layout(page, { item: page }, conditional) })
+  const maybe = createRouter({ '/': route(page, () => optional) })
+  // @ts-expect-error A callback-style loader can finish after navigate returns.
+  const early: boolean = leaf.navigate('/')
+  // @ts-expect-error Only one branch of the layout loader needs to suspend.
+  const parent: boolean = shell.navigate('/item')
+  // @ts-expect-error An optional callback can still be present.
+  const ambiguous: boolean = maybe.navigate('/')
+  const synchronous: boolean = createRouter({
+    '/': route(page, () => ({ then: 'later' })),
+  }).navigate('/')
+  return { early, parent, ambiguous, synchronous }
+}

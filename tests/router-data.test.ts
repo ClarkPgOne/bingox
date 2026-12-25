@@ -209,3 +209,33 @@ it.each(['layout', 'page'])(
     }
   },
 )
+
+it('waits for callback thenables and leaves non-callable then fields alone', async () => {
+  const page = () => null
+  let complete!: (value: string) => void
+  const router = createRoot((stop) => {
+    disposers.push(stop)
+    return createRouter(
+      {
+        '/': page,
+        '/item': route(page, () => ({
+          then(resolve: (value: string) => void) {
+            complete = resolve
+          },
+        })),
+        '/text': route(page, () => ({ then: 'later' })),
+      },
+      { mode: 'history' },
+    )
+  })
+  await router.ready
+  const pending = router.navigate('/item')
+  expect(pending).toBeInstanceOf(Promise)
+  await Promise.resolve()
+  expect(router.url).toBe('/')
+  complete('ready')
+  await expect(pending).resolves.toBe(true)
+  expect(router.data).toBe('ready')
+  expect(router.navigate('/text')).toBe(true)
+  expect(router.data).toEqual({ then: 'later' })
+})

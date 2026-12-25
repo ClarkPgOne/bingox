@@ -796,14 +796,9 @@ export function hydrateStream(
     if (stop) cleanup(id, host, stop)
   }
 
-  function rememberFields(tree: Element, owner: (field: Element) => string) {
-    function remember(field: Element) {
-      if (fieldOwners.has(field)) return
-      const id = owner(field)
-      if (id) fieldOwners.set(field, id)
-    }
-    if (tree.matches(controls)) remember(tree)
-    for (const field of tree.querySelectorAll(controls)) remember(field)
+  function rememberFields(host: Element, id: string) {
+    for (const field of host.querySelectorAll(controls))
+      if (!fieldOwners.has(field)) fieldOwners.set(field, id)
   }
 
   function retry(id: string) {
@@ -814,6 +809,9 @@ export function hydrateStream(
     region.busy = true
     let reported = false
     try {
+      // A synchronous retry or a previous sibling's callback can run before
+      // mutation delivery. Leave marker discovery on its own schedule.
+      rememberInsertions(insertions.takeRecords())
       // Never adopt a different boundary's draft, even when the field
       // names match. A replacement control has its own DOM identity.
       for (const field of host.querySelectorAll(controls)) {
@@ -845,7 +843,10 @@ export function hydrateStream(
       region.busy = false
       // Include both server controls left by a failed view and those
       // created during mismatch repair. Weak keys do not retain old DOM.
-      if (owned(id, host)) rememberFields(host, () => id)
+      if (owned(id, host)) {
+        rememberInsertions(insertions.takeRecords())
+        rememberFields(host, id)
+      }
     }
   }
 
@@ -879,53 +880,97 @@ export function hydrateStream(
     if (region?.host && !owned(id, region.host)) releaseRegion(id, region)
   }
 
+  // A named control can shadow a form's own children, parentElement,
+  // matches or querySelectorAll. Read the actual DOM links from the prototypes.
+  function childrenOf(node: Element): HTMLCollection {
+    return Reflect.get(Element.prototype, 'children', node)
+  }
+
   function rememberInsertions(records: MutationRecord[]) {
-    // Records expose the live tree. Rewind IDs and moves to find the boundary
-    // each field first entered, including those still waiting for a marker.
+    if (!records.length) return
+    // Walk the batch backwards. A node may have left the stream by delivery,
+    // or arrived from a static sibling without any previous boundary ID.
+    const parents = new Map<Element, Element | null>()
+    const restored = new Map<Element, Set<Element>>()
     const ids = new Map<Element, string>()
-    const origins = new Map<Element, Element | string>()
-    const trees = new Set<Element>()
-    function boundary(host: Element) {
-      if (!(host instanceof HTMLDivElement)) return ''
-      return ids.get(host) ?? host.getAttribute(boundaryAttribute) ?? ''
+    const candidates = new Map<Element, string>()
+    function parentOf(node: Element): Element | null {
+      return parents.has(node)
+        ? parents.get(node)!
+        : Reflect.get(Node.prototype, 'parentElement', node)
     }
     function owner(node: Element): string {
       let moves = 0
       for (;;) {
-        const prior = origins.get(node)
-        if (typeof prior === 'string') return prior
-        // A detached subtree may have been rearranged outside observation.
-        // A valid path visits each recorded parent edge at most once.
-        if (prior && ++moves > origins.size) return ''
-        const parent = prior ?? node.parentElement
+        const parent = parentOf(node)
         if (!parent) return ''
-        if (parent === root) return boundary(node)
+        if (parent === root)
+          return node instanceof HTMLDivElement
+            ? (ids.get(node) ?? node.getAttribute(boundaryAttribute) ?? '')
+            : ''
+        // Detached subtrees can be rearranged outside observation.
+        if (parents.has(node) && ++moves > parents.size) return ''
         node = parent
+      }
+    }
+    function remember(tree: Element) {
+      const id = owner(tree)
+      if (!id) return
+      const stack = [tree]
+      // Detached rearrangements may be missing from a partial mutation log.
+      // Visit each subtree at most once even if a restored edge forms a loop.
+      const seen = restored.size ? new Set<Element>() : undefined
+      while (stack.length) {
+        const node = stack.pop()!
+        if (seen?.has(node)) continue
+        seen?.add(node)
+        if (
+          node instanceof HTMLInputElement ||
+          node instanceof HTMLTextAreaElement ||
+          node instanceof HTMLSelectElement
+        ) {
+          if (!fieldOwners.has(node)) candidates.set(node, id)
+        }
+        // Unchanged links still come from the DOM. Follow only the recorded
+        // parent for a moved child, without copying all of its siblings.
+        for (const child of childrenOf(node)) if (!parents.has(child)) stack.push(child)
+        const moved = restored.get(node)
+        if (moved) for (const child of moved) if (parents.get(child) === node) stack.push(child)
       }
     }
     for (let i = records.length - 1; i >= 0; i--) {
       const { type, target, oldValue, addedNodes, removedNodes } = records[i]
       if (!(target instanceof Element)) continue
       if (type === 'attributes') {
-        // If the host was unnamed, its first ID also owns existing fields.
-        if (oldValue) ids.set(target, oldValue)
-        else trees.add(target)
+        if (!oldValue) remember(target)
+        ids.set(target, oldValue ?? '')
         continue
       }
-      // An insertion records the ID at that point. Undoing a move restores
-      // the former parent, which may itself have arrived in this batch.
+      // Rewind both directions of a move so that a wrapper includes exactly
+      // the fields it brought. The stream root itself is never a candidate.
       for (const node of addedNodes) {
         if (!(node instanceof Element)) continue
-        origins.set(node, target === root ? boundary(node) : owner(target))
-        trees.add(node)
+        remember(node)
+        parents.set(node, null)
+        restored.get(target)?.delete(node)
       }
-      for (const node of removedNodes) if (node instanceof Element) origins.set(node, target)
+      for (const node of removedNodes) {
+        if (!(node instanceof Element)) continue
+        parents.set(node, target)
+        if (target === root) continue
+        let moved = restored.get(target)
+        if (!moved) {
+          moved = new Set()
+          restored.set(target, moved)
+        }
+        moved.add(node)
+      }
     }
-    for (const tree of trees) if (root.contains(tree)) rememberFields(tree, owner)
+    // Earlier named arrivals overwrite later ones only within this batch.
+    for (const [field, id] of candidates) fieldOwners.set(field, id)
   }
 
   function collect(records: MutationRecord[]) {
-    rememberInsertions(records)
     // Release stale owners before claiming any replacements. A host can
     // move within this root or be replaced without changing its marker.
     const markers = new Set<Node>()
@@ -947,22 +992,25 @@ export function hydrateStream(
     }
     for (const marker of markers) accept(marker)
   }
-  const observer = new MutationObserver(collect)
-  observer.observe(root, {
+  const insertions = new MutationObserver(rememberInsertions)
+  insertions.observe(root, {
     childList: true,
     subtree: true,
     attributeFilter: [boundaryAttribute],
     attributeOldValue: true,
   })
+  const observer = new MutationObserver(collect)
+  observer.observe(root, { childList: true, subtree: true, attributeFilter: [boundaryAttribute] })
   streams.add(root)
   // Include incomplete sections. A view or diagnostic callback can rename
   // any parsed host before we get to its marker.
-  for (const host of root.children) {
+  for (const host of childrenOf(root)) {
     if (!(host instanceof HTMLDivElement)) continue
     const id = host.getAttribute(boundaryAttribute)
-    if (id) rememberFields(host, () => id)
+    if (id) rememberFields(host, id)
   }
-  for (const node of Array.from(root.childNodes)) accept(node)
+  const nodes: NodeListOf<ChildNode> = Reflect.get(Node.prototype, 'childNodes', root)
+  for (const node of Array.from(nodes)) accept(node)
   return {
     retry,
     finish() {
@@ -970,7 +1018,12 @@ export function hydrateStream(
         finished = true
         const pending = observer.takeRecords()
         observer.disconnect()
-        collect(pending)
+        try {
+          rememberInsertions(insertions.takeRecords())
+          collect(pending)
+        } finally {
+          insertions.disconnect()
+        }
       }
       const unresolved: string[] = []
       for (const [id, region] of regions) {
@@ -986,6 +1039,7 @@ export function hydrateStream(
     dispose() {
       if (disposed) return
       disposed = true
+      insertions.disconnect()
       observer.disconnect()
       edits.dispose()
       try {
