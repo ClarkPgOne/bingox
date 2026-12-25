@@ -155,11 +155,23 @@ npm run bench:forms -- --baseline=/path/to/bingox.tgz --control --browser=webkit
 
 Omit `--invalid-last` to test a valid form, omit `--browser` to run all three engines, and use `--batch=1` for individual edits. Each edit waits for its own reactive flush. For a batch, `settleMs` reports elapsed time per edit and `batchToNextRafMs` covers the whole batch through the next frame callback. Single edits keep `inputToNextRafMs`. Compare both run orders and the same-build control. Short single edits may round to zero on a coarse clock.
 
+### Compare forms on the same page
+
+Add `--unrelated=2000` to put 2,000 empty required fields in an adjacent form. Every twentieth field is a select. The measured form keeps its own field count. Add `--anonymous` to omit its ID and compare a form that cannot receive explicit external controls.
+
+```sh
+npm run bench:forms -- --baseline=/path/to/bingox.tgz --control --large-only --browser=firefox --unrelated=2000 --invalid-last --batch=8 --samples=24
+```
+
+On each instrumented edit, `treeQueries` and `treeMatches` count calls to `querySelectorAll` outside the measured form and the total number of elements returned. `formQueries` and `formMatches` count the same work inside the form. Repeated results count each time. These counters exclude selector-engine internals and are disabled during timing.
+
 ### Read validity without a submit
 
 In the 1.8 development build, a controller that only tracks changes such as `dirty` skips an extra model read. The first reactive read of `valid` or `errors` enables model tracking for the controller so validity can update after bindings write to the DOM. Reading these properties outside a reactive computation does not enable this tracking.
 
-The controller tests selectors on a detached form. Where supported, it reads native validity and looks up invalid named controls in tree order, including external fields. If a selector dispatches `invalid` or can return stale results for the form’s select controls, the controller checks the live control list. A direct value change or `setCustomValidity()` is visible on the next read, even before another event. Changing the `checked` attribute on an untouched required checkbox also refreshes rendered status.
+The controller checks form and select selectors separately on a detached form. A reliable form selector can confirm validity even if an individual select has a stale selector after an option changes. In that case the controller double-checks select controls against their live validity when collecting errors. If the form selector itself can be stale, the controller checks the live controls of affected forms. Environments that fire `invalid` when matching selectors use the control list.
+
+Error collection searches inside the current form first. A form with an ID can also own fields elsewhere in the same tree through the `form` attribute. The controller checks current ownership and preserves tree order so the last invalid field with a given name supplies its message. A form inside a table keeps the broader lookup because the HTML parser can associate fields outside its subtree. A direct value change or `setCustomValidity()` is visible on the next read, even before another event. Changing the `checked` attribute on an untouched required checkbox also refreshes rendered status.
 
 Custom server messages and active composition still participate in the result. Forms with invalid controls retain per-control validation messages. Use `validate()` for an explicit validation attempt. It settles pending edits and can dispatch native `invalid` events.
 

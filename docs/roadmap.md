@@ -29,6 +29,8 @@ Phase 5 focuses on [large form updates](forms.md#measure-form-updates), [asynchr
 
 Phase 6 checks [form update costs](forms.md#measure-form-updates) on WebKit, Chromium and Firefox. Compare single edits and batches in both orders with a same-build control. Check that dynamic checkboxes and option changes update native errors and save buttons during mount and hydration.
 
+Phase 7 isolates [validation work on large pages](forms.md#compare-forms-on-the-same-page). Check Firefox form and select validity separately. Compare forms with and without an ID next to thousands of unrelated fields, including changes in external ownership and the order of duplicate errors.
+
 Keep the 4,608-byte gzip limit on the full browser core. Run the automated browser checks throughout development and leave [physical keyboard verification](mobile.md#physical-validation) and manual screen-reader checks for final acceptance.
 
 ## 1.7.0 release

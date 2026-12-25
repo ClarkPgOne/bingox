@@ -122,9 +122,41 @@ const mount = await bundle(
 window.dispose = mount(App, 'main')`,
 )
 
+const table = await bundle(
+  {},
+  `import {createRoot} from 'bingox'
+window.dispose = createRoot(stop => {
+  const state = createForm(() => ({note:''}), () => {})
+  state.ref(document.querySelector('form'))
+  window.state = state
+  return stop
+})`,
+)
+
 for (const engine of [chromium, firefox, webkit]) {
   const browser = await launchPinned(engine)
   try {
+    // Parsing this markup associates the field even without a form attribute.
+    // Recreating the same tree with append() would not have that effect.
+    const parsed = await browser.newPage()
+    await parsed.setContent(
+      '<!doctype html><table><form><tr><td><input required name="note"></td></tr></form></table>',
+    )
+    await parsed.addScriptTag({ content: table })
+    assert.deepEqual(
+      await parsed.evaluate(() => {
+        const input = document.querySelector('input')
+        const form = document.querySelector('form')
+        const owned = input.form === form && !form.contains(input)
+        const rejected = !window.state.valid && window.state.errors.note === input.validationMessage
+        input.value = 'ready'
+        const accepted = window.state.valid && !window.state.errors.note
+        window.dispose()
+        return { owned, rejected, accepted }
+      }),
+      { owned: true, rejected: true, accepted: true },
+    )
+    await parsed.close()
     for (const mode of ['mount', 'hydrate']) {
       const page = await browser.newPage()
       const errors = []
@@ -458,6 +490,96 @@ for (const engine of [chromium, firefox, webkit]) {
           unnamed: [false, {}],
           cleared: [true, {}],
           invalid: 0,
+        },
+      )
+      // The page can contain many invalid fields owned by other forms. Change the
+      // current owner's id and its option value before any observers can run.
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const form = document.querySelector('#profile')
+          const state = window.profile.form
+          const unrelated = document.createElement('form')
+          unrelated.innerHTML = (
+            '<input name="other" required>' +
+            '<select name="note" required><option value="">None</option></select>'
+          ).repeat(40)
+          const local = document.createElement('div')
+          local.innerHTML =
+            '<input name="note"><input name="id"><input name="hasAttribute">' +
+            '<input name="getAttribute"><input name="querySelectorAll">'
+          const input = local.firstElementChild
+          const select = document.createElement('select')
+          select.name = 'note'
+          select.required = true
+          select.setAttribute('form', 'profile')
+          const option = new Option('Ready', 'yes')
+          select.append(option)
+          form.append(local)
+          document.body.append(select, unrelated)
+          const query = Document.prototype.querySelectorAll
+          let unrelatedMatches = 0
+          let scans = 0
+          Document.prototype.querySelectorAll = function (selector) {
+            scans++
+            const matches = query.call(this, selector)
+            for (const node of matches) if (unrelated.contains(node)) unrelatedMatches++
+            return matches
+          }
+          const read = () => [state.valid, { ...state.errors }]
+          try {
+            form.removeAttribute('id')
+            input.setCustomValidity('Local')
+            const isolated = read()
+            const isolatedScans = scans
+            form.setAttribute('id', 'profile')
+            select.setCustomValidity('External')
+            const duplicate = read()
+            form.before(select)
+            const reordered = read()
+            select.setCustomValidity('')
+            input.setCustomValidity('')
+            option.value = ''
+            const liveInvalid = form.matches(':invalid')
+            const blocked =
+              !state.valid && !!state.errors.note && state.errors.note === select.validationMessage
+            option.value = 'yes'
+            const liveForm = liveInvalid && form.matches(':valid')
+            scans = 0
+            const ready = read()
+            // A stale select selector alone need not force page-wide queries.
+            const unnecessaryScans = liveForm ? scans : 0
+            select.setCustomValidity('External')
+            form.removeAttribute('id')
+            const detached = read()
+            return {
+              isolated,
+              isolatedScans,
+              duplicate,
+              reordered,
+              unrelatedMatches,
+              blocked,
+              ready,
+              unnecessaryScans,
+              detached,
+            }
+          } finally {
+            Document.prototype.querySelectorAll = query
+            local.remove()
+            select.remove()
+            unrelated.remove()
+            form.setAttribute('id', 'profile')
+          }
+        }),
+        {
+          isolated: [false, { note: 'Local' }],
+          isolatedScans: 0,
+          duplicate: [false, { note: 'External' }],
+          reordered: [false, { note: 'Local' }],
+          unrelatedMatches: 0,
+          blocked: true,
+          ready: [true, {}],
+          unnecessaryScans: 0,
+          detached: [true, {}],
         },
       )
       // Moving a form between trees switches its external controls synchronously.

@@ -21,6 +21,8 @@ const { values } = parseArgs({
     'invalid-last': { type: 'boolean' },
     'large-only': { type: 'boolean' },
     control: { type: 'boolean' },
+    unrelated: { type: 'string', default: '0' },
+    anonymous: { type: 'boolean' },
   },
 })
 const count = values.smoke ? 1 : Number(values.samples ?? 20)
@@ -28,6 +30,12 @@ assert(Number.isSafeInteger(count) && count > 0)
 const batch = Number(values.batch)
 assert(Number.isSafeInteger(batch) && batch > 0, 'Batch must be a positive integer')
 const invalidLast = !!values['invalid-last']
+const unrelated = Number(values.unrelated)
+assert(
+  Number.isSafeInteger(unrelated) && unrelated >= 0,
+  'Unrelated count must be a nonnegative integer',
+)
+const anonymous = !!values.anonymous
 if (values.control) {
   assert.equal(values.baseline?.length, 1, 'A same-build control requires exactly one baseline')
   assert(!values.smoke, 'Control comparisons require both run orders')
@@ -52,11 +60,22 @@ import {createForm,formElement,smartInput} from 'bingox/forms'
 
 function assert(ok,label) { if (!ok) throw Error(label) }
 const invalidLast = ${invalidLast}
+const neighborHTML=Array.from({length:${unrelated}},(_,i)=>
+  (i+1)%20===0
+    ? '<select required name="other'+i+'"><option value="">Choose</option></select>'
+    : '<input required name="other'+i+'">'
+).join('')
 function mountCase(size,mode,metrics) {
   const names = Array.from({length:size},(_,i)=>'field'+i)
   const model = Object.fromEntries(names.map(name=>[name,signal('')]))
   const form = document.createElement('form')
-  form.id='order'
+  if (!${anonymous}) form.id='order'
+  let neighbor
+  if (neighborHTML) {
+    neighbor=document.createElement('form')
+    neighbor.innerHTML=neighborHTML
+    document.body.append(neighbor)
+  }
   form.innerHTML=names.map(name=>'<input name="'+name+'">').join('')
   document.body.append(form)
   if (metrics) {
@@ -98,6 +117,7 @@ function mountCase(size,mode,metrics) {
     return stop
   })
   return {
+    form,
     edit(value) {
       input.value=value
       input.dispatchEvent(new Event('input',{bubbles:true}))
@@ -130,18 +150,38 @@ function mountCase(size,mode,metrics) {
       assert(state.valid && !state.errors[key],'node removed')
       assert(!invalidEvents,'reading native status dispatched invalid')
     },
-    close(){dispose();form.remove()}
+    close(){dispose();form.remove();neighbor?.remove()}
   }
 }
 
 const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(performance.now())))
 window.work=async ([size,mode])=>{
-  const empty=()=>({iteratorVisits:0,iterations:0,modelReads:0,statusEffects:0})
+  const empty=()=>({
+    iteratorVisits:0,iterations:0,modelReads:0,statusEffects:0,
+    treeQueries:0,treeMatches:0,formQueries:0,formMatches:0
+  })
   const metrics=empty()
   const instance=mountCase(size,mode,metrics)
+  const restore=[]
   try {
     await nextTick()
     await frame()
+    // Count query results separately from JS iteration over form.elements.
+    for(const prototype of [Document.prototype,Element.prototype]){
+      const original=prototype.querySelectorAll
+      prototype.querySelectorAll=function(selector){
+        const matches=original.call(this,selector)
+        if(instance.form.contains(this)){
+          metrics.formQueries++
+          metrics.formMatches+=matches.length
+        }else{
+          metrics.treeQueries++
+          metrics.treeMatches+=matches.length
+        }
+        return matches
+      }
+      restore.push(()=>{prototype.querySelectorAll=original})
+    }
     Object.assign(metrics,empty())
     instance.edit('updated')
     await nextTick()
@@ -156,7 +196,10 @@ window.work=async ([size,mode])=>{
     result.repeat={...metrics}
     instance.checkNative()
     return result
-  } finally { instance.close() }
+  } finally {
+    for(const reset of restore)reset()
+    instance.close()
+  }
 }
 
 window.measure=async ([size,mode,count,warmup,batch])=>{
@@ -289,6 +332,8 @@ try {
             sha256,
             role,
             invalidLast,
+            unrelated,
+            anonymous,
             round: round + 1,
             smoke: !!values.smoke,
           }

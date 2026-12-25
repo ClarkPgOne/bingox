@@ -326,7 +326,8 @@ function controlsOf(form: HTMLFormElement) {
 // implementations dispatch invalid events while matching it. Probe a detached
 // control once, then read live validity without checking or caching user data.
 let silentValidity: boolean | undefined
-let staleOptions = false
+let staleForm = false
+let staleSelect = false
 function nativeValidity(form: HTMLFormElement) {
   if (silentValidity === undefined) {
     const probe = document.createElement('form')
@@ -350,13 +351,16 @@ function nativeValidity(form: HTMLFormElement) {
       select.append(option)
       probe.append(select)
       option.value = 'ok'
-      staleOptions = !probe.matches(':valid') || select.matches(':invalid')
+      // Firefox can update the form selector before the control selector.
+      staleForm = !probe.matches(':valid')
+      staleSelect = select.matches(':invalid')
       option.value = ''
-      staleOptions ||= probe.matches(':valid') || !select.matches(':invalid')
+      staleForm ||= probe.matches(':valid')
+      staleSelect ||= !select.matches(':invalid')
     }
   }
   if (!silentValidity) return
-  if (staleOptions) {
+  if (staleForm) {
     for (const select of fieldsInTree(form, 'select')) {
       if ((select as HTMLSelectElement).form === form) return
     }
@@ -364,17 +368,44 @@ function nativeValidity(form: HTMLFormElement) {
   return window.Element.prototype.matches.call(form, ':valid')
 }
 
-// External controls participate in tree order, including those outside the form
-// in the same shadow root. A named field can mask either method on a detached form.
+// Named controls can mask the form's id, attribute and traversal methods.
+function attribute(node: Element, name: string) {
+  return window.Element.prototype.getAttribute.call(node, name)
+}
+
+// Only fields with a form attribute can normally belong to a form from
+// outside its subtree. Keep both sets in tree order for repeated field names.
 function fieldsInTree(form: HTMLFormElement, selector: string) {
+  const element = window.Element.prototype
+  // The HTML parser can associate table fields without an explicit form
+  // attribute, even when the form element is empty.
+  const table = element.closest.call(form, 'table')
+  const local = element.querySelectorAll.call(form, selector)
+  if (!table && !attribute(form, 'id')) return local
   const root = window.Node.prototype.getRootNode.call(form) as ParentNode
+  if (root === form) return local
   const prototype =
     root.nodeType === window.Node.DOCUMENT_NODE
       ? window.Document.prototype
       : root.nodeType === window.Node.DOCUMENT_FRAGMENT_NODE
         ? window.DocumentFragment.prototype
         : window.Element.prototype
-  return prototype.querySelectorAll.call(root, selector)
+  if (table) return prototype.querySelectorAll.call(root, selector)
+  const linked = prototype.querySelectorAll.call(
+    root,
+    selector === 'select' ? 'select[form]' : '[form]' + selector,
+  )
+  if (!linked.length) return local
+  const before: Element[] = []
+  const after: Element[] = []
+  for (const field of linked) {
+    if ((field as HTMLInputElement).form !== form) continue
+    const position = window.Node.prototype.compareDocumentPosition.call(form, field)
+    if (position & window.Node.DOCUMENT_POSITION_CONTAINED_BY) continue
+    if (position & window.Node.DOCUMENT_POSITION_PRECEDING) before.push(field)
+    else after.push(field)
+  }
+  return [...before, ...local, ...after]
 }
 
 const constraints = [
@@ -401,7 +432,7 @@ const fieldsSelector = 'input,select,textarea,option'
 const externalSelector = 'input[form],select[form],textarea[form],form[id]'
 
 function changedAttribute(record: MutationRecord) {
-  return (record.target as Element).getAttribute(record.attributeName!) !== record.oldValue
+  return attribute(record.target as Element, record.attributeName!) !== record.oldValue
 }
 
 // Moving the first legend changes which controls escape a disabled fieldset.
@@ -455,7 +486,7 @@ function observeOwners(doc: Document) {
       if (update) updates.add(update)
     }
     function inspect(element: Element) {
-      add(element.getAttribute(element.localName === 'form' ? 'id' : 'form'))
+      add(attribute(element, element.localName === 'form' ? 'id' : 'form'))
     }
     for (const record of records) {
       const option = optionParent(record)
@@ -465,7 +496,7 @@ function observeOwners(doc: Document) {
         if (!changedAttribute(record)) continue
         if (record.attributeName === 'form') add(record.oldValue)
         const target = record.target as Element
-        add(target.getAttribute('form'))
+        add(attribute(target, 'form'))
         if (target.localName === 'fieldset' && record.attributeName === 'disabled')
           target.querySelectorAll(externalSelector).forEach(inspect)
       } else {
@@ -477,9 +508,11 @@ function observeOwners(doc: Document) {
           for (const node of nodes) {
             if (node.nodeType !== 1) continue
             const element = node as Element
-            if (element.matches(externalSelector)) inspect(element)
+            if (window.Element.prototype.matches.call(element, externalSelector)) inspect(element)
             if (element.firstElementChild)
-              element.querySelectorAll(externalSelector).forEach(inspect)
+              window.Element.prototype.querySelectorAll
+                .call(element, externalSelector)
+                .forEach(inspect)
           }
         }
       }
@@ -546,9 +579,9 @@ function watchFields(
     return true
   }
   membership.set(node, update)
-  register(!!node.id)
+  register(!!attribute(node, 'id'))
   const observer = new window.MutationObserver((records) => {
-    register(!!node.id)
+    register(!!attribute(node, 'id'))
     if (records.some(affectsFields) && update()) flushSync()
   })
   observer.observe(node, {
@@ -1080,7 +1113,9 @@ export function createForm<
       const native = validity()
       if (form && !native) {
         const fields =
-          native === undefined ? controlsOf(form) : fieldsInTree(form, '[name]:invalid')
+          native === undefined
+            ? controlsOf(form)
+            : fieldsInTree(form, staleSelect ? '[name]:is(:invalid,select)' : '[name]:invalid')
         for (const node of fields) {
           const control = node as HTMLInputElement
           if (

@@ -359,6 +359,96 @@ it('does not feed a derived control back into its own validity reader', async ()
   }
 })
 
+it('updates external ownership across id changes even when controls mask form properties', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const { state } = basic()
+  function attach(form: HTMLFormElement) {
+    for (const name of [
+      'id',
+      'getAttribute',
+      'querySelectorAll',
+      'matches',
+      'compareDocumentPosition',
+    ]) {
+      Object.defineProperty(form, name, {
+        value: document.createElement('input'),
+        configurable: true,
+      })
+    }
+    state.ref(form)
+  }
+  const stop = mount(
+    () => (
+      <div>
+        <form ref={attach}>
+          <button disabled={!state.valid}>Save</button>
+        </form>
+        <input name="note" form="external" required />
+      </div>
+    ),
+    host,
+  )
+  const form = host.querySelector('form')!
+  const button = host.querySelector('button')!
+  const outside = host.querySelector('input')!
+  try {
+    await nextTick()
+    expect(button.disabled).toBe(false)
+    form.setAttribute('id', 'external')
+    await nextTick()
+    expect(button.disabled).toBe(true)
+    outside.required = false
+    await nextTick()
+    expect(button.disabled).toBe(false)
+    outside.required = true
+    await nextTick()
+    expect(button.disabled).toBe(true)
+    form.removeAttribute('id')
+    await nextTick()
+    expect(button.disabled).toBe(false)
+  } finally {
+    stop()
+  }
+})
+
+it('keeps repeated errors in tree order across direct reassignment without an event', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const { state } = basic()
+  const id = 'order:7[edit]'
+  const stop = mount(
+    () => (
+      <div>
+        <input name="note" form={id} />
+        <form id={id} ref={state.ref}>
+          <input name="note" form={id} />
+          <input name="note" />
+        </form>
+        <input name="note" form={id} />
+      </div>
+    ),
+    host,
+  )
+  const [before, explicit, inside, after] = host.querySelectorAll('input')
+  try {
+    for (const [i, control] of [before, explicit, inside, after].entries())
+      control.setCustomValidity('Field ' + i)
+    expect(state.errors.note).toBe('Field 3')
+    after.setAttribute('form', 'elsewhere')
+    expect(state.errors.note).toBe('Field 2')
+    inside.disabled = true
+    expect(state.errors.note).toBe('Field 1')
+    explicit.setAttribute('form', 'elsewhere')
+    expect(state.errors.note).toBe('Field 0')
+    before.removeAttribute('form')
+    expect(state.errors).toEqual({})
+    expect(state.valid).toBe(true)
+  } finally {
+    stop()
+  }
+})
+
 it('refreshes only the affected forms when external controls enter, move, or leave', async () => {
   const host = document.createElement('div')
   document.body.append(host)
