@@ -283,6 +283,84 @@ describe('progressive hydration', () => {
     expect(stop).toHaveBeenCalledTimes(2)
   })
 
+  it('reclaims a replacement beside a retained marker and releases a renamed host', async () => {
+    const root = document.createElement('main')
+    root.innerHTML = await render(streamBoundary('editor', () => 'one'))
+    const old = root.firstElementChild!
+    const cleanup = vi.fn()
+    const value = signal('one')
+    const view = vi.fn(() => {
+      onCleanup(cleanup)
+      return () => value.value
+    })
+    const stream = hydrateStream(root, { editor: view, summary: () => 'summary' })
+    const replacement = old.cloneNode(true) as Element
+    old.replaceWith(replacement)
+    await Promise.resolve()
+    expect(cleanup).toHaveBeenCalledOnce()
+    expect(view).toHaveBeenCalledTimes(2)
+    expect(stream.retry('editor')).toBe(true)
+    value.value = 'two'
+    flushSync()
+    expect(old.textContent).toBe('')
+    expect(replacement.textContent).toBe('two')
+    replacement.setAttribute('data-bingox-boundary', 'summary')
+    await Promise.resolve()
+    expect(cleanup).toHaveBeenCalledTimes(2)
+    expect(stream.retry('editor')).toBe(false)
+    value.value = 'stale'
+    flushSync()
+    expect(replacement.textContent).toBe('summary')
+    expect(stream.finish()).toEqual(['editor'])
+    stream.dispose()
+  })
+
+  it('drains a late host before an existing marker exactly once at finish', () => {
+    const root = document.createElement('main')
+    root.innerHTML = '<!--bx:ready-->'
+    const view = vi.fn(() => 'value')
+    const stream = hydrateStream(root, { editor: view })
+    root.insertAdjacentHTML('afterbegin', '<div data-bingox-boundary="editor">value</div>')
+    expect(stream.finish()).toEqual([])
+    expect(view).toHaveBeenCalledOnce()
+    stream.dispose()
+  })
+
+  it('reports throwing reentrant disposal as cleanup and retains its host', async () => {
+    const root = document.createElement('main')
+    const failure = Error('cleanup')
+    const errors: RenderErrorContext[] = []
+    const stream: StreamHydration = hydrateStream(
+      root,
+      {
+        editor() {
+          onCleanup(() => {
+            throw failure
+          })
+          stream.dispose()
+          return 'value'
+        },
+      },
+      {
+        onError(error) {
+          errors.push(error)
+        },
+      },
+    )
+    root.innerHTML = await render(streamBoundary('editor', () => 'value'))
+    const host = root.firstElementChild
+    await Promise.resolve()
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({
+      phase: 'hydrate',
+      kind: 'cleanup',
+      boundary: 'editor',
+      target: host,
+    })
+    expect((errors[0]!.error as AggregateError).errors[0]).toBe(failure)
+    expect(stream.retry('editor')).toBe(false)
+  })
+
   it('cleans up all siblings when a boundary disposer throws', async () => {
     const root = document.createElement('main')
     root.innerHTML = await render(

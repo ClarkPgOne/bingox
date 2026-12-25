@@ -120,3 +120,92 @@ it('ignores a payload for a different URL and loads the active route', async () 
   expect(load).toHaveBeenCalledOnce()
   expect(router.data).toEqual({ id: 'network' })
 })
+
+it.each(['denied', 'failed', 'superseded', 'redirected', 'outside'] as const)(
+  'discards the initial payload when the initial visit is %s',
+  async (outcome) => {
+    history.replaceState(null, '', outcome === 'outside' ? '/host' : '/app/account')
+    let initial = true
+    const load = vi.fn(() => 'second account')
+    const router = createRoot((dispose) => {
+      disposers.push(dispose)
+      return createRouter(
+        { '/home': () => null, '/account': route(() => null, load) },
+        {
+          mode: 'history',
+          base: '/app',
+          loaderData: { version: 1, url: '/account', layouts: [], data: 'first account' },
+          beforeEach({ path }) {
+            if (!initial || path !== '/account') return true
+            if (outcome === 'failed') return Promise.reject(new Error('denied'))
+            if (outcome === 'superseded') return new Promise<boolean>(() => {})
+            if (outcome === 'redirected') return '/home'
+            return false
+          },
+        },
+      )
+    })
+    const first = router.ready
+    if (outcome === 'failed') await expect(first).rejects.toThrow('denied')
+    else if (outcome !== 'superseded') await expect(first).resolves.toBe(outcome === 'redirected')
+    initial = false
+    expect(await router.navigate('/home')).toBe(true)
+    if (outcome === 'superseded') await expect(first).resolves.toBe(false)
+    history.replaceState(null, '', '/app/account')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await expect(router.ready).resolves.toBe(true)
+    expect(router.data).toBe('second account')
+    expect(load).toHaveBeenCalledOnce()
+  },
+)
+
+it('never hydrates the destination of an initial redirect with a mismatched payload', async () => {
+  history.replaceState(null, '', '#/before')
+  const router = createRoot((dispose) => {
+    disposers.push(dispose)
+    return createRouter(
+      {
+        '/before': () => null,
+        '/after': route(
+          () => null,
+          () => 'fresh',
+        ),
+      },
+      {
+        loaderData: { version: 1, url: '/after', layouts: [], data: 'stale' },
+        beforeEach: ({ path }) => (path === '/before' ? '/after' : true),
+      },
+    )
+  })
+  await expect(router.ready).resolves.toBe(true)
+  expect(router.data).toBe('fresh')
+})
+
+it.each(['layout', 'page'])(
+  'observes a rejected %s load that cancels its own request',
+  async (level) => {
+    const controller = new AbortController()
+    const reason = new Error('request closed')
+    const rejection = new Error('load failed')
+    const fail = () => {
+      controller.abort(reason)
+      return Promise.reject(rejection)
+    }
+    const child = route(() => null, level === 'page' ? fail : undefined)
+    const parent = layout(() => null, { item: child }, level === 'layout' ? fail : undefined)
+    const unhandled: unknown[] = []
+    const collect = (error: unknown) => {
+      if (error === rejection) unhandled.push(error)
+    }
+    process.on('unhandledRejection', collect)
+    try {
+      await expect(
+        loadRouteData({ '/shop': parent }, '/shop/item', controller.signal),
+      ).rejects.toBe(reason)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', collect)
+    }
+  },
+)

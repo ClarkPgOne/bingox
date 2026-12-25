@@ -755,12 +755,17 @@ export function hydrateStream(
   let disposed = false
   let finished = false
   let pendingEdits: Set<string> | undefined
-  const report = (id: string, kind: 'render' | 'cleanup', error: unknown) =>
+  const report = (
+    id: string,
+    kind: 'render' | 'cleanup',
+    error: unknown,
+    target = regions.get(id)?.host,
+  ) =>
     reportRenderError(options.onError, {
       phase: 'hydrate',
       kind,
       boundary: id,
-      target: regions.get(id)?.host,
+      target,
       error,
     })
 
@@ -768,17 +773,21 @@ export function hydrateStream(
     return host.parentNode === root && host.getAttribute(boundaryAttribute) === id
   }
 
-  function releaseRegion(id: string, region: Region) {
-    const stop = region.stop
-    region.stop = undefined
-    if (region.host) owners.delete(region.host)
+  function cleanup(id: string, host: Element, stop: () => void) {
     try {
-      stop?.()
+      stop()
     } catch (error) {
-      report(id, 'cleanup', error)
-    } finally {
-      region.host = undefined
+      report(id, 'cleanup', error, host)
     }
+  }
+
+  function releaseRegion(id: string, region: Region) {
+    const { stop, host } = region
+    if (!host) return
+    region.stop = undefined
+    region.host = undefined
+    owners.delete(host)
+    if (stop) cleanup(id, host, stop)
   }
 
   function retry(id: string) {
@@ -799,7 +808,7 @@ export function hydrateStream(
         }),
       )
       if (disposed || !owned(id, host)) {
-        stop()
+        cleanup(id, host, stop)
         return false
       }
       region.stop = stop
@@ -837,21 +846,34 @@ export function hydrateStream(
     owners.set(host, id)
     retry(id)
   }
+  function releaseStale(node: Node) {
+    const id = owners.get(node)
+    if (!id) return
+    const region = regions.get(id)
+    if (region?.host && !owned(id, region.host)) releaseRegion(id, region)
+  }
   function collect(records: MutationRecord[]) {
-    // A move within this root retains ownership. Teardown only detached
-    // regions before accepting a replacement in the same delivery batch.
+    // Release stale owners before claiming any replacements. A host can
+    // move within this root or be replaced without changing its marker.
+    const markers = new Set<Node>()
     for (const record of records) {
-      for (const node of record.removedNodes) {
-        const id = owners.get(node)
-        if (!id) continue
-        const region = regions.get(id)
-        if (region?.host && !owned(id, region.host)) releaseRegion(id, region)
+      const { target } = record
+      if (record.type === 'attributes') {
+        if (target.parentNode !== root) continue
+        releaseStale(target)
+        if (target.nextSibling) markers.add(target.nextSibling)
+      } else if (target === root) {
+        for (const node of record.removedNodes) releaseStale(node)
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 8) markers.add(node)
+          else if (node instanceof HTMLDivElement && node.nextSibling) markers.add(node.nextSibling)
+        }
       }
     }
-    for (const record of records) for (const node of record.addedNodes) accept(node)
+    for (const marker of markers) accept(marker)
   }
   const observer = new MutationObserver(collect)
-  observer.observe(root, { childList: true })
+  observer.observe(root, { childList: true, subtree: true, attributeFilter: [boundaryAttribute] })
   streams.add(root)
   // A cached document may already contain some or all of its sections.
   for (const node of Array.from(root.childNodes)) accept(node)

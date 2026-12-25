@@ -580,3 +580,147 @@ it.each([
     expect(location.href).toBe(new URL(next, location.origin).href)
   },
 )
+
+it('allows the latest navigation to supersede a rollback notification', async () => {
+  history.replaceState(null, '', '/home')
+  const { router } = mount(
+    {
+      '/home': () => 'Home',
+      '/stalled': route(
+        () => null,
+        () => new Promise(() => {}),
+      ),
+      '/older': () => 'Older',
+      '/newer': () => 'Newer',
+    },
+    { mode: 'history' },
+  )
+  history.replaceState(null, '', '/stalled')
+  window.dispatchEvent(new PopStateEvent('popstate'))
+  const stalled = router.ready
+  let newer
+  window.addEventListener(
+    'bingox:location',
+    () => {
+      newer = router.navigate('/newer')
+    },
+    { once: true },
+  )
+  const older = router.navigate('/older')
+  await expect(stalled).resolves.toBe(false)
+  expect(newer).toBe(true)
+  expect(older).toBe(false)
+  await expect(router.ready).resolves.toBe(true)
+  expect([router.url, location.pathname]).toEqual(['/newer', '/newer'])
+})
+
+it.each([
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+])(
+  'reports a failed traversal and query once with async guard=%s and async loader=%s',
+  async (guardAsync, loadAsync) => {
+    history.replaceState(null, '', '/home')
+    const failure = new Error('unavailable')
+    const fail = () => {
+      if (loadAsync) return Promise.reject(failure)
+      throw failure
+    }
+    const { router } = mount(
+      {
+        '/home': route(
+          () => null,
+          ({ query }) => (query.has('q') ? fail() : 'home'),
+        ),
+        '/broken': route(() => null, fail),
+      },
+      { mode: 'history', beforeEach: () => (guardAsync ? Promise.resolve(true) : true) },
+    )
+    await router.ready
+    const notifications: string[] = []
+    const listener = () => {
+      notifications.push(location.pathname + location.search)
+    }
+    window.addEventListener('bingox:location', listener)
+    try {
+      history.replaceState(null, '', '/broken')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      await expect(router.ready).rejects.toBe(failure)
+      expect(router.error).toBe(failure)
+      expect(router.dataError).toBe(failure)
+      expect(notifications).toEqual(['/home'])
+      window.dispatchEvent(
+        new CustomEvent('bingox:query-intent', {
+          cancelable: true,
+          detail: { mode: 'history', name: 'q', value: 'missing' },
+        }),
+      )
+      await expect(router.ready).rejects.toBe(failure)
+      expect(router.pending).toBe(false)
+      expect(notifications).toEqual(['/home', '/home'])
+    } finally {
+      window.removeEventListener('bingox:location', listener)
+    }
+  },
+)
+
+// Compile the public signatures against synchronous, loaded and mixed route trees.
+function navigationTypes(legacy: RouteTree) {
+  const page = () => 'ok'
+  const sync = createRouter(
+    {
+      '/': page,
+      '/item': route(page, () => 1),
+      '/nested': layout(() => null, { item: route(page) }),
+    },
+    { beforeEach: () => true },
+  )
+  const plain: boolean = sync.navigate('/item')
+  const compatible: boolean = createRouter(legacy, { beforeEach: () => true }).navigate('/')
+  const loaded = createRouter({ '/': page, '/item': route(page, async () => 1) })
+  // @ts-expect-error A page loader may produce a promise.
+  const unsafeLoad: boolean = loaded.navigate('/item')
+  const asyncTree = { '/': page, '/loaded': route(page, async () => 1) }
+  const syncTree = { '/': page, '/info': page }
+  const union: typeof asyncTree | typeof syncTree = legacy['/'] ? asyncTree : syncTree
+  // @ts-expect-error An asynchronous route may occur on only one side of a union.
+  const unsafeUnion: boolean = createRouter(union).navigate('/loaded')
+  const dynamic: Record<string, ReturnType<typeof route>> = { '/': route(page, async () => 1) }
+  // @ts-expect-error A dynamically keyed record can still contain loaders.
+  const unsafeDynamic: boolean = createRouter(dynamic).navigate('/')
+  const child = createRouter({ '/shop': layout(() => null, { item: route(page, async () => 1) }) })
+  // @ts-expect-error A nested page loader may suspend.
+  const unsafeChild: boolean = child.navigate('/shop/item')
+  const parent = createRouter({
+    '/shop': layout(
+      () => null,
+      { item: page },
+      async () => 1,
+    ),
+  })
+  // @ts-expect-error A layout loader may suspend.
+  const unsafeParent: boolean = parent.navigate('/shop/item')
+  const cached = createRouter(
+    { '/': route(page, () => 1, { cache: {} }) },
+    { cache: createRouteCache() },
+  )
+  // @ts-expect-error A cached load uses the cache promise, including a fresh hit.
+  const unsafeCache: boolean = cached.navigate('/')
+  const guarded = createRouter({ '/': page }, { beforeEach: async () => true })
+  // @ts-expect-error An asynchronous guard may suspend.
+  const unsafeGuard: boolean = guarded.navigate('/')
+  return {
+    plain,
+    compatible,
+    unsafeDynamic,
+    unsafeUnion,
+    unsafeLoad,
+    unsafeChild,
+    unsafeParent,
+    unsafeCache,
+    unsafeGuard,
+  }
+}
+void navigationTypes

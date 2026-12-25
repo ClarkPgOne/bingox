@@ -12,8 +12,13 @@ import {
   type Signal,
 } from './index.js'
 
+type Target = [Record<PropertyKey, unknown>, PropertyKey]
 type Binding = Signal<unknown> | [() => unknown, (value: unknown) => void]
 type Props = Record<string, string | boolean | (() => unknown) | Binding>
+
+function property(key: PropertyKey) {
+  return typeof key === 'number' ? String(key) : key
+}
 
 function read(binding: Binding) {
   return Array.isArray(binding) ? binding[0]() : binding.value
@@ -33,6 +38,17 @@ function listen(node: Element, event: string, callback: EventListener) {
 function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Binding) {
   const phase = preedit(node)
   let composing = phase === 'abandoned' ? undefined : phase
+  // Compiled member bindings append ownership metadata to the ordinary pair.
+  // Signals and older hand-written pairs continue to use their own accessor.
+  const target = Array.isArray(binding) && (binding as [...typeof binding, (() => Target)?])[2]
+  // An older accessor pair has no receiver metadata. Its existing binding
+  // effect also observes a record switch when the new text is identical.
+  const opaque = !target && Array.isArray(binding)
+  let observed = false
+  let rebound = false
+  const revision = queryRevision.get(binding)
+  let owner = composing && target ? untrack(target) : undefined
+  let generation = composing && revision ? untrack(revision) : undefined
   let interrupted: Interrupted | undefined
   function restore() {
     node.value = read(binding) as string
@@ -41,8 +57,53 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     if (read(binding) !== node.value) write(binding, node.value)
     notify(node)
   }
+  function start(mode: 'implicit' | 'explicit') {
+    interrupted = undefined
+    composing = mode
+    if (opaque) {
+      // Preserve the keyboard's first implicit input while earlier work drains.
+      flushSync()
+      if (!composing || !edits.has(node)) return
+    }
+    rebound = false
+    owner = target ? untrack(target) : undefined
+    generation = revision ? untrack(revision) : undefined
+    notify(node)
+  }
+  function finish() {
+    if (opaque && composing) {
+      // A second record can be selected and committed in the same task.
+      flushSync()
+      if (!composing || !edits.has(node)) return
+    }
+    // A compositionend listener can switch records before the keyboard's
+    // trailing input. The next implicit composition starts a fresh session.
+    if (composing) interrupted = { echo: node.value }
+    const captured = owner
+    owner = undefined
+    composing = undefined
+    const next = captured && target ? untrack(target) : undefined
+    if (
+      rebound ||
+      (captured &&
+        next &&
+        (next[0] !== captured[0] || property(next[1]) !== property(captured[1]))) ||
+      (revision && generation !== untrack(revision))
+    ) {
+      restore()
+      notify(node)
+      return
+    }
+    if (next) {
+      // Assign to the checked receiver even if the source uses a getter.
+      const [record, key] = next
+      if (record[key] !== node.value) record[key] = node.value
+      notify(node)
+    } else commit()
+  }
   function reset() {
     if (composing) interrupted = {}
+    owner = undefined
     composing = undefined
     trackDraft(node)
     restore()
@@ -57,40 +118,41 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   })
   if (composing) trackDraft(node)
   onCleanup(() => forgetEdit(node))
-  listen(node, 'compositionstart', () => {
-    interrupted = undefined
-    composing = 'explicit'
-    notify(node)
-  })
+  listen(node, 'compositionstart', () => start('explicit'))
   listen(node, 'compositionend', () => {
     if (interrupted) {
       interrupted.echo = node.value
       restore()
       return
     }
-    composing = undefined
-    commit()
+    finish()
   })
   listen(node, 'focus', () => {
     // Keep a late compositionend valid through blur, up to the next focus.
     if (!composing) return
+    owner = undefined
     composing = undefined
     restore()
     notify(node)
   })
   listen(node, 'input', (event) => {
-    if (interrupted && discardEcho(interrupted, node, event as InputEvent)) return restore()
+    if (interrupted && discardEcho(interrupted, node, event as InputEvent)) {
+      if (!(event as InputEvent).isComposing) interrupted = undefined
+      return restore()
+    }
     interrupted = undefined
     if ((event as InputEvent).isComposing) {
-      composing ??= 'implicit'
-      notify(node)
+      if (!composing) start('implicit')
+      else notify(node)
       return
     }
-    if (composing === 'implicit') composing = undefined
-    if (!composing) commit()
+    if (composing === 'implicit') finish()
+    else if (!composing) commit()
   })
   effect(() => {
     const value = read(binding)
+    if (opaque && observed && composing) rebound = true
+    observed = true
     if (typeof value !== 'string') throw new TypeError('BingoX: bind:committed expects a string')
     if (!composing && node.value !== value) node.value = value
   })
@@ -239,10 +301,8 @@ type TextInput = HTMLInputElement | HTMLTextAreaElement
 // A reset can race with the keyboard's last compositionend and its input echo.
 type Interrupted = { echo?: string }
 function discardEcho(interrupted: Interrupted, node: TextInput, event: InputEvent) {
-  if (event.isComposing) return true
-  const echo = interrupted.echo
-  interrupted.echo = undefined
-  return node.value === echo
+  if (event.isComposing) return interrupted.echo === undefined
+  return event.inputType === 'insertFromComposition' || node.value === interrupted.echo
 }
 
 // Keep draft ownership on the control. Form association may change while a
@@ -275,9 +335,9 @@ function forgetEdit(node: TextInput) {
 }
 
 const changes = new WeakMap<HTMLFormElement, (name?: string) => void>()
-// A form-associated control can live outside its form and can change its
-// owner. Share one pair of capture listeners per document across editors.
-const documents = new WeakMap<Document, number>()
+// Association is scoped to a tree. A shadow root does not share the document's
+// IDs, mutation records or event targets.
+type FormRoot = Document | DocumentFragment
 
 function fieldEdit(event: Event) {
   const control = event.target as HTMLInputElement
@@ -287,31 +347,11 @@ function fieldEdit(event: Event) {
   if (!change) return
   if (
     event.currentTarget === owner ||
-    (event.currentTarget === control.ownerDocument &&
+    (event.currentTarget === window.Node.prototype.getRootNode.call(control) &&
       !window.Node.prototype.contains.call(owner, control))
   ) {
     change(control.name)
   }
-}
-
-function watchEdits(node: HTMLFormElement, doc: Document) {
-  listen(node, 'input', fieldEdit)
-  listen(node, 'change', fieldEdit)
-  const count = documents.get(doc) ?? 0
-  if (!count) {
-    doc.addEventListener('input', fieldEdit, true)
-    doc.addEventListener('change', fieldEdit, true)
-  }
-  documents.set(doc, count + 1)
-  onCleanup(() => {
-    const remaining = documents.get(doc)! - 1
-    if (remaining) documents.set(doc, remaining)
-    else {
-      documents.delete(doc)
-      doc.removeEventListener('input', fieldEdit, true)
-      doc.removeEventListener('change', fieldEdit, true)
-    }
-  })
 }
 
 // Named controls can shadow form.elements, form.noValidate and even
@@ -450,7 +490,7 @@ const constraints = [
 ]
 const membership = new WeakMap<HTMLFormElement, () => boolean>()
 const fieldsSelector = 'input,select,textarea,option'
-const externalSelector = 'input[form],select[form],textarea[form],form[id]'
+const externalSelector = ':is(input[form],select[form],textarea[form],form)'
 
 function changedAttribute(record: MutationRecord) {
   return attribute(record.target as Element, record.attributeName!) !== record.oldValue
@@ -495,19 +535,24 @@ function affectsFields(record: MutationRecord) {
   return false
 }
 
-// Only named forms can own external controls. Share one observer per document
-// and inspect changed subtrees rather than querying every form after an edit.
-const associations = new WeakMap<Document, { count: number; observer: MutationObserver }>()
-function observeOwners(doc: Document) {
+// A fieldset can disable a nested form's controls even when the form has no
+// ID. Share one observer per root and inspect only the affected subtrees.
+const associations = new WeakMap<FormRoot, { count: number; observer: MutationObserver }>()
+function observeOwners(root: FormRoot) {
+  root.addEventListener('input', fieldEdit, true)
+  root.addEventListener('change', fieldEdit, true)
   const observer = new window.MutationObserver((records) => {
     const updates = new Set<() => boolean>()
-    function add(id: string | null) {
-      const form = id && doc.getElementById(id)
+    function include(form: Element | null) {
       const update = form && membership.get(form as HTMLFormElement)
       if (update) updates.add(update)
     }
+    function add(id: string | null) {
+      if (id) include(root.getElementById(id))
+    }
     function inspect(element: Element) {
-      add(attribute(element, element.localName === 'form' ? 'id' : 'form'))
+      if (element.localName === 'form') include(element)
+      else add(attribute(element, 'form'))
     }
     for (const record of records) {
       const option = optionParent(record)
@@ -542,7 +587,7 @@ function observeOwners(doc: Document) {
     for (const update of updates) if (update()) changed = true
     if (changed) flushSync()
   })
-  observer.observe(doc, {
+  observer.observe(root, {
     childList: true,
     subtree: true,
     characterData: true,
@@ -558,18 +603,31 @@ function watchFields(
   refresh: () => void,
   version: () => number,
 ) {
-  let named = false
-  function register(next: boolean) {
-    if (next === named) return
-    named = next
-    const entry = associations.get(doc) ?? observeOwners(doc)
-    if (named) {
-      entry.count++
-      associations.set(doc, entry)
-    } else if (!--entry.count) {
+  let root: FormRoot | undefined
+  function unregister() {
+    if (!root) return
+    const entry = associations.get(root)!
+    if (!--entry.count) {
       entry.observer.disconnect()
-      associations.delete(doc)
+      root.removeEventListener('input', fieldEdit, true)
+      root.removeEventListener('change', fieldEdit, true)
+      associations.delete(root)
     }
+  }
+  function register() {
+    const tree = window.Node.prototype.getRootNode.call(node)
+    const next =
+      tree.nodeType === window.Node.DOCUMENT_FRAGMENT_NODE ||
+      tree.nodeType === window.Node.DOCUMENT_NODE
+        ? (tree as FormRoot)
+        : doc
+    if (next === root) return false
+    unregister()
+    const entry = associations.get(next) ?? observeOwners(next)
+    entry.count++
+    associations.set(next, entry)
+    root = next
+    return true
   }
   // A validity reader may itself render an input. Only invalidate again
   // when the observable state of the controls actually changes. Keep no
@@ -577,6 +635,7 @@ function watchFields(
   let last: string | undefined
   let seen = -1
   function update() {
+    register()
     const affected = []
     for (const field of controlsOf(node)) {
       const edit = edits.get(field)
@@ -600,9 +659,14 @@ function watchFields(
     return true
   }
   membership.set(node, update)
-  register(!!attribute(node, 'id'))
+  register()
+  // JSX refs can run before insertion. Bind the final shadow root once the
+  // host has mounted, unless cleanup has already released this attachment.
+  if (root === doc)
+    queueMicrotask(() => {
+      if (membership.get(node) === update && register() && update()) flushSync()
+    })
   const observer = new window.MutationObserver((records) => {
-    register(!!attribute(node, 'id'))
     if (records.some(affectsFields) && update()) flushSync()
   })
   observer.observe(node, {
@@ -615,7 +679,7 @@ function watchFields(
   onCleanup(() => {
     observer.disconnect()
     membership.delete(node)
-    register(false)
+    unregister()
   })
 }
 
@@ -677,11 +741,10 @@ export function smartInput(
 ): Props {
   const { ['bind:' + name]: source, debounce, currency, ...ordinary } = props
   const revision = queryRevision.get(source as object)
-  type Target = [Record<PropertyKey, unknown>, PropertyKey]
   function current() {
     if (typeof source === 'function') {
       const [record, key] = source() as Target
-      return { record, key, value: record[key] }
+      return { record, key: property(key), value: record[key] }
     }
     return {
       record: undefined,
@@ -805,7 +868,7 @@ export function smartInput(
     }
     function input(immediate = false) {
       cancel()
-      if (sync()) return
+      if (sync()) return false
       const text = node.value
       let value: unknown
       try {
@@ -816,6 +879,7 @@ export function smartInput(
       // Parsing can dispose the editor. Otherwise validate now so native
       // form submission sees invalid drafts even during the debounce delay.
       if (!disposed) accept(text, value, immediate)
+      return true
     }
     function accept(text: string, value: unknown, immediate: boolean) {
       if (!valid(value)) {
@@ -859,7 +923,8 @@ export function smartInput(
       }
       if (!composing) return
       composing = undefined
-      input(blurred)
+      const text = node.value
+      if (!input(blurred)) interrupted = { echo: text }
       if (blurred && !node.validity.customError) display(current().value)
       blurred = false
       echo = node.value
@@ -867,8 +932,10 @@ export function smartInput(
     listen(node, 'compositionstart', () => start('explicit'))
     listen(node, 'compositionend', finish)
     listen(node, 'input', (event) => {
-      if (interrupted && discardEcho(interrupted, node, event as InputEvent))
+      if (interrupted && discardEcho(interrupted, node, event as InputEvent)) {
+        if (!(event as InputEvent).isComposing) interrupted = undefined
         return display(current().value)
+      }
       interrupted = undefined
       // Hydration may have missed the start of a composition session.
       if ((event as InputEvent).isComposing) {
@@ -1102,7 +1169,8 @@ export function createForm<
         window.Node.prototype,
         'ownerDocument',
       )!.get!.call(node) as Document
-      watchEdits(node, doc)
+      listen(node, 'input', fieldEdit)
+      listen(node, 'change', fieldEdit)
       // Native validity is stored on the DOM. The model subscription schedules
       // readers behind ordinary value bindings, even for a preceding button.
       effect(() => {
@@ -1177,7 +1245,7 @@ export function createForm<
   return state
 }
 
-// Only debounced URL controls need to distinguish two records with the same value.
+// Delayed and composing URL controls must distinguish records with the same value.
 // Do not add routing metadata to ordinary signals or their public interface.
 const queryRevision = new WeakMap<object, () => number>()
 

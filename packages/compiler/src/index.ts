@@ -661,20 +661,23 @@ function plugin({
                 props.push(t.objectProperty(t.stringLiteral(key), expr.object))
                 continue
               }
-              // Smart controls can commit after the originating event. Pass
-              // the receiver and key together so a draft cannot change owners.
-              if (smart && !t.isSuper(expr.object) && !t.isPrivateName(expr.property)) {
+              // Capture the receiver and key together for delayed writes and
+              // IME sessions. Keep the getter/setter pair for hydration.
+              let target: t.Expression | undefined
+              if (
+                (smart || (key === 'bind:committed' && !server)) &&
+                !t.isSuper(expr.object) &&
+                !t.isPrivateName(expr.property)
+              ) {
                 const property =
                   !expr.computed && t.isIdentifier(expr.property)
                     ? t.stringLiteral(expr.property.name)
                     : expr.property
-                props.push(
-                  t.objectProperty(
-                    t.stringLiteral(key),
-                    lazy(t.arrayExpression([expr.object, property])),
-                  ),
-                )
-                continue
+                target = lazy(t.arrayExpression([t.cloneNode(expr.object), t.cloneNode(property)]))
+                if (smart) {
+                  props.push(t.objectProperty(t.stringLiteral(key), target))
+                  continue
+                }
               }
               const input = path.scope.generateUidIdentifier('input')
               value = t.arrayExpression([
@@ -683,6 +686,7 @@ function plugin({
                   [input],
                   t.assignmentExpression('=', t.cloneNode(expr), input),
                 ),
+                ...(target ? [target] : []),
               ])
             } else {
               value = !attr.value || t.isStringLiteral(attr.value) ? expr : lazy(expr)

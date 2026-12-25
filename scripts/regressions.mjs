@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { compile } from '@bingox/compiler'
 import { build } from 'esbuild'
 import { chromium, firefox, webkit } from 'playwright'
+import { checkOwnership } from './check-ownership.mjs'
 import { launchPinned } from './pinned-browsers.mjs'
 
 const source = `
@@ -271,6 +272,8 @@ for (const engine of [chromium, firefox, webkit]) {
       defaults: ['Aone', 'Btwo'],
       empty: true,
     })
+    await checkOwnership(browser)
+    console.log(engine.name(), 'composition, form validity, SSR handoff and stream replacement OK')
     console.log(
       engine.name(),
       'reactivity, context, selection, dynamic JSX, boundary retry, root disposal and list focus OK',

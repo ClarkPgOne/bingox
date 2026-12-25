@@ -1,0 +1,262 @@
+// Run the ownership checks against compiled JSX in a fresh browser context.
+// Synthetic composition events cover ordering only. Keep real keyboard checks separate.
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+import { compile } from '@bingox/compiler'
+
+const source = `
+import { mount, nextTick, signal, createRoot, onCleanup, effect, flushSync } from 'bingox'
+import { createForm } from 'bingox/forms'
+import { createRouter, route } from '@bingox/router'
+import { hydrateStream } from 'bingox/hydrate'
+
+function Editor() {
+  const first={name:'equal'}, second={name:'equal'}
+  const row=signal(first)
+  window.editor={first,second,row}
+  return <div>
+    <input id="committed" bind:committed={row.value.name} />
+    <input id="delayed" bind:value={row.value.name} debounce={30} />
+  </div>
+}
+window.startEditor=()=>mount(Editor,'#app')
+window.testApi={nextTick,createRoot,createForm,effect,createRouter,route,hydrateStream,signal,onCleanup,flushSync}
+`
+const compiled = compile(source, {}).code
+const js = (
+  await build({
+    stdin: { contents: compiled, resolveDir: process.cwd() },
+    bundle: true,
+    write: false,
+    minify: true,
+    format: 'iife',
+    target: 'es2022',
+  })
+).outputFiles[0].text
+export async function checkOwnership(browser) {
+  const ctx = await browser.newContext()
+  try {
+    await ctx.route('**/*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: '<!doctype html><main id="app"></main>',
+      }),
+    )
+    const page = await ctx.newPage()
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.goto('https://example.test/home')
+    await page.addScriptTag({ content: js })
+
+    for (const kind of ['committed', 'delayed'])
+      for (const swap of [false, true]) {
+        const edit = await page.evaluate(
+          async ([kind, swap]) => {
+            const dispose = window.startEditor()
+            const { first, second, row } = window.editor
+            const f = document.querySelector('#' + kind)
+            const event = (name, options) =>
+              f.dispatchEvent(new CompositionEvent(name, { bubbles: true, ...options }))
+            f.focus()
+            event('compositionstart')
+            f.value = 'from A'
+            f.dispatchEvent(
+              new InputEvent('input', { isComposing: true, bubbles: true, data: 'from A' }),
+            )
+            if (swap) row.value = second
+            await window.testApi.nextTick()
+            event('compositionend', { data: 'from A' })
+            await new Promise((r) => setTimeout(r, 60))
+            const ended = [first.name, second.name]
+            f.value = 'from A'
+            const finalInput = new InputEvent('input', {
+              inputType: 'insertFromComposition',
+              data: 'from A',
+              bubbles: true,
+            })
+            f.dispatchEvent(finalInput)
+            await new Promise((r) => setTimeout(r, 60))
+            const result = {
+              kind,
+              swap,
+              ended,
+              afterEcho: [first.name, second.name],
+              inputType: finalInput.inputType,
+            }
+            dispose()
+            return result
+          },
+          [kind, swap],
+        )
+        const expected = swap ? ['equal', 'equal'] : ['from A', 'equal']
+        assert.deepEqual(edit.ended, expected, kind + ' composition')
+        assert.deepEqual(edit.afterEcho, expected, kind + ' trailing input')
+      }
+    // Some constructors drop unknown inputType values. Exercise the explicitly
+    // marked conversion separately from the native constructor path above.
+    const converted = await page.evaluate(async () => {
+      const dispose = window.startEditor()
+      try {
+        const { first, second, row } = window.editor
+        const input = document.querySelector('#committed')
+        input.dispatchEvent(new CompositionEvent('compositionstart'))
+        input.value = 'kan'
+        row.value = second
+        input.dispatchEvent(new CompositionEvent('compositionend'))
+        input.value = '\u6f22'
+        const echo = new InputEvent('input')
+        Object.defineProperty(echo, 'inputType', { value: 'insertFromComposition' })
+        input.dispatchEvent(echo)
+        const restored = input.value
+        input.value = 'fresh'
+        input.dispatchEvent(new InputEvent('input', { isComposing: true }))
+        input.dispatchEvent(new InputEvent('input'))
+        await window.testApi.nextTick()
+        return [restored, first.name, second.name]
+      } finally {
+        dispose()
+      }
+    })
+    assert.deepEqual(converted, ['equal', 'equal', 'fresh'])
+    for (const kind of ['fieldset', 'shadow', 'external']) {
+      const validity = await page.evaluate(async (kind) => {
+        const { createForm, createRoot, effect } = window.testApi
+        const host = document.createElement('div')
+        document.body.append(host)
+        const root = kind === 'shadow' ? host.attachShadow({ mode: 'open' }) : host
+        root.innerHTML =
+          kind === 'fieldset'
+            ? '<fieldset><form><input required name="x"></form></fieldset>'
+            : '<form id="a"></form><input name="x" form="a">'
+        const input = root.querySelector('input'),
+          form = root.querySelector('form')
+        const s = createForm(
+          () => ({ x: '' }),
+          () => {},
+        )
+        let shown
+        const stop = createRoot((dispose) => {
+          s.ref(form)
+          effect(() => {
+            shown = s.valid
+          })
+          return dispose
+        })
+        const frame = () => new Promise((r) => requestAnimationFrame(r))
+        await frame()
+        const before = [shown, s.valid]
+        if (kind === 'fieldset') root.querySelector('fieldset').disabled = true
+        else input.required = true
+        await frame()
+        await frame()
+        const res = {
+          kind,
+          owned: input.form === form,
+          before,
+          after: [shown, s.valid],
+          native: form.checkValidity(),
+        }
+        stop()
+        host.remove()
+        return res
+      }, kind)
+      const wasValid = kind !== 'fieldset'
+      assert.deepEqual(validity, {
+        kind,
+        owned: true,
+        before: [wasValid, wasValid],
+        after: [!wasValid, !wasValid],
+        native: !wasValid,
+      })
+    }
+    const handoff = await page.evaluate(async () => {
+      const { createRouter, route, createRoot } = window.testApi
+      let account = 'A',
+        calls = 0,
+        stop
+      const Home = () => null
+      history.replaceState(null, '', '/account')
+      const router = createRoot((dispose) => {
+        stop = dispose
+        return createRouter(
+          {
+            '/account': route(Home, () => {
+              calls++
+              return account
+            }),
+            '/home': Home,
+          },
+          {
+            mode: 'history',
+            beforeEach: (to) => to.path !== '/account' || account === 'B',
+            loaderData: { version: 1, url: '/account', layouts: [], data: 'A' },
+          },
+        )
+      })
+      const initial = await router.ready
+      await router.navigate('/home')
+      account = 'B'
+      history.replaceState(null, '', '/account')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      const accepted = await router.ready
+      const result = { initial, accepted, account, calls, shown: router.data }
+      stop()
+      return result
+    })
+    assert.deepEqual(handoff, {
+      initial: false,
+      accepted: true,
+      account: 'B',
+      calls: 1,
+      shown: 'B',
+    })
+    for (const kind of ['host', 'pair', 'attribute']) {
+      const stream = await page.evaluate(async (kind) => {
+        const { hydrateStream, signal, onCleanup, flushSync } = window.testApi
+        const root = document.querySelector('main')
+        const markup = '<div data-bingox-boundary="a">value</div><!--bx:ready-->'
+        root.innerHTML = markup
+        let mounts = 0,
+          cleanups = 0
+        const x = signal('value')
+        const stream = hydrateStream(root, {
+          a: () => {
+            mounts++
+            onCleanup(() => cleanups++)
+            return () => String(x.value)
+          },
+        })
+        const old = root.firstElementChild
+        if (kind === 'host') old.replaceWith(old.cloneNode(true))
+        if (kind === 'pair') root.innerHTML = markup
+        if (kind === 'attribute') old.setAttribute('data-bingox-boundary', 'b')
+        await new Promise((r) => requestAnimationFrame(r))
+        x.value = 'updated'
+        flushSync()
+        const result = {
+          kind,
+          mounts,
+          cleanups,
+          text: root.textContent,
+          retry: stream.retry('a'),
+          finish: stream.finish(),
+        }
+        stream.dispose()
+        root.replaceChildren()
+        return result
+      }, kind)
+      const removed = kind === 'attribute'
+      assert.equal(stream.cleanups, 1)
+      assert.equal(stream.mounts, removed ? 1 : 2)
+      if (removed) assert.notEqual(stream.text, 'updated')
+      else {
+        assert.equal(stream.text, 'updated')
+        assert.deepEqual(stream.finish, [])
+      }
+    }
+    assert.deepEqual(errors, [])
+  } finally {
+    await ctx.close()
+  }
+}

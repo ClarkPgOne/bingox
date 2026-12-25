@@ -48,7 +48,9 @@ The server marks matching options as selected. Hydration adopts an edited select
 
 Use `bind:committed` with a string and a textarea or a plain text input. Supported literal input types are `text`, `search`, `tel`, `url`, `email` and `password`. Do not serialize credentials into server HTML.
 
-Outside a composition session, ordinary input events update the model immediately. From `compositionstart` through `compositionend`, the browser owns the visible draft. Model changes during this period leave it in place. When composition ends, the control's current value wins. A final input event with the same text does not write twice. An explicit `onInput` handler still receives intermediate events. Read the model for committed text. Hydration preserves edits made to a matching control before activation. If a keyboard closes without sending `compositionend`, refocusing restores the last model value so the next edit can commit. A late end event before refocus still commits the text.
+Outside a composition session, ordinary input events update the model immediately. From `compositionstart` through `compositionend`, the browser owns the visible draft. Model changes during this period leave it in place. When composition ends on the same field, the control's current value wins. A final input event with the same text does not write twice. An explicit `onInput` handler still receives intermediate events. Read the model for committed text. Hydration preserves edits made to a matching control before activation. If a keyboard closes without sending `compositionend`, refocusing restores the last model value so the next edit can commit. A late end event before refocus still commits the text.
+
+In the 1.8 development build, a compiled binding such as `bind:committed={row.value.name}` checks the record and property key when composition ends. If either changed, the input restores the current field and ignores the old text's trailing input event. This applies even when both records started with identical text. A composing query parameter also follows its original route. Older getter/setter pairs lack receiver metadata, so a change to their reactive dependencies cancels a pending composition even if the text is unchanged. If a custom getter hides a switch in nonreactive state, key the editor by record ID so the old control unmounts.
 
 For a deferred editor, [start the island observer](./server.md#replay-interactions-while-loading) before users can edit. An unfinished composition can then continue across hydration. A standalone `hydrate()` call cannot distinguish an ordinary early edit from a composition whose events it missed.
 
@@ -112,7 +114,7 @@ Change the limit to 5 and press Enter immediately. The pending limit commits bef
 
 By default the initial baseline comes from the first reader call. If the model may already contain a restored draft, pass the accepted record as the third argument to `createForm`. See [save or discard a draft](interactive-state.md#save-or-discard-a-draft) for that pattern.
 
-Changing a bound value through the model updates rendered validity and errors even without a user input event. The form also observes changes to native constraints such as `required` and `pattern` on its descendants.
+Changing a bound value through the model updates rendered validity and errors even without a user input event. The form also observes changes to native constraints such as `required` and `pattern` on its descendants. A disabled outer fieldset can affect even a form without an ID. Controls linked by `form` must share the form’s document tree or shadow root. Reassigning a linked field refreshes both affected forms after mutation delivery.
 
 ### Submit dependent fields
 
@@ -139,7 +141,7 @@ A line keeps the same ID when its label, product code or position changes. The e
 
 In the 1.8 development editor, changing the order while product checks are in flight releases the pending submission. Submit again to check the new order. Unchanged rows share their pending requests. An active POST continues even if the user edits a line. Its receipt acknowledges only the submitted values.
 
-The editor indexes accepted codes by stable line ID. A late event from a deleted draft line cannot target a newly added line with the same ID. A rejected code stays invalid across blur and repeated input for the same text. Changing the code, retrying a failed lookup or resetting the line clears its custom error. When a POST accepts a code, a redundant lookup for that same code can no longer override the accepted result.
+The editor indexes accepted codes by stable line ID. A late event from a deleted draft line cannot target a newly added line with the same ID. A rejected code stays invalid across blur, repeated input and canceled composition that leaves the text unchanged. Changing the code, retrying a failed lookup or resetting the line clears its custom error. When a POST accepts a code, a redundant lookup for that same code can no longer override the accepted result.
 
 ## Measure form updates
 

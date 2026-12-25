@@ -27,7 +27,7 @@ export interface RememberOptions extends DraftIdentity {
 type Snapshot = { data: string; expires: number }
 interface DraftField {
   read(): string | undefined
-  accept(data: string): void
+  accept(data: string, now: string | undefined): void
   discard(): void
 }
 
@@ -306,9 +306,8 @@ function restore<T>(
   if (scope) {
     const field: DraftField = {
       read: () => serialize(cell.value),
-      accept(data) {
+      accept(data, now) {
         baseline = data
-        const now = field.read()
         if (now === data) {
           last = now
           slot.clear()
@@ -406,7 +405,7 @@ export function useDraft<T>(form?: {
       if (!active) return () => false
       scope.pending?.cancel?.()
       const save: PendingSave = {}
-      const values = new Map<DraftField, string | undefined>()
+      const values = new Map<DraftField, { sent?: string; live?: string }>()
       let snapshot: T | undefined
       const current = () => !form || formTickets.get(form)?.(snapshot as object) !== false
       const revoke = () => {
@@ -420,9 +419,20 @@ export function useDraft<T>(form?: {
       }
       owned = scope.pending = save
       save.cancel = cancel
+      // A getter may reset the attached form before it issues a snapshot ticket.
+      if (form && formTickets.has(form)) {
+        let callbacks = formSaves.get(form)
+        if (!callbacks) formSaves.set(form, (callbacks = new Set()))
+        callbacks.add(revoke)
+      }
       try {
         snapshot = untrack(() => {
-          for (const field of scope.fields) values.set(field, field.read())
+          // Register the entire snapshot before the first getter can unmount a field.
+          for (const field of scope.fields) values.set(field, {})
+          for (const [field, value] of values) {
+            value.sent = field.read()
+            if (scope.pending !== save) return
+          }
           return form?.snapshot()
         })
       } catch (error) {
@@ -437,20 +447,27 @@ export function useDraft<T>(form?: {
         save.cancel?.()
         return receipt(save)
       }
-      if (form && formTickets.has(form)) {
-        let callbacks = formSaves.get(form)
-        if (!callbacks) formSaves.set(form, (callbacks = new Set()))
-        callbacks.add(revoke)
-      }
       save.accept = () => {
-        cancel()
-        if (!current()) return false
-        for (const field of scope.fields) {
-          const data = values.get(field)
-          if (data !== undefined) untrack(() => field.accept(data))
+        // A serializer can accept another save, reset the form or unmount a
+        // field. Keep cancellation live until every read has finished, and
+        // never publish a partial baseline from an obsolete receipt.
+        save.accept = undefined
+        try {
+          if (!current()) return false
+          for (const [field, value] of values) {
+            if (value.sent !== undefined) value.live = untrack(field.read)
+            if (scope.pending !== save) return false
+          }
+          if (!current()) return false
+          cancel()
+          for (const [field, { sent, live }] of values) {
+            if (sent !== undefined) untrack(() => field.accept(sent, live))
+          }
+          form?.markSaved(snapshot as T)
+          return true
+        } finally {
+          save.cancel?.()
         }
-        form?.markSaved(snapshot as T)
-        return true
       }
       return receipt(save)
     },

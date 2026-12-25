@@ -135,7 +135,7 @@ function render(child: unknown): Body {
   }
   if (child instanceof DeferredSection) {
     return new PendingBody(async (request) => {
-      const view = await waitFor(request.signal, () => child.resolve(request.signal))
+      const view = await child.resolve(request.signal)
       return renderSection(view, request)
     })
   }
@@ -297,7 +297,9 @@ export function defer<T>(
 ): DeferredSection {
   const frame = scopeContext()
   return new DeferredSection(async (signal) => {
-    const data = await load(signal)
+    // Stop waiting inside the deferred closure. Racing only its caller would
+    // leave the view and captured scope attached to a stalled producer.
+    const data = await waitFor(signal, () => load(signal))
     // Wait outside the reactive scope. The synchronous view runs only after
     // the stream checks cancellation and establishes this request's key mode.
     return () => {
@@ -320,13 +322,29 @@ function waitFor<T>(signal: AbortSignal | undefined, start: () => T | PromiseLik
   }).finally(() => signal.removeEventListener('abort', cancel))
 }
 
+// AsyncGenerator.return() queues behind an outstanding next(). A pipe needs
+// to interrupt that pull as well, without changing standalone loader signals.
+type StreamRequest = { signal?: AbortSignal }
+const renderers = new WeakMap<AsyncIterator<string>, StreamRequest>()
+
 /** Yield one escaped snapshot per pull, resolving deferred sections in order. */
-export async function* renderToStream(
+export function renderToStream(
   views: Iterable<StreamSection> | AsyncIterable<StreamSection>,
   signal?: AbortSignal,
   options?: RenderOptions,
 ): AsyncGenerator<string, void, void> {
-  signal?.throwIfAborted()
+  const request = { signal }
+  const iterator = renderSections(views, request, options)
+  renderers.set(iterator, request)
+  return iterator
+}
+
+async function* renderSections(
+  views: Iterable<StreamSection> | AsyncIterable<StreamSection>,
+  request: StreamRequest,
+  options?: RenderOptions,
+): AsyncGenerator<string, void, void> {
+  request.signal?.throwIfAborted()
   const source =
     Symbol.asyncIterator in views ? views[Symbol.asyncIterator]() : views[Symbol.iterator]()
   let boundaries: Set<string> | undefined
@@ -334,6 +352,7 @@ export async function* renderToStream(
   let failed = false
   try {
     while (true) {
+      const { signal } = request
       let boundary: { id: string; fallback?: View } | undefined
       let reported: 'render' | 'cleanup' | 'mismatch' | undefined
       const onError: RenderErrorHandler = (context) => {
@@ -362,9 +381,9 @@ export async function* renderToStream(
         const view =
           typeof section === 'function'
             ? section
-            : await waitFor(signal, () =>
-                section instanceof DeferredSection ? section.resolve(signal) : section,
-              )
+            : section instanceof DeferredSection
+              ? await section.resolve(signal)
+              : await waitFor(signal, () => section)
         signal?.throwIfAborted()
         if (typeof view !== 'function')
           throw new TypeError('BingoX: a stream section must resolve to a synchronous view')
@@ -406,6 +425,7 @@ export async function* renderToStream(
     throw error
   } finally {
     if (!done) {
+      const { signal } = request
       // An async generator queues return() behind its pending next(). Never
       // delay or replace the abort reason while waiting for it to unwind.
       if (signal?.aborted)
@@ -462,16 +482,24 @@ export async function pipeToWritable(
       () => {
         if (iterator) {
           sinkError = new TypeError('BingoX: the destination is already closed')
-          failure.abort()
+          failure.abort(sinkError)
         }
       },
       (error) => {
-        sinkError = error
-        failure.abort()
+        if (iterator) {
+          sinkError = error
+          failure.abort(error)
+        }
       },
     )
     signal.throwIfAborted()
     iterator = source[Symbol.asyncIterator]()
+    const renderer = renderers.get(iterator)
+    if (renderer)
+      renderer.signal =
+        renderer.signal && renderer.signal !== request
+          ? AbortSignal.any([renderer.signal, signal])
+          : signal
     while (true) {
       // An adapter may have filled the queue before handing us the writer.
       await waitFor(signal, () => writer!.ready)

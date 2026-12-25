@@ -23,7 +23,7 @@ The preload hook is explicit and side-effect aware. It does not run the route da
 
 ### Cancel a preload in 1.8 development
 
-Pass a signal to `preload` or `prefetch` when a view owns the request. Cancelling a caller resolves its promise to `false`. Other callers still waiting for the same URL share the work. Cancelling the last caller or disposing the router aborts the signal supplied to the hooks. A dynamic import can still finish, but its late completion cannot mark a retry as loaded.
+You can pass either method directly to `urls.map(router.preload)` or `urls.map(router.prefetch)`. To cancel the batch with a signal, use `urls.map(url => router.preload(url, signal))`. Cancelling a caller resolves its promise to `false`. Other callers still waiting for the same URL share the work. Cancelling the last caller or disposing the router aborts the signal supplied to the hooks. A dynamic import can still finish, but its late completion cannot mark a retry as loaded.
 
 ```ts
 const interest = new AbortController()
@@ -217,7 +217,7 @@ const html = loaderPayloadScript(payload)
 const router = createRouter(routes, { loaderData: readLoaderPayload(document) })
 ```
 
-A mismatched or absent payload falls back to the normal client loaders. A disposed or superseded loader remains cancelable. Keep the payload request-scoped and exclude secrets or user data that the browser should not receive.
+Only the initial navigation attempt can consume the payload. If a guard refuses or redirects the visit, a newer navigation supersedes it, or the initial navigation fails, the router discards the payload. Later visits run the normal client loaders even if the URL matches. A mismatched or absent payload also falls back to the client loaders. A disposed or superseded loader remains cancelable. Keep the payload request-scoped and exclude secrets or user data that the browser should not receive.
 
 ## Cache route data
 
@@ -275,7 +275,7 @@ Call `invalidate` after a mutation and `clear` when a deployment or tenant bound
 
 ### Shared cache reads in 1.8 development
 
-Pass `{ signal }` to `cache.get` or `cache.revalidate` to cancel one read. The read rejects with the signal's reason. A superseded router navigation resolves to `false`. The built-in cache gives the loader a shared signal and aborts it only when the last waiting reader cancels and no background refresh is needed. Readers that omit a signal keep the request alive. A failed forced refresh preserves the original fresh lifetime.
+Pass `{ signal }` to `cache.get` or `cache.revalidate` to cancel one read. The read rejects with the signal's reason. A superseded router navigation resolves to `false`. The built-in cache gives the loader a shared signal and aborts it only when the last waiting reader cancels and no background refresh is needed. Readers that omit a signal keep the request alive. A failed forced refresh preserves the original fresh lifetime. Invalidation, eviction and clearing the cache cancel an obsolete background refresh as soon as no foreground readers remain. An active reader can still receive the result, but it cannot repopulate a removed entry.
 
 After a successful mutation, invalidate the affected keys before refreshing the accepted URL. This reruns guards and loaders. The current layout and page receive new data without remounting controls or changing the query object.
 
@@ -306,7 +306,7 @@ The optional `beforeEach(to, from, signal)` guard runs on the initial route, pro
 - Return `false` to cancel. A programmatic cancellation leaves history unchanged and `navigate` returns `false`. For a browser-initiated change with a previously active page the router replaces the destination entry with the previous URL. This can leave adjacent history entries with the same URL.
 - Return another application URL to redirect. Only the final destination is written. A repeated destination or more than 16 guard evaluations raises an error.
 
-Synchronous decisions keep the boolean return value of `router.navigate`. Once a guard in the chain returns a promise, the call returns a promise of that boolean. Use `await router.navigate(url)` for either kind. Return a redirect instead of calling `navigate` from a guard.
+Synchronous guards and loaders keep the boolean return value of `router.navigate`. Asynchronous guards or loaders and cache reads (even fresh hits) return a promise of that boolean. Use `await router.navigate(url)` for either kind. TypeScript checks the whole inferred tree because guards can redirect. Prefer `satisfies RouteTree` over an explicit `RouteTree` annotation, which erases individual loader types and retains the legacy synchronous signature when no asynchronous guard or cache is supplied. Return a redirect instead of calling `navigate` from a guard.
 
 ```tsx
 function GuardedApp() {

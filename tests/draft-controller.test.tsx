@@ -659,3 +659,156 @@ it('recovers the later local edit when a save first encounters a peer during ack
   restored.stop()
   expect(localStorage.getItem(key)).toBe(peer)
 })
+
+it.each(['capture', 'acknowledgement'] as const)(
+  'revokes the whole save when a field unmounts during %s',
+  (phase) => {
+    let draft!: DraftController
+    const name = signal('baseline')
+    let remove: (() => void) | undefined
+    let disposeField!: () => void
+    const markSaved = vi.fn()
+    function Editor() {
+      draft = useDraft({ snapshot: () => ({}), markSaved, reset() {} })
+      remember.cell(name, 'name')
+      disposeField = createRoot((dispose) => {
+        remember.cell(
+          signal({
+            get label() {
+              const stop = remove
+              remove = undefined
+              stop?.()
+              return 'label'
+            },
+          }),
+          'label',
+        )
+        return dispose
+      })
+      return null
+    }
+    const stop = mount(
+      () => (
+        <Remember id={'unmount-' + phase}>
+          <Editor />
+        </Remember>
+      ),
+      document.createElement('div'),
+    )
+    try {
+      name.value = 'submitted'
+      if (phase === 'capture') remove = disposeField
+      const accept = draft.beginSave()
+      if (phase === 'acknowledgement') remove = disposeField
+      expect(accept()).toBe(false)
+      expect(markSaved).not.toHaveBeenCalled()
+      draft.discard()
+      expect(name.value).toBe('baseline')
+      expect(draft.beginSave()()).toBe(true)
+    } finally {
+      stop()
+    }
+  },
+)
+
+it('prevents a reentrant acknowledgement from overwriting the newer baseline', () => {
+  let draft!: DraftController
+  const name = signal('baseline')
+  let reenter: (() => void) | undefined
+  const markSaved = vi.fn()
+  function Editor() {
+    draft = useDraft({ snapshot: () => name.value, markSaved, reset() {} })
+    remember.cell(
+      signal({
+        get label() {
+          const callback = reenter
+          reenter = undefined
+          callback?.()
+          return 'label'
+        },
+      }),
+      'label',
+    )
+    remember.cell(name, 'name')
+    return null
+  }
+  const stop = mount(
+    () => (
+      <Remember id="nested-accept">
+        <Editor />
+      </Remember>
+    ),
+    document.createElement('div'),
+  )
+  try {
+    name.value = 'old'
+    const old = draft.beginSave()
+    let nested: boolean | undefined
+    let recursive: boolean | undefined
+    reenter = () => {
+      recursive = old()
+      name.value = 'new'
+      nested = draft.beginSave()()
+    }
+    expect(old()).toBe(false)
+    expect(recursive).toBe(false)
+    expect(nested).toBe(true)
+    expect(markSaved.mock.calls).toEqual([['new']])
+    name.value = 'later'
+    draft.discard()
+    expect(name.value).toBe('new')
+  } finally {
+    stop()
+  }
+})
+
+it('invalidates a save if a field getter resets the form before snapshotting', () => {
+  let draft!: DraftController
+  const title = signal('initial')
+  let reset: (() => void) | undefined
+  let armed = false
+  function Editor() {
+    const form = createForm(
+      () => ({ title: title.value }),
+      (saved) => {
+        title.value = saved.title
+      },
+    )
+    reset = form.reset
+    draft = useDraft(form)
+    remember.cell(title, 'title')
+    remember.cell(
+      signal({
+        get label() {
+          if (armed) {
+            armed = false
+            reset?.()
+          }
+          return 'label'
+        },
+      }),
+      'label',
+    )
+    return <form ref={form.ref} />
+  }
+  const stop = mount(
+    () => (
+      <Remember id="reset-in-getter">
+        <Editor />
+      </Remember>
+    ),
+    document.createElement('div'),
+  )
+  try {
+    title.value = 'sent'
+    armed = true
+    expect(draft.beginSave()()).toBe(false)
+    expect(title.value).toBe('initial')
+    title.value = 'other'
+    draft.discard()
+    expect(title.value).toBe('initial')
+    expect(draft.beginSave()()).toBe(true)
+  } finally {
+    stop()
+  }
+})

@@ -253,7 +253,11 @@ function Editor(props: { account: string; orders: Map<string, Line[]>; posting: 
             name={name}
             required
             bind:committed={field.value}
-            onCompositionStart={clear}
+            onCompositionStart={() => {
+              // Cancel an in-flight check without losing a settled failure
+              // when the user cancels composition and keeps the same code.
+              if (lookup.pending) clear()
+            }}
             ref={(node) => {
               control.input = node
             }}

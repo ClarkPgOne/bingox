@@ -511,3 +511,51 @@ it('restores replaced directories and the exact original lock after a late verif
   expect(inventory(root)).toEqual(original)
   expect(existsSync(join(root, '.bingox-upgrade'))).toBe(false)
 })
+
+it.each([
+  'node_modules/unlisted',
+  'node_modules/@team/alias',
+  'node_modules/widget/node_modules/extra',
+])('refuses an unverified installed link at %s without following its target', (path) => {
+  const root = project()
+  const { save } = installedCopies(root)
+  save()
+  const legacy = join(root, 'legacy')
+  mkdirSync(legacy)
+  writeFileSync(
+    join(legacy, 'package.json'),
+    JSON.stringify({ name: 'legacy', peerDependencies: { bingox: '1.7.0' } }),
+  )
+  mkdirSync(join(root, path, '..'), { recursive: true })
+  symlinkSync(legacy, join(root, path), 'dir')
+  expectRefusal(root, /Unverified installed link/)
+  expect(command(root, 'upgrade', '--dry-run').issues).toContain(
+    'Unverified installed link at ' + path,
+  )
+})
+
+it.each(['lock', 'installed'] as const)(
+  'checks the declared name of a private dependency in the %s tree',
+  (source) => {
+    const root = project()
+    const { packages, save } = installedCopies(root)
+    const widget = 'node_modules/widget'
+    const path = widget + '/node_modules/@bingox/router'
+    const pkg = { name: 'widget', dependencies: { '@bingox/router': '1.7.0' } }
+    const router = { name: '@bingox/router', version: '1.7.0' }
+    packages[widget] = pkg
+    packages[path] = source === 'lock' ? { ...router, name: 'other-router' } : router
+    save()
+    mkdirSync(join(root, path), { recursive: true })
+    writeFileSync(join(root, widget, 'package.json'), JSON.stringify(pkg))
+    writeFileSync(
+      join(root, path, 'package.json'),
+      JSON.stringify(source === 'installed' ? { ...router, name: 'other-router' } : router),
+    )
+    expectRefusal(root, /Unexpected package name.*@bingox\/router.*other-router/)
+    packages[path] = router
+    save()
+    writeFileSync(join(root, path, 'package.json'), JSON.stringify(router))
+    expect(command(root, 'doctor').issues).toEqual([])
+  },
+)

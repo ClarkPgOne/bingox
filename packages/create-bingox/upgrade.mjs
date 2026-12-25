@@ -113,7 +113,10 @@ function installedPackages(root, issues, visit, dir = 'node_modules') {
     const path = dir + '/' + item.name
     if (item.name === 'bingox' && dir !== 'node_modules' && dir.endsWith('/node_modules'))
       issues.push('Duplicate BingoX runtime at ' + path)
-    if (!item.isDirectory()) continue
+    if (item.isSymbolicLink()) {
+      visit(path, true)
+      continue
+    }
     if (item.name.startsWith('@')) installedPackages(root, issues, visit, path)
     else {
       visit(path)
@@ -198,8 +201,16 @@ function inspect(root, snapshot) {
       dir !== '.' && dir !== '/';
       dir = posix.dirname(dir)
     ) {
-      const dep = packages[dir + '/node_modules/' + name]
-      if (dep) return dep.version
+      const key = dir + '/node_modules/' + name
+      const dep = packages[key]
+      if (!dep) continue
+      // A lock entry can omit a name, but an explicit alias cannot provide this package.
+      if (dep.name !== undefined && dep.name !== name) {
+        const issue = 'Unexpected package name at ' + key + ': ' + dep.name
+        if (!issues.includes(issue)) issues.push(issue)
+        return
+      }
+      return dep.version
     }
   }
   function checkIncoming(owner, pkg, location, packages) {
@@ -287,6 +298,7 @@ function inspect(root, snapshot) {
       else if (
         managed &&
         key !== 'node_modules/' + managed &&
+        !(owner === undefined && key.endsWith('/node_modules/' + managed)) &&
         vendors.get(resolve(root, key)) !== managed
       )
         issues.push(duplicate(managed) + ' at ' + key + ' in ' + path)
@@ -299,8 +311,15 @@ function inspect(root, snapshot) {
   // Resolve live dependencies independently of the next clean npm install.
   // A stale lock can still list private copies that have disappeared on disk.
   const onDisk = Object.create(null)
-  function collect(path) {
-    if (managedPaths.has(path) || !stat(join(root, path, 'package.json'))) return
+  const declaredLinks = new Set(widgets.map(({ alias }) => 'node_modules/' + alias))
+  function collect(path, linked = false) {
+    if (managedPaths.has(path)) return
+    // Direct file dependencies are verified separately against their declared targets.
+    if (linked) {
+      if (!declaredLinks.has(path)) issues.push('Unverified installed link at ' + path)
+      return
+    }
+    if (!stat(join(root, path, 'package.json'))) return
     const pkg = manifest(join(root, path))
     if (names.includes(pkg.name) && !path.endsWith('node_modules/' + pkg.name))
       issues.push(duplicate(pkg.name) + ' at ' + path)

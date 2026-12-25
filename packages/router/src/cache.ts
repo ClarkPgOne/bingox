@@ -49,27 +49,47 @@ type Entry = {
 }
 
 type Outcome = { value: unknown } | { error: unknown }
+type Completion = { complete?: (outcome: Outcome) => void }
 type Pending = {
   controller: AbortController
   readers: Set<(outcome: Outcome) => void>
   shared?: Promise<unknown>
   background?: boolean
-  complete?: (outcome: Outcome) => void
+  sink: Completion
 }
 
-// Use one continuation per producer. Detaching complete and the readers releases
-// the cache and navigation closures even if the underlying I/O never settles.
+// A pending transport may outlive the cache. Its continuation must own only
+// the detachable sink. Even the abort reason can retain the caller's stack.
+function observe(work: Promise<unknown>, sink: Completion) {
+  void work.then(
+    (value) => sink.complete?.({ value }),
+    (error) => sink.complete?.({ error }),
+  )
+}
+
 function launch(load: CacheLoader<unknown>, pending: Pending) {
   const signal = pending.controller.signal
-  void Promise.resolve()
-    .then(() => {
-      signal.throwIfAborted()
-      return load(signal)
-    })
-    .then(
-      (value) => pending.complete?.({ value }),
-      (error) => pending.complete?.({ error }),
-    )
+  const work = Promise.resolve().then(() => {
+    signal.throwIfAborted()
+    return load(signal)
+  })
+  observe(work, pending.sink)
+}
+
+// An evicted refresh has no background owner. Existing foreground readers
+// still own their result and can cancel independently of a replacement entry.
+function release(entry?: Entry) {
+  const pending = entry?.pending
+  if (!pending?.background) return
+  pending.background = false
+  if (pending.readers.size) return
+  pending.sink.complete = undefined
+  entry!.pending = undefined
+  // A transport may retain its signal indefinitely. Drop the implicit stack
+  // of this internal reason so it cannot keep the caller's records alive.
+  const reason = new DOMException('Route refresh discarded', 'AbortError')
+  Reflect.set(reason, 'stack', String(reason))
+  pending.controller.abort(reason)
 }
 
 const finiteDuration = (value: number | undefined, fallback: number, name: string) => {
@@ -116,8 +136,9 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
     while (entries.size > maxEntries) {
       const first = entries.entries().next().value as [string, Entry] | undefined
       if (!first) return
-      const [key] = first
+      const [key, entry] = first
       entries.delete(key)
+      release(entry)
       emit({ type: 'evict', key })
     }
   }
@@ -134,10 +155,10 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
     maxAge: number,
     stale: number,
   ) {
-    const pending: Pending = { controller: new AbortController(), readers: new Set() }
+    const pending: Pending = { controller: new AbortController(), readers: new Set(), sink: {} }
     entry.pending = pending
-    pending.complete = (outcome) => {
-      pending.complete = undefined
+    pending.sink.complete = (outcome) => {
+      pending.sink.complete = undefined
       entry.pending = undefined
       let event: RouteCacheEvent | undefined
       if (entries.get(key) === entry) {
@@ -182,7 +203,7 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
         reject(signal!.reason)
         if (pending.readers.size || pending.background) return
         // Detach before aborting. A loader's abort handler can immediately retry.
-        pending.complete = undefined
+        pending.sink.complete = undefined
         entry.pending = undefined
         if (!entry.hasValue && entries.get(key) === entry) entries.delete(key)
         pending.controller.abort(signal!.reason)
@@ -245,12 +266,17 @@ export function createRouteCache(options: RouteCacheOptions = {}): RouteCache {
       return true
     },
     invalidate: (key) => {
+      const entry = entries.get(key)
       entries.delete(key)
+      release(entry)
       emit({ type: 'invalidate', key })
     },
     clear: () => {
       if (!entries.size) return
+      // Abort callbacks can synchronously insert fresh records.
+      const removed = [...entries.values()]
       entries.clear()
+      for (const entry of removed) release(entry)
       emit({ type: 'clear' })
     },
     get size() {

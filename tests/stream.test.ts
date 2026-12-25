@@ -14,6 +14,7 @@ import {
   renderToStream,
   renderToString,
   signal,
+  streamBoundary,
 } from 'bingox/server'
 
 describe('ordered server streaming', () => {
@@ -164,6 +165,69 @@ describe('ordered server streaming', () => {
       expect(output.locked).toBe(false)
       expect(cleanup).toHaveBeenCalledOnce()
       reject(Error('late data'))
+      expect(onEvent).toHaveBeenCalledExactlyOnceWith({ type: 'abort', error: failure })
+    },
+  )
+
+  it.each(['sink', 'request', 'pipe'])(
+    'cancels a stalled nested render on %s failure and ignores late data',
+    async (cause) => {
+      const request = new AbortController()
+      const pipe = new AbortController()
+      const failure = Error(cause)
+      let destination!: WritableStreamDefaultController
+      const output = new WritableStream<string>({
+        start(controller) {
+          destination = controller
+        },
+      })
+      let start!: () => void
+      const started = new Promise<void>((resolve) => (start = resolve))
+      let release!: () => void
+      const load = new Promise<void>((resolve) => (release = resolve))
+      const fallback = vi.fn()
+      const late = vi.fn()
+      const closed = vi.fn()
+      const cleanup = vi.fn()
+      let loaderSignal: AbortSignal | undefined
+      async function* sections() {
+        try {
+          yield streamBoundary(
+            'body',
+            () => {
+              onCleanup(cleanup)
+              return defer((signal) => {
+                loaderSignal = signal
+                start()
+                return load
+              }, late)
+            },
+            fallback,
+          )
+        } finally {
+          closed()
+        }
+      }
+      const onEvent = vi.fn()
+      const task = pipeToWritable(renderToStream(sections(), request.signal), output, {
+        signal: pipe.signal,
+        onEvent,
+      })
+      await started
+      if (cause === 'sink') destination.error(failure)
+      else if (cause === 'request') request.abort(failure)
+      else pipe.abort(failure)
+      await expect(task).rejects.toBe(failure)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(output.locked).toBe(false)
+      expect(request.signal.aborted).toBe(cause === 'request')
+      expect(loaderSignal?.reason).toBe(failure)
+      expect(cleanup).toHaveBeenCalledOnce()
+      expect(closed).toHaveBeenCalledOnce()
+      release()
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(late).not.toHaveBeenCalled()
+      expect(fallback).not.toHaveBeenCalled()
       expect(onEvent).toHaveBeenCalledExactlyOnceWith({ type: 'abort', error: failure })
     },
   )

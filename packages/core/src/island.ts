@@ -18,7 +18,7 @@ export interface IslandOptions {
 }
 
 // An outer inactive island must leave its nested islands in charge of their own events.
-const islands = new WeakSet<Element>()
+const islands = new WeakMap<Element, number>()
 const synthetic = new WeakSet<Event>()
 const interactions = [...preeditEvents, 'click', 'change']
 
@@ -139,6 +139,14 @@ export function activateWhenVisible(host: Element, load: Loader, options?: Islan
     observer = undefined
   }
 
+  function releaseHost() {
+    if (!target) return
+    const count = islands.get(target)!
+    if (count === 1) islands.delete(target)
+    else islands.set(target, count - 1)
+    target = undefined
+  }
+
   async function start(fetchModule: Loader) {
     try {
       const { default: mount } = await fetchModule()
@@ -162,8 +170,7 @@ export function activateWhenVisible(host: Element, load: Loader, options?: Islan
     } catch (error) {
       takeEvents?.()
       takeEvents = undefined
-      if (target) islands.delete(target)
-      target = undefined
+      releaseHost()
       const stop = unmount
       unmount = undefined
       try {
@@ -189,15 +196,14 @@ export function activateWhenVisible(host: Element, load: Loader, options?: Islan
     disconnect()
     takeEvents?.()
     takeEvents = undefined
-    if (target) islands.delete(target)
-    target = undefined
+    releaseHost()
     resolve('disposed')
     const stop = unmount
     unmount = undefined
     stop?.()
   }
 
-  islands.add(host)
+  islands.set(host, (islands.get(host) ?? 0) + 1)
   try {
     takeEvents = record(host, activate, !!options?.replay)
     if (typeof IntersectionObserver === 'function') {

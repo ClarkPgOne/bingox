@@ -82,6 +82,16 @@ export interface RouteMatch extends RouteProps {
 /** Define a page with an optional request-aware loader. */
 export function route(
   component: Component<RouteProps>,
+  load?: undefined,
+  options?: RouteOptions,
+): Omit<RouteDefinition, 'load'> & { load?: undefined }
+export function route<Load extends RouteLoader | undefined>(
+  component: Component<RouteProps>,
+  load?: Load,
+  options?: RouteOptions,
+): Omit<RouteDefinition, 'load'> & { load?: Load }
+export function route(
+  component: Component<RouteProps>,
   load?: RouteLoader,
   options?: RouteOptions,
 ): RouteDefinition {
@@ -95,6 +105,18 @@ export function route(
 }
 
 /** Define a nested layout with an optional request-aware loader. */
+export function layout<Tree extends RouteTree>(
+  shell: Component<LayoutProps>,
+  children: Tree,
+  load?: undefined,
+  options?: RouteOptions,
+): Omit<LayoutDefinition, 'children' | 'load'> & { children: Tree; load?: undefined }
+export function layout<Tree extends RouteTree, Load extends RouteLoader | undefined>(
+  shell: Component<LayoutProps>,
+  children: Tree,
+  load?: Load,
+  options?: RouteOptions,
+): Omit<LayoutDefinition, 'children' | 'load'> & { children: Tree; load?: Load }
 export function layout(
   shell: Component<LayoutProps>,
   children: RouteTree,

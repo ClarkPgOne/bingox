@@ -272,6 +272,37 @@ it('keeps an outer island dormant while its nested island activates and handles 
   outer.island.dispose()
 })
 
+it.each(['failure', 'dispose'])(
+  'keeps nested replay ownership after a duplicate registration ends by %s',
+  async (reason) => {
+    visibility()
+    const outer = replayFixture()
+    const inner = replayFixture()
+    outer.host.appendChild(inner.host)
+    const duplicate = activateWhenVisible(
+      inner.host,
+      async () => {
+        throw Error('failed import')
+      },
+      { replay: true },
+    )
+    if (reason === 'failure') await expect(duplicate.activate()).rejects.toThrow('failed import')
+    duplicate.dispose()
+    duplicate.dispose()
+    inner.label.click()
+    expect(outer.load).not.toHaveBeenCalled()
+    expect(inner.load).toHaveBeenCalledOnce()
+    inner.finish()
+    await inner.island.ready
+    expect(inner.events).toHaveLength(1)
+    inner.island.dispose()
+    inner.label.click()
+    expect(outer.load).toHaveBeenCalledOnce()
+    outer.island.dispose()
+    outer.finish()
+  },
+)
+
 it('stops replay immediately if the first handler disposes its own island', async () => {
   visibility()
   const { button, events, island, finish, stop } = replayFixture()

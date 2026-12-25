@@ -477,6 +477,98 @@ it('keeps repeated errors in tree order across direct reassignment without an ev
   }
 })
 
+it('tracks disabled ancestors and first-legend exceptions for a form without an ID', async () => {
+  const group = document.createElement('fieldset')
+  const host = document.createElement('legend')
+  group.append(host)
+  document.body.append(group)
+  const { state } = basic()
+  const stop = mount(
+    () => (
+      <form ref={state.ref}>
+        <input name="note" required />
+        <button disabled={!state.valid}>Save</button>
+        <output>{state.errors.note || 'OK'}</output>
+      </form>
+    ),
+    host,
+  )
+  async function check(valid: boolean) {
+    await nextTick()
+    expect(host.querySelector('button')!.disabled).toBe(!valid)
+    expect(host.querySelector('output')!.textContent === 'OK').toBe(valid)
+    expect(state.valid).toBe(valid)
+  }
+  try {
+    await check(false)
+    group.disabled = true
+    await check(false)
+    const earlier = document.createElement('legend')
+    group.prepend(earlier)
+    await check(true)
+    group.disabled = false
+    await check(false)
+    group.disabled = true
+    await check(true)
+    earlier.remove()
+    await check(false)
+  } finally {
+    stop()
+  }
+})
+
+it('follows external controls only within the mounted shadow root and releases listeners', async () => {
+  const shadow = document.createElement('div').attachShadow({ mode: 'open' })
+  const host = document.createElement('section')
+  const input = document.createElement('input')
+  input.name = 'note'
+  input.setAttribute('form', 'first')
+  shadow.append(host, input)
+  const outer = document.createElement('form')
+  outer.id = 'first'
+  document.body.append(outer, shadow.host)
+  const first = basic().state
+  const second = basic().state
+  const remove = vi.spyOn(shadow, 'removeEventListener')
+  const stop = mount(
+    () => (
+      <div>
+        <form id="first" ref={first.ref}>
+          <button disabled={!first.valid}>First</button>
+        </form>
+        <form id="second" ref={second.ref}>
+          <button disabled={!second.valid}>Second</button>
+        </form>
+      </div>
+    ),
+    host,
+  )
+  async function check(a: boolean, b: boolean) {
+    await nextTick()
+    expect([...host.querySelectorAll('button')].map((node) => !node.disabled)).toEqual([a, b])
+  }
+  try {
+    await check(true, true)
+    input.required = true
+    await check(false, true)
+    input.setAttribute('form', 'second')
+    await check(true, false)
+    second.setError('note', 'Server error')
+    edit(input, 'saved')
+    await check(true, true)
+    input.value = ''
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await check(true, false)
+    input.required = false
+    await check(true, true)
+  } finally {
+    stop()
+  }
+  expect(remove).toHaveBeenCalledWith('input', expect.any(Function), true)
+  expect(remove).toHaveBeenCalledWith('change', expect.any(Function), true)
+  remove.mockRestore()
+})
+
 it('refreshes only the affected forms when external controls enter, move, or leave', async () => {
   const host = document.createElement('div')
   document.body.append(host)

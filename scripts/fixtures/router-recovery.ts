@@ -30,5 +30,11 @@ export function checkRecovery(signal: AbortSignal) {
   const refresh: Promise<string> = cache.revalidate('page', () => 'updated', options)
   const first: Promise<boolean> = router.preload('/', signal)
   const joined: Promise<boolean> = router.prefetch('/', signal)
-  return { read, refresh, first, joined }
+  const urls = ['/']
+  const preloadAll: Promise<boolean>[] = urls.map(router.preload)
+  const prefetchAll: Promise<boolean>[] = urls.map(router.prefetch)
+  const synchronous: boolean = createRouter({ '/': () => 'Home' }).navigate('/')
+  // @ts-expect-error Cached navigation can return a promise even on a cache hit.
+  const unsafe: boolean = router.navigate('/')
+  return { read, refresh, first, joined, preloadAll, prefetchAll, synchronous, unsafe }
 }

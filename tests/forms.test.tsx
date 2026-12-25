@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { compile } from '@bingox/compiler'
 import { mount, nextTick, signal } from 'bingox'
+import { formElement } from 'bingox/forms'
 import { element as claim, hydrate } from 'bingox/hydrate'
 import { element, renderToString } from 'bingox/server'
 
@@ -148,6 +149,61 @@ it('uses server defaults and preserves edits, including deselection and disabled
   dispose()
 })
 
+it.each([
+  ['explicit', 'same'],
+  ['explicit', 'different'],
+  ['implicit', 'same'],
+  ['implicit', 'different'],
+] as const)(
+  'keeps %s composition with its owner after switching to %s text',
+  async (mode, value) => {
+    const host = document.createElement('div')
+    const a = { text: 'same' }
+    const b = { text: value }
+    const row = signal(a)
+    const stop = mount(() => <textarea bind:committed={row.value.text} />, host)
+    try {
+      const node = host.querySelector('textarea')!
+      if (mode === 'explicit') node.dispatchEvent(new CompositionEvent('compositionstart'))
+      node.value = 'draft'
+      node.dispatchEvent(new InputEvent('input', { isComposing: true }))
+      row.value = b
+      if (mode === 'explicit') await nextTick()
+      expect(node.value).toBe('draft')
+      if (mode === 'explicit') node.dispatchEvent(new CompositionEvent('compositionend'))
+      else node.dispatchEvent(new InputEvent('input'))
+      expect(node.value).toBe(value)
+      node.value = 'draft'
+      node.dispatchEvent(new InputEvent('input', { inputType: 'insertFromComposition' }))
+      expect(node.value).toBe(value)
+      expect([a.text, b.text]).toEqual(['same', value])
+      node.value = 'new'
+      node.dispatchEvent(new InputEvent('input'))
+      expect(b.text).toBe('new')
+    } finally {
+      stop()
+    }
+  },
+)
+
+it('cancels composition on a key change and ignores events after unmount', () => {
+  const host = document.createElement('div')
+  const fields = { one: 'same', two: 'same' }
+  const key = signal<keyof typeof fields>('one')
+  const stop = mount(() => <input bind:committed={fields[key.value]} />, host)
+  const node = host.querySelector('input')!
+  node.dispatchEvent(new CompositionEvent('compositionstart'))
+  node.value = 'draft'
+  key.value = 'two'
+  node.dispatchEvent(new CompositionEvent('compositionend'))
+  expect(node.value).toBe('same')
+  node.dispatchEvent(new CompositionEvent('compositionstart'))
+  node.value = 'abandoned'
+  stop()
+  node.dispatchEvent(new CompositionEvent('compositionend'))
+  expect(fields).toEqual({ one: 'same', two: 'same' })
+})
+
 it('checks the control, binding and data type and keeps ordinary bundles independent', () => {
   for (const markup of [
     '<select bind:values={v}/>',
@@ -170,4 +226,127 @@ it('checks the control, binding and data type and keeps ordinary bundles indepen
   expect(compile(source, { hot: true }).code).toContain('bingox/forms')
   for (const mode of [{ hydrate: true }, { server: true }])
     expect(compile(source, mode).code).not.toContain('bingox/forms')
+})
+
+it.each(['same task', 'after flush'] as const)(
+  'protects an older accessor pair after a reactive record change in the %s',
+  async (timing) => {
+    const original = { name: 'equal' }
+    const replacement = { name: 'equal' }
+    const record = signal(original)
+    const set = vi.fn((value: unknown) => {
+      record.value.name = String(value)
+    })
+    const host = document.createElement('div')
+    const stop = mount(
+      () =>
+        formElement(
+          'input',
+          {
+            'bind:committed': [() => record.value.name, set],
+          },
+          [],
+        ),
+      host,
+    )
+    try {
+      const field = host.querySelector('input')!
+      field.dispatchEvent(new CompositionEvent('compositionstart'))
+      field.value = 'old draft'
+      record.value = replacement
+      if (timing === 'after flush') await nextTick()
+      field.dispatchEvent(new CompositionEvent('compositionend'))
+      expect(field.value).toBe('equal')
+      field.value = 'old draft'
+      field.dispatchEvent(new InputEvent('input', { inputType: 'insertFromComposition' }))
+      expect(set).not.toHaveBeenCalled()
+      expect(replacement.name).toBe('equal')
+      field.dispatchEvent(new CompositionEvent('compositionstart'))
+      field.value = 'new draft'
+      field.dispatchEvent(new CompositionEvent('compositionend'))
+      expect(replacement.name).toBe('new draft')
+      expect(set).toHaveBeenCalledTimes(1)
+    } finally {
+      stop()
+    }
+  },
+)
+
+it('preserves an implicit preedit when an older accessor has a pending update', () => {
+  const host = document.createElement('div')
+  const record = signal({ name: 'first' })
+  const stop = mount(
+    () =>
+      formElement(
+        'input',
+        {
+          'bind:committed': [
+            () => record.value.name,
+            (value) => {
+              record.value.name = String(value)
+            },
+          ],
+        },
+        [],
+      ),
+    host,
+  )
+  try {
+    const node = host.querySelector('input')!
+    record.value = { name: 'second' }
+    node.value = 'draft'
+    node.dispatchEvent(new InputEvent('input', { isComposing: true }))
+    expect(node.value).toBe('draft')
+    node.dispatchEvent(new InputEvent('input'))
+    expect(record.value.name).toBe('draft')
+  } finally {
+    stop()
+  }
+})
+
+it.each(['before', 'during'] as const)(
+  'rejects a converted echo if the owner changes %s compositionend, then accepts the next implicit edit',
+  (timing) => {
+    const host = document.createElement('div')
+    const row = signal({ name: 'first' })
+    const stop = mount(() => <input bind:committed={row.value.name} />, host)
+    try {
+      const node = host.querySelector('input')!
+      const change = () => {
+        row.value = { name: 'second' }
+      }
+      node.dispatchEvent(new CompositionEvent('compositionstart'))
+      node.value = 'kan'
+      if (timing === 'before') change()
+      else node.addEventListener('compositionend', change, { once: true })
+      node.dispatchEvent(new CompositionEvent('compositionend'))
+      node.value = '\u6f22'
+      node.dispatchEvent(new InputEvent('input', { inputType: 'insertFromComposition' }))
+      expect([row.value.name, node.value]).toEqual(['second', 'second'])
+      node.value = 'fresh'
+      node.dispatchEvent(new InputEvent('input', { isComposing: true }))
+      expect(node.value).toBe('fresh')
+      node.dispatchEvent(new InputEvent('input'))
+      expect(row.value.name).toBe('fresh')
+    } finally {
+      stop()
+    }
+  },
+)
+
+it('recognizes a numeric key and its string spelling as the same property', () => {
+  const host = document.createElement('div')
+  const fields: Record<string, string> = { 1: 'base' }
+  const key = signal<string | number>(1)
+  const stop = mount(() => <input bind:committed={fields[key.value]} />, host)
+  try {
+    const node = host.querySelector('input')!
+    node.dispatchEvent(new CompositionEvent('compositionstart'))
+    node.value = 'draft'
+    key.value = '1'
+    node.dispatchEvent(new CompositionEvent('compositionend'))
+    expect(fields[1]).toBe('draft')
+  } finally {
+    stop()
+  }
 })

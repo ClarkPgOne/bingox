@@ -166,6 +166,30 @@ it('drops delayed edits after changing records, including equal values and synch
   stop()
 })
 
+it('does not commit a URL field to a different record after navigation', async () => {
+  history.replaceState(null, '', '/first?q=same')
+  function Editor() {
+    let term = queryParam('q', '')
+    return <input bind:committed={term} />
+  }
+  const host = document.createElement('div')
+  const stop = mount(Editor, host)
+  try {
+    const field = host.querySelector('input')!
+    field.dispatchEvent(new CompositionEvent('compositionstart'))
+    field.value = 'draft'
+    history.replaceState(null, '', '/second?q=same')
+    window.dispatchEvent(new Event('popstate'))
+    field.dispatchEvent(new CompositionEvent('compositionend'))
+    input(field, 'draft')
+    await nextTick()
+    expect(field.value).toBe('same')
+    expect(location.search).toBe('?q=same')
+  } finally {
+    stop()
+  }
+})
+
 it('round-trips exact minor units at the safe integer boundary', async () => {
   function Price() {
     let cents = 9007199254740990
@@ -468,6 +492,38 @@ it('cancels a pending write when compositionstart was missed and a different key
   expect(vi.getTimerCount()).toBe(0)
   stop()
 })
+
+it.each(['same', 'different'])(
+  'drops a trailing IME echo after switching to %s text',
+  async (value) => {
+    vi.useFakeTimers()
+    const host = document.createElement('div')
+    const a = { text: 'same' }
+    const b = { text: value }
+    const row = signal(a)
+    const stop = mount(() => <input bind:value={row.value.text} debounce={30} />, host)
+    try {
+      const field = host.querySelector('input')!
+      field.dispatchEvent(new CompositionEvent('compositionstart'))
+      field.value = 'draft'
+      field.dispatchEvent(new InputEvent('input', { isComposing: true }))
+      row.value = b
+      await nextTick()
+      field.dispatchEvent(new CompositionEvent('compositionend'))
+      expect(field.value).toBe(value)
+      field.value = value === 'same' ? 'draft' : '\u6f22'
+      field.dispatchEvent(new InputEvent('input', { inputType: 'insertFromComposition' }))
+      vi.advanceTimersByTime(60)
+      expect(field.value).toBe(value)
+      expect([a.text, b.text]).toEqual(['same', value])
+      input(field, 'fresh')
+      vi.advanceTimersByTime(60)
+      expect(b.text).toBe('fresh')
+    } finally {
+      stop()
+    }
+  },
+)
 
 it('keeps an edited draft on focus and parses a debounced custom value only once', async () => {
   vi.useFakeTimers()

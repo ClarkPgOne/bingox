@@ -83,7 +83,12 @@ export function readLoaderPayload(
 
 function awaitResult<T>(value: T | PromiseLike<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return Promise.resolve(value)
-  signal.throwIfAborted()
+  // A loader may abort its request before returning a rejected promise.
+  // Observe that promise even though cancellation already owns the result.
+  if (signal.aborted) {
+    void Promise.resolve(value).catch(() => {})
+    signal.throwIfAborted()
+  }
   return new Promise<T>((resolve, reject) => {
     let settled = false
     const stop = () => {

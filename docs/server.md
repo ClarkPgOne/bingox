@@ -160,6 +160,8 @@ async function writeResponse(destination: WritableStream<string>, request: Reque
 
 The helper waits for the destination writer before pulling the next section, so a slow client cannot accumulate an unbounded chunk queue. It closes the destination after the final section by default. Set `close: false` when the adapter owns the response lifetime. `onEvent` receives `write` with a zero-based section index and string length, `close` after a normal close, or `abort` with the original error. Observer failures are ignored. Cancellation stops the source and asynchronously aborts a blocked destination while preserving the original request error.
 
+When piping a `renderToStream` iterator directly, the loader signal also covers destination failure. Forward that signal to the underlying I/O. A broken destination cancels in-flight rendering and releases its scopes even if a loader ignores cancellation. A late result cannot render or trigger a fallback. For a custom async iterable, the pipe calls its `return()` method when available. The iterable controls how its pending work stops.
+
 The example sends the product and estimate as two sections. Its [HTTP adapter](../examples/server/respond.mjs) waits for socket capacity, aborts when the client disconnects and keeps the trusted document shell separate. After the response starts, a rendering failure closes the response.
 
 ## Recover independent stream boundaries
@@ -222,7 +224,8 @@ window.addEventListener('pagehide', (event) => {
 
 - Start the client while the document is arriving to activate early regions, or attach after parsing to reuse complete HTML. Only registered, direct children followed by a parsed completion comment are claimed. The comment establishes that the preceding host has closed, even if the browser finalizes the comment at end of input. Static siblings and truncated regions keep their markup. Use one controller per container. Do not also hydrate the parent.
 - Provide synchronous client views and the same public data as the server. A client view can replace server fallback content through ordinary mismatch repair. If data is unavailable, throw before changing the view and call `regions.retry('notice')` after the data arrives. A retry returns `true` for a successful or already active region. Missing, incomplete, disposed and still-failing regions return `false`. Retries leave active siblings alone.
-- `finish()` drains pending markers, disconnects observation and returns unresolved IDs. Call it after the last HTML chunk, including on a truncated response. Completed regions can still be retried. While observation is active, replacing a host releases its previous subscriptions. After `finish()`, call `dispose()` before replacing or permanently removing the container.
+- While observation is active, replacing a host or changing its boundary ID releases the old subscriptions. A replacement next to the original completion comment can activate without a new comment. Moving a host and its marker within the same container retains the existing view.
+- `finish()` drains pending markers, disconnects observation and returns unresolved IDs. Call it after the last HTML chunk, including on a truncated response. Completed regions can still be retried. After `finish()`, call `dispose()` before replacing or permanently removing the container.
 - Use matching `keyed: true` options for editable lists. A failed claim retains server key markers for retry. This protects matching drafts and selection but does not roll back arbitrary DOM mutations or application side effects. The controller tracks ongoing text composition for committed and smart inputs without replaying events. Use an island for [interaction replay](#replay-interactions-while-loading).
 
 ## Reuse a region
@@ -283,7 +286,7 @@ The loaded module should export a default function that hydrates the host and re
 - Use enabled `<button type="button">` controls for replayable actions. Normal links, labels, controls with native activation, form submission and composing input keep their browser behavior. Replay never grants trusted user activation for browser permissions.
 - The observer also captures `input` and `change` on inputs, selects and textareas, excluding password and file fields. Replayed field handlers read the current live draft. The buffer stores neither earlier text nor selection snapshots. Use two-way bindings to preserve pre-activation edits.
 - Replay creates synthetic DOM events. A click includes its original mouse coordinates, detail and modifier keys. Field notifications are ordinary events. Handlers that require the original event, per-keystroke history or native default actions should load eagerly. Event capture outside the island can observe both the original and the replayed event.
-- Each nested island handles its own targets. Repaired or removed targets are never located by their old DOM position. If activation fails, `ready` rejects and the host stops intercepting interactions.
+- Each nested island handles its own targets. Repaired or removed targets are never located by their old DOM position. If activation fails, `ready` rejects and that registration stops intercepting interactions. A parent leaves an inner host alone until its last registration ends.
 
 ## Match rows when the initial order changes
 

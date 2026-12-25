@@ -1,6 +1,13 @@
 # Changelog
 
-## BingoX 1.8.0-dev.0 (unreleased)
+## BingoX 1.8.0-rc.1 (local release candidate)
+
+- Preserve single-argument preload callbacks, discard unused SSR handoffs and keep newer navigations authoritative during rollback.
+- Release cancelled loader and stream state, even when the underlying operation is still pending. Recover replaced stream hosts and retain nested island ownership.
+- Protect saved draft baselines against reentrant reads, keep input with its original record and refresh validation for associated controls.
+- Flag unverified installed links and mismatched private package names before changing vendor files.
+
+### Earlier 1.8 development changes
 
 - The development CLI recognizes the four vendor directories from the published 1.7.0 starter. Run `doctor` and `upgrade --dry-run` on an application copy before applying the [upgrade](docs/starter-upgrade.md).
 - Upgrade checks now catch conflicting installed packages, invalid lockfile identities and incompatible peer ranges hidden by private dependencies.

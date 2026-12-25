@@ -190,3 +190,22 @@ it('keeps a retry started while a failed preload is canceling its sibling', asyn
   await expect(retry).resolves.toBe(true)
   expect(page).toHaveBeenCalledTimes(2)
 })
+
+it.each(['preload', 'prefetch'] as const)(
+  'keeps %s usable as an array callback without treating an index as a signal',
+  async (method) => {
+    const page = vi.fn()
+    const { router } = mount(page)
+    const urls = [item, item + '?view=2', item]
+    const requests: Promise<boolean>[] = urls.map(router[method])
+    expect(requests[0]).toBe(requests[2])
+    await expect(Promise.all(requests)).resolves.toEqual([true, true, true])
+    expect(page).toHaveBeenCalledTimes(2)
+    const failure = new Error('prefetch failed')
+    page.mockRejectedValueOnce(failure)
+    const retry = item + '?retry'
+    await expect(Promise.all([retry, retry].map(router[method]))).rejects.toBe(failure)
+    await expect(router[method](retry)).resolves.toBe(true)
+    expect(page).toHaveBeenCalledTimes(4)
+  },
+)

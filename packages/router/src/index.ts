@@ -103,8 +103,10 @@ export interface Router<Result extends Navigation = Navigation> {
   href(url: string): string
   navigate(url: string, replace?: boolean): Result
   /** Preload route metadata and code without changing the current location. */
+  preload(url: string): Promise<boolean>
   preload(url: string, signal?: AbortSignal): Promise<boolean>
   /** Alias for preload, intended for link intent handlers. */
+  prefetch(url: string): Promise<boolean>
   prefetch(url: string, signal?: AbortSignal): Promise<boolean>
   View(): () => Child
 }
@@ -234,7 +236,10 @@ function cachedLoad(
     // sides of the await so even those adapters cannot store a late result.
     async (signal = context.signal) => {
       signal.throwIfAborted()
-      const value = await loader({ ...context, signal })
+      // Stop retaining parent data when the last cache reader cancels.
+      // The producer may keep its own promise pending indefinitely.
+      const result = loader({ ...context, signal })
+      const value = isThenable(result) ? await waitFor(result, signal, cancelledLoad) : result
       signal.throwIfAborted()
       return value
     },
@@ -299,11 +304,40 @@ function fromLoaderPayload(match: RouteMatch, payload: LoaderPayload) {
   return match
 }
 
-/** Create inside a component or root. Fully synchronous guards still return booleans. */
-export function createRouter(
-  routes: RouteTree,
-  options?: RouterOptions<GuardDecision>,
-): Router<boolean>
+// A guard can redirect to any page. A potentially asynchronous loader in any
+// branch therefore affects the return type of the whole router.
+type LoadMayWait<Load, Cache> = Load extends RouteLoader
+  ? Cache extends RouteCache
+    ? true
+    : unknown extends ReturnType<Load>
+      ? true
+      : Extract<ReturnType<Load>, PromiseLike<unknown>> extends never
+        ? false
+        : true
+  : false
+type EntryMayWait<Entry, Cache> =
+  | (Entry extends { load?: infer Load } ? LoadMayWait<Load, Cache> : false)
+  | (Entry extends { children: infer Children extends RouteTree }
+      ? TreeMayWait<Children, Cache>
+      : false)
+// The legacy RouteTree annotation erases the individual loader types.
+type TreeMayWait<Tree extends RouteTree, Cache> = RouteTree extends Tree
+  ? Cache extends RouteCache
+    ? true
+    : false
+  : // Distribute before indexing. Union members can have disjoint route keys.
+    Tree extends unknown
+    ? EntryMayWait<Tree[keyof Tree], Cache>
+    : never
+
+/** Create inside a component or root. Synchronous guards and loaders return booleans. */
+export function createRouter<
+  Tree extends RouteTree,
+  Cache extends RouteCache | undefined = undefined,
+>(
+  routes: Tree,
+  options?: RouterOptions<GuardDecision> & { cache?: Cache },
+): Router<true extends TreeMayWait<Tree, Cache> ? Navigation : boolean>
 export function createRouter(routes: RouteTree, options?: RouterOptions): Router
 export function createRouter(routes: RouteTree, options: RouterOptions = {}): Router {
   const { mode = 'hash', base = '/', beforeEach, loaderData, errorView, cache, prefetch } = options
@@ -437,8 +471,20 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     const query = source === 'query'
     const browser = source === 'browser'
     if (disposed) return false
+    // Claim the server result on the first attempt, before any guard can
+    // deny it, redirect, throw or hand control to another navigation.
+    const handoff = hydrationData
+    hydrationData = undefined
     const previous = accepted()
-    if (!external && externalPending !== null) restore(previous, provisional)
+    if (!external && externalPending !== null) {
+      // Restoration notifies location listeners synchronously. A listener may
+      // start a newer navigation and must not roll back this entry a second time.
+      const id = sequence
+      const target = externalPending
+      externalPending = null
+      restore(previous, provisional, target)
+      if (sequence !== id || disposed) return false
+    }
     const old = running
     const controller = new AbortController()
     const { signal: abort } = controller
@@ -530,8 +576,6 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       if (!currentRequest()) return false
       if (destination === null) return apply(destination, cancelledLoad)
       const match = resolve(destination)
-      const handoff = browser && hydrationData
-      if (browser) hydrationData = undefined
       const reportFailure = (reason: unknown) => {
         if (!currentRequest()) return
         dataError.value = reason
@@ -560,7 +604,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       let loaded: RouteMatch | typeof cancelledLoad | Promise<RouteMatch | typeof cancelledLoad>
       try {
         loaded =
-          (handoff && fromLoaderPayload(match, handoff)) ||
+          (destination === request && handoff && fromLoaderPayload(match, handoff)) ||
           loadMatch(match, abort, currentRequest, cache)
       } catch (reason) {
         reportFailure(reason)
@@ -568,12 +612,13 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       }
       if (!isThenable(loaded)) return apply(destination, loaded)
       if (currentRequest()) loading(true)
-      return loaded
-        .then((value) => apply(destination, value))
-        .catch((reason) => {
+      return loaded.then(
+        (value) => apply(destination, value),
+        (reason) => {
           reportFailure(reason)
-          return failed(reason)
-        })
+          throw reason
+        },
+      )
     }
     try {
       if (request === null) {
@@ -590,9 +635,11 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
         return true
       }
       const result = guard(request, previous, abort, currentRequest)
-      if (!(result instanceof Promise)) return accept(result)
-      if (!abort.aborted) pending.value = true
-      return result.then(accept).catch(failed)
+      if (result instanceof Promise && !abort.aborted) pending.value = true
+      // Handle a failure once across both guard and loader. A second rollback
+      // could mistake our own restored URL for a superseding navigation.
+      const outcome = result instanceof Promise ? result.then(accept) : accept(result)
+      return outcome instanceof Promise ? outcome.catch(failed) : outcome
     } catch (reason) {
       return failed(reason)
     }
@@ -622,6 +669,8 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   }
 
   function preload(url: string, signal?: AbortSignal): Promise<boolean> {
+    // Array callbacks receive the numeric position as a second argument.
+    if (typeof signal === 'number') signal = undefined
     if (disposed || signal?.aborted) return Promise.resolve(false)
     try {
       return preloads.read(localURL(url), signal)

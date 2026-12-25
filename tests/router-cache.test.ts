@@ -305,3 +305,52 @@ it('dispatches events after state changes and isolates rejected observer promise
   await expect(added).resolves.toBe('replacement')
   expect(cache.peek('new')).toBe('replacement')
 })
+
+it.each(['clear', 'invalidate', 'evict'] as const)(
+  'detaches background work on %s without abandoning a foreground reader',
+  async (mode) => {
+    for (const reader of ['none', 'cancel', 'finish'] as const) {
+      const cache = createRouteCache({ maxAge: 0, maxEntries: 1 })
+      const work = deferred<string>()
+      const load = vi.fn((_signal?: AbortSignal) => work.promise)
+      await cache.get('item', () => 'previous')
+      await expect(cache.get('item', load)).resolves.toBe('previous')
+      const signal = load.mock.calls[0][0]!
+      const owner = new AbortController()
+      const waiting = reader !== 'none' && cache.revalidate('item', load, { signal: owner.signal })
+      if (mode === 'clear') cache.clear()
+      else if (mode === 'invalidate') cache.invalidate('item')
+      else await cache.get('other', () => 'other')
+      expect(signal.aborted).toBe(!waiting)
+      if (!waiting) expect(signal.reason).toMatchObject({ name: 'AbortError' })
+      await cache.get('item', () => 'current')
+      if (reader === 'cancel') {
+        owner.abort('gone')
+        await expect(waiting).rejects.toBe('gone')
+        expect(signal.aborted).toBe(true)
+      }
+      work.resolve('late')
+      if (reader === 'finish') await expect(waiting).resolves.toBe('late')
+      await work.promise
+      await Promise.resolve()
+      expect(cache.peek('item')).toBe('current')
+      expect(load).toHaveBeenCalledOnce()
+    }
+  },
+)
+
+it('removes old entries before a stale producer retries during clear', async () => {
+  const cache = createRouteCache({ maxAge: 0 })
+  await cache.get('item', () => 'old')
+  let retry: Promise<string> | undefined
+  await cache.get('item', (signal) => {
+    signal!.addEventListener('abort', () => {
+      retry = cache.get('item', () => 'replacement')
+    })
+    return new Promise<string>(() => {})
+  })
+  cache.clear()
+  expect(retry).toBeDefined()
+  await expect(retry).resolves.toBe('replacement')
+  expect(cache.peek('item')).toBe('replacement')
+})

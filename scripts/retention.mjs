@@ -3,7 +3,8 @@ import { setImmediate, setTimeout } from 'node:timers/promises'
 import * as current from 'bingox'
 import { createContext } from 'bingox/components'
 import { action } from 'bingox/async'
-import { createRouter } from '@bingox/router'
+import { createRouter, createRouteCache, layout, route } from '@bingox/router'
+import { defer, pipeToWritable, renderToStream, streamBoundary } from 'bingox/server'
 import { groupBy, sumBy } from 'bingox/compute'
 import * as before from '../benchmarks/complex/before-core.js'
 import { reactive } from '@bingox/store'
@@ -297,6 +298,112 @@ assert.equal(control.state.child.value, 2)
 console.log('retention control detected both held proxies and their release')
 
 // Exercise the optional DOM entries after the isolated reactive checks above.
+// Use one externally held transport promise. Losing the last application
+// reference must be enough to collect obsolete views and cache entries.
+async function testAbandonedWork() {
+  let resolve
+  const transport = new Promise((done) => {
+    resolve = done
+  })
+  // Real transports may retain the signal even after observing cancellation.
+  const signals = []
+  function slow(signal) {
+    signals.push(signal)
+    return transport
+  }
+  const refs = []
+  async function refresh(mode, id) {
+    let time = 0
+    const cache = createRouteCache({
+      now: () => time,
+      maxAge: 1,
+      staleWhileRevalidate: 10,
+      maxEntries: mode === 'evict' ? 1 : 8,
+    })
+    const old = { id }
+    const next = { id: -id }
+    refs.push(new WeakRef(old), new WeakRef(next))
+    await cache.get('old', () => old)
+    time = 2
+    assert.equal(await cache.get('old', slow), old)
+    await setImmediate()
+    if (mode === 'invalidate') cache.invalidate('old')
+    if (mode === 'clear') cache.clear()
+    await cache.get('new', () => next)
+    assert.equal(cache.has('old'), false)
+    assert.equal(cache.peek('new'), next)
+  }
+  let rendered = 0,
+    cleaned = 0
+  function boundary(id, started) {
+    const payload = { id }
+    refs.push(new WeakRef(payload))
+    return streamBoundary('body', () => {
+      current.onCleanup(() => {
+        cleaned++
+      })
+      return defer(
+        () => {
+          started()
+          return transport
+        },
+        () => {
+          rendered++
+          return String(payload.id)
+        },
+      )
+    })
+  }
+  async function disconnect(id) {
+    const controller = new AbortController()
+    const reason = new Error('disconnect')
+    let sink, started
+    const ready = new Promise((done) => {
+      started = done
+    })
+    const writer = new WritableStream({
+      start(value) {
+        sink = value
+      },
+    })
+    const source = renderToStream([boundary(id, started)], controller.signal)
+    const stopped = assert.rejects(
+      pipeToWritable(source, writer, { signal: controller.signal }),
+      (error) => error === reason,
+    )
+    await ready
+    if (id % 2) controller.abort(reason)
+    else sink.error(reason)
+    await stopped
+    assert.equal(writer.locked, false)
+  }
+  try {
+    for (let i = 0; i < 64; i++) {
+      for (const mode of ['clear', 'invalidate', 'evict']) await refresh(mode, i)
+      await disconnect(i)
+    }
+    await setImmediate()
+    assert.equal(cleaned, 64)
+    assert.equal(await retained(refs), 0, 'Unsettled transports retained stale route data or views')
+    assert.equal(signals.length, 64 * 3)
+    for (const signal of signals) {
+      assert.equal(signal.aborted, true)
+      assert.equal(signal.reason.name, 'AbortError')
+    }
+  } finally {
+    resolve(null)
+  }
+  await setImmediate()
+  assert.equal(rendered, 0)
+  console.log(
+    'Abandoned cache and stream payloads',
+    '0/' + refs.length,
+    'retained before transport settlement',
+  )
+}
+
+await testAbandonedWork()
+
 const { JSDOM } = await import('jsdom')
 const { hydrate, listBlock, element } = await import('bingox/hydrate')
 const { embed } = await import('bingox/embed')
@@ -503,6 +610,65 @@ const pages = Array.from({ length: count }, guardedPage)
 const retainedPages = await retained(pages)
 console.log('disposed routers', retainedPages + '/' + count, 'page records still reachable')
 assert.equal(retainedPages, 0)
+// A cached loader also closes over parent data. Releasing the cache entry
+// must detach that context even if user code ignores its shared abort signal.
+async function pendingPageData() {
+  let release
+  const gate = new Promise((done) => {
+    release = done
+  })
+  const refs = []
+  let aborted = 0
+  const page = () => null
+  function parent() {
+    const payload = { value: refs.length }
+    refs.push(new WeakRef(payload))
+    return payload
+  }
+  function stall({ signal }) {
+    signal.addEventListener(
+      'abort',
+      () => {
+        aborted++
+      },
+      { once: true },
+    )
+    return gate
+  }
+  async function visit() {
+    const cache = createRouteCache()
+    const [router, dispose] = current.createRoot((stop) => [
+      createRouter(
+        {
+          '/': page,
+          '/item': layout(page, { page: route(page, stall, { cache: {} }) }, parent),
+        },
+        { cache, mode: 'history' },
+      ),
+      stop,
+    ])
+    try {
+      const slow = router.navigate('/item/page')
+      await setImmediate()
+      await router.navigate('/')
+      assert.equal(await slow, false)
+    } finally {
+      dispose()
+      cache.clear()
+    }
+  }
+  try {
+    for (let i = 0; i < 64; i++) await visit()
+    assert.equal(refs.length, 64)
+    assert.equal(aborted, 64)
+    const live = await retained(refs)
+    console.log('Abandoned cached parent payloads', live + '/' + refs.length, 'still reachable')
+    assert.equal(live, 0)
+  } finally {
+    release(null)
+  }
+}
+await pendingPageData()
 finishGuard(true)
 finishLoad({ default: () => null })
 await setImmediate()
