@@ -315,6 +315,156 @@ describe('progressive hydration', () => {
     stream.dispose()
   })
 
+  it.each(['delivery', 'finish'])(
+    'claims a boundary when only a gap is removed (%s)',
+    async (mode) => {
+      const root = document.createElement('main')
+      root.innerHTML = await render(streamBoundary('editor', () => 'saved'))
+      const original = root.firstElementChild!
+      const view = vi.fn(() => 'saved')
+      const stream = hydrateStream(root, { editor: view })
+      const gap = document.createElement('aside')
+      original.replaceWith(original.cloneNode(true), gap)
+      await Promise.resolve()
+      expect(stream.retry('editor')).toBe(false)
+      gap.remove()
+      if (mode === 'delivery') {
+        await Promise.resolve()
+        expect(stream.retry('editor')).toBe(true)
+      }
+      expect(stream.finish()).toEqual([])
+      expect(view).toHaveBeenCalledTimes(2)
+      stream.dispose()
+    },
+  )
+
+  it('checks duplicate IDs when removing a gap exposes another complete host', async () => {
+    const root = document.createElement('main')
+    root.innerHTML = await render(streamBoundary('editor', () => 'saved'))
+    root.insertAdjacentHTML(
+      'beforeend',
+      '<div data-bingox-boundary="editor">other</div><i></i><!--bx:ready-->',
+    )
+    const view = vi.fn(() => 'saved')
+    const onError = vi.fn()
+    const stream = hydrateStream(root, { editor: view }, { onError })
+    root.querySelector('i')!.remove()
+    expect(stream.finish()).toEqual([])
+    expect(view).toHaveBeenCalledOnce()
+    expect(onError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: 'render', boundary: 'editor' }),
+    )
+    stream.dispose()
+    expect(root.textContent).toBe('other')
+  })
+
+  describe.each(['bind:value', 'bind:committed'])('%s boundary ownership', (binding) => {
+    const markup = '<input name="customer" value="server">'
+    function editor(waiting: boolean) {
+      const root = document.createElement('main')
+      root.innerHTML = '<div data-bingox-boundary="a">' + markup + '</div><!--bx:ready-->'
+      const host = root.firstElementChild!
+      const old = host.querySelector('input')!
+      const a = signal('server')
+      const b = signal('server')
+      const write = vi.fn((next: unknown) => {
+        b.value = String(next)
+      })
+      const cleanup = vi.fn()
+      const stream = hydrateStream(root, {
+        a() {
+          if (waiting) throw Error('Waiting for data')
+          onCleanup(cleanup)
+          return h('input', { name: 'customer', [binding]: a }, [])
+        },
+        b: () => h('input', { name: 'customer', [binding]: [() => b.value, write] }, []),
+      })
+      old.value = 'draft A'
+      old.dispatchEvent(new Event('input', { bubbles: true }))
+      return {
+        root,
+        host,
+        old,
+        a,
+        b,
+        write,
+        cleanup,
+        stream,
+        ready() {
+          waiting = false
+        },
+      }
+    }
+
+    it.each([true, false])(
+      'does not transfer edits on rename (unavailable = %s)',
+      async (waiting) => {
+        const { host, a, b, write, stream } = editor(waiting)
+        host.setAttribute('data-bingox-boundary', 'b')
+        await Promise.resolve()
+        expect(stream.retry('b')).toBe(true)
+        expect(write).not.toHaveBeenCalled()
+        expect(a.value).toBe(waiting ? 'server' : 'draft A')
+        expect(b.value).toBe('server')
+        expect(host.querySelector('input')!.value).toBe('server')
+        stream.dispose()
+      },
+    )
+
+    it('protects a field inserted while the original view is waiting', async () => {
+      const { host, write, stream } = editor(true)
+      host.innerHTML = markup
+      await Promise.resolve()
+      host.querySelector('input')!.value = 'another edit'
+      host.setAttribute('data-bingox-boundary', 'b')
+      expect(stream.finish()).toEqual(['a'])
+      expect(write).not.toHaveBeenCalled()
+      stream.dispose()
+    })
+
+    it('recovers an edit on same-ID retry', () => {
+      const { host, old, a, ready, write, stream } = editor(true)
+      expect(stream.finish()).toEqual(['a', 'b'])
+      ready()
+      expect(stream.retry('a')).toBe(true)
+      expect(host.querySelector('input')).toBe(old)
+      expect(a.value).toBe('draft A')
+      expect(write).not.toHaveBeenCalled()
+      stream.dispose()
+    })
+
+    it.each(['b', 'unknown'])(
+      'keeps the new control connected when renamed to %s',
+      async (next) => {
+        const { root, host, old, a, b, cleanup, stream } = editor(false)
+        document.body.append(root)
+        try {
+          host.setAttribute('data-bingox-boundary', next)
+          host.innerHTML = markup
+          const field = host.querySelector('input')!
+          field.value = 'draft B'
+          field.focus()
+          field.setSelectionRange(1, 4)
+          await Promise.resolve()
+          expect(cleanup).toHaveBeenCalledOnce()
+          old.value = 'stale'
+          old.dispatchEvent(new Event('input'))
+          expect(a.value).toBe('draft A')
+          expect(b.value).toBe(next === 'b' ? 'draft B' : 'server')
+          expect(host.querySelector('input')).toBe(field)
+          expect(field.value).toBe('draft B')
+          expect(document.activeElement).toBe(field)
+          expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4])
+          stream.dispose()
+          if (next === 'unknown') expect(host.querySelector('input')).toBe(field)
+        } finally {
+          stream.dispose()
+          root.remove()
+        }
+      },
+    )
+  })
+
   it('drains a late host before an existing marker exactly once at finish', () => {
     const root = document.createElement('main')
     root.innerHTML = '<!--bx:ready-->'

@@ -76,6 +76,14 @@ function launch(load: CacheLoader<unknown>, pending: Pending) {
   observe(work, pending.sink)
 }
 
+// A transport can keep its signal indefinitely. An implicit stack on a
+// router-owned reason can retain the caller's records even after settlement.
+export function abortReason(message: string) {
+  const reason = new DOMException(message, 'AbortError')
+  Reflect.set(reason, 'stack', String(reason))
+  return reason
+}
+
 // An evicted refresh has no background owner. Existing foreground readers
 // still own their result and can cancel independently of a replacement entry.
 function release(entry?: Entry) {
@@ -85,11 +93,7 @@ function release(entry?: Entry) {
   if (pending.readers.size) return
   pending.sink.complete = undefined
   entry!.pending = undefined
-  // A transport may retain its signal indefinitely. Drop the implicit stack
-  // of this internal reason so it cannot keep the caller's records alive.
-  const reason = new DOMException('Route refresh discarded', 'AbortError')
-  Reflect.set(reason, 'stack', String(reason))
-  pending.controller.abort(reason)
+  pending.controller.abort(abortReason('Route refresh discarded'))
 }
 
 const finiteDuration = (value: number | undefined, fallback: number, name: string) => {

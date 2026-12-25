@@ -47,9 +47,16 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   let observed = false
   let rebound = false
   const revision = queryRevision.get(binding)
-  let owner = composing && target ? untrack(target) : undefined
+  // A keyboard may omit the trailing input. Do not retain the previous record
+  // while waiting to check a conversion delivered after compositionend.
+  function capture() {
+    if (!target) return
+    const [record, key] = untrack(target)
+    return { record: new WeakRef(record), key: property(key) }
+  }
+  let owner = composing ? capture() : undefined
   let generation = composing && revision ? untrack(revision) : undefined
-  let interrupted: Interrupted | undefined
+  let completion: Completion | undefined
   function restore() {
     node.value = read(binding) as string
   }
@@ -58,7 +65,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     notify(node)
   }
   function start(mode: 'implicit' | 'explicit') {
-    interrupted = undefined
+    completion = undefined
     composing = mode
     if (opaque) {
       // Preserve the keyboard's first implicit input while earlier work drains.
@@ -66,11 +73,11 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       if (!composing || !edits.has(node)) return
     }
     rebound = false
-    owner = target ? untrack(target) : undefined
+    owner = capture()
     generation = revision ? untrack(revision) : undefined
     notify(node)
   }
-  function finish() {
+  function finish(data?: string) {
     if (opaque && composing) {
       // A second record can be selected and committed in the same task.
       flushSync()
@@ -78,18 +85,15 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     }
     // A compositionend listener can switch records before the keyboard's
     // trailing input. The next implicit composition starts a fresh session.
-    if (composing) interrupted = { echo: node.value }
-    const captured = owner
-    owner = undefined
+    if (composing) completion = { echo: node.value, data }
     composing = undefined
-    const next = captured && target ? untrack(target) : undefined
+    const next = owner && target ? untrack(target) : undefined
     if (
       rebound ||
-      (captured &&
-        next &&
-        (next[0] !== captured[0] || property(next[1]) !== property(captured[1]))) ||
+      (owner && next && (next[0] !== owner.record.deref() || property(next[1]) !== owner.key)) ||
       (revision && generation !== untrack(revision))
     ) {
+      if (completion) completion.stale = true
       restore()
       notify(node)
       return
@@ -102,7 +106,8 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     } else commit()
   }
   function reset() {
-    if (composing) interrupted = {}
+    if (composing) completion = { stale: true }
+    else if (completion) completion.stale = true
     owner = undefined
     composing = undefined
     trackDraft(node)
@@ -119,28 +124,33 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   if (composing) trackDraft(node)
   onCleanup(() => forgetEdit(node))
   listen(node, 'compositionstart', () => start('explicit'))
-  listen(node, 'compositionend', () => {
-    if (interrupted) {
-      interrupted.echo = node.value
+  listen(node, 'compositionend', (event) => {
+    const data = (event as CompositionEvent).data
+    if (completion) {
+      completion.echo = node.value
+      completion.data = data
       restore()
       return
     }
-    finish()
+    finish(data)
   })
   listen(node, 'focus', () => {
     // Keep a late compositionend valid through blur, up to the next focus.
+    completion = undefined
     if (!composing) return
-    owner = undefined
-    composing = undefined
-    restore()
+    reset()
     notify(node)
   })
   listen(node, 'input', (event) => {
-    if (interrupted && discardEcho(interrupted, node, event as InputEvent)) {
-      if (!(event as InputEvent).isComposing) interrupted = undefined
-      return restore()
+    if (completion && trailingInput(completion, node, event as InputEvent)) {
+      const last = completion
+      if (!(event as InputEvent).isComposing) completion = undefined
+      if (last.stale || node.value === last.echo || (opaque && read(binding) !== last.echo))
+        return restore()
+      // A conversion may replace the preedit. Check its original owner again.
+      return finish()
     }
-    interrupted = undefined
+    completion = undefined
     if ((event as InputEvent).isComposing) {
       if (!composing) start('implicit')
       else notify(node)
@@ -299,10 +309,16 @@ const numeric: InputBinding<number> = {
 
 type TextInput = HTMLInputElement | HTMLTextAreaElement
 // A reset can race with the keyboard's last compositionend and its input echo.
-type Interrupted = { echo?: string }
-function discardEcho(interrupted: Interrupted, node: TextInput, event: InputEvent) {
-  if (event.isComposing) return interrupted.echo === undefined
-  return event.inputType === 'insertFromComposition' || node.value === interrupted.echo
+// An explicit ordinary edit starts a new session, even when the text matches.
+// Some engines omit the input type but deliver the converted text as data.
+type Completion = { echo?: string; data?: string; stale?: boolean }
+function trailingInput(last: Completion, node: TextInput, event: InputEvent) {
+  if (event.isComposing) return last.echo === undefined
+  if (event.inputType)
+    return (
+      event.inputType === 'insertFromComposition' || event.inputType === 'insertCompositionText'
+    )
+  return node.value === last.echo || (!!last.data && event.data === last.data)
 }
 
 // Keep draft ownership on the control. Form association may change while a
@@ -604,6 +620,22 @@ function watchFields(
   version: () => number,
 ) {
   let root: FormRoot | undefined
+  let detached: Node | undefined
+  let resize: ResizeObserver | undefined
+  const observer = new window.MutationObserver((records) => {
+    if (records.some(affectsFields) && update()) flushSync()
+  })
+  const options = {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributeOldValue: true,
+    attributeFilter: [...constraints, 'id'],
+  }
+  observer.observe(node, options)
+  function reattach() {
+    if (membership.get(node) === update && register() && update()) flushSync()
+  }
   function unregister() {
     if (!root) return
     const entry = associations.get(root)!
@@ -621,7 +653,26 @@ function watchFields(
       tree.nodeType === window.Node.DOCUMENT_NODE
         ? (tree as FormRoot)
         : doc
-    if (next === root) return false
+    // Inserting a detached container into a shadow root produces no document
+    // mutation. Until attached, watch the container for constraint changes and
+    // the first layout for associations outside the container. No polling.
+    const container = next !== tree && root ? tree : undefined
+    const moved = container !== detached
+    if (moved) {
+      observer.disconnect()
+      observer.observe(node, options)
+      resize?.disconnect()
+      resize = undefined
+      detached = container
+      if (container) {
+        if (container !== node) observer.observe(container, options)
+        if (window.ResizeObserver) {
+          resize = new window.ResizeObserver(reattach)
+          resize.observe(node)
+        }
+      }
+    }
+    if (next === root) return moved
     unregister()
     const entry = associations.get(next) ?? observeOwners(next)
     entry.count++
@@ -662,21 +713,9 @@ function watchFields(
   register()
   // JSX refs can run before insertion. Bind the final shadow root once the
   // host has mounted, unless cleanup has already released this attachment.
-  if (root === doc)
-    queueMicrotask(() => {
-      if (membership.get(node) === update && register() && update()) flushSync()
-    })
-  const observer = new window.MutationObserver((records) => {
-    if (records.some(affectsFields) && update()) flushSync()
-  })
-  observer.observe(node, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributeOldValue: true,
-    attributeFilter: [...constraints, 'id'],
-  })
+  if (root === doc) queueMicrotask(reattach)
   onCleanup(() => {
+    resize?.disconnect()
     observer.disconnect()
     membership.delete(node)
     unregister()
@@ -780,8 +819,7 @@ export function smartInput(
     let submitOwner: HTMLFormElement | null = null
     let composing: 'explicit' | 'implicit' | undefined
     let blurred = false
-    let interrupted: Interrupted | undefined
-    let echo: string | undefined
+    let completion: Completion | undefined
     let editing = node.ownerDocument.activeElement === node
     let previous = untrack(current)
     function cancel() {
@@ -814,8 +852,9 @@ export function smartInput(
       )
         return false
       cancel()
+      if (completion && (next.record !== previous.record || !Object.is(next.key, previous.key)))
+        completion.stale = true
       previous = next
-      echo = undefined
       display(next.value)
       return true
     }
@@ -910,49 +949,58 @@ export function smartInput(
     }
     function start(mode: typeof composing) {
       cancel()
-      interrupted = undefined
+      completion = undefined
       composing = mode
-      echo = undefined
       watchSubmit()
     }
-    function finish() {
-      if (interrupted) {
-        interrupted.echo = node.value
+    function finish(event?: Event) {
+      const data = (event as CompositionEvent | undefined)?.data
+      if (completion) {
+        completion.echo = node.value
+        completion.data = data
         display(current().value)
         return
       }
       if (!composing) return
       composing = undefined
-      const text = node.value
-      if (!input(blurred)) interrupted = { echo: text }
-      if (blurred && !node.validity.customError) display(current().value)
+      // Keep the completed edit through a sync triggered by a compositionend
+      // listener. A changed receiver, property or query revision invalidates it.
+      completion = { echo: node.value, data }
+      if (!input(blurred)) completion.stale = true
+      if (blurred && !node.validity.customError) {
+        display(current().value)
+        if (!completion.stale) completion.echo = node.value
+      }
       blurred = false
-      echo = node.value
     }
     listen(node, 'compositionstart', () => start('explicit'))
     listen(node, 'compositionend', finish)
     listen(node, 'input', (event) => {
-      if (interrupted && discardEcho(interrupted, node, event as InputEvent)) {
-        if (!(event as InputEvent).isComposing) interrupted = undefined
-        return display(current().value)
+      if (completion && trailingInput(completion, node, event as InputEvent)) {
+        const last = completion
+        if (!(event as InputEvent).isComposing) completion = undefined
+        if (last.stale) return display(current().value)
+        // A duplicate must not restart a timer or parse formatted money.
+        if (last.echo === node.value) {
+          sync()
+          return
+        }
       }
-      interrupted = undefined
+      completion = undefined
       // Hydration may have missed the start of a composition session.
       if ((event as InputEvent).isComposing) {
         if (!composing) start('implicit')
       } else if (composing === 'implicit') finish()
-      else if (!composing) {
-        const duplicate = echo === node.value
-        echo = undefined
-        if (!duplicate) input()
-      }
+      else if (!composing) input()
     })
     listen(node, 'focus', () => {
+      completion = undefined
       editing = true
       if (blurred && composing) {
         // A keyboard can close without an end event. Wait through blur for a
         // late commit, then abandon only the interrupted preedit on refocus.
         composing = undefined
+        completion = { stale: true }
         cancel()
         previous = untrack(current)
         display(previous.value)
@@ -976,7 +1024,7 @@ export function smartInput(
         display(current().value)
         // A trailing input can follow compositionend and a synchronous blur.
         // The displayed currency is now formatted, no longer the raw edit.
-        if (echo !== undefined) echo = node.value
+        if (completion && !completion.stale) completion.echo = node.value
       }
     })
     edits.set(node, {
@@ -991,9 +1039,9 @@ export function smartInput(
       },
       flush,
       reset() {
-        if (composing) interrupted = {}
+        if (composing) completion = { stale: true }
+        else if (completion) completion.stale = true
         composing = undefined
-        echo = undefined
         blurred = false
         cancel()
         previous = untrack(current)

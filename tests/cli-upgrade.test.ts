@@ -559,3 +559,56 @@ it.each(['lock', 'installed'] as const)(
     expect(command(root, 'doctor').issues).toEqual([])
   },
 )
+
+it.each(['linked', 'copied'])(
+  'refuses a linked dependency directory under a %s widget without scanning it',
+  (mode) => {
+    const root = project()
+    const { packages, save } = installedCopies(root)
+    const installed = 'node_modules/widget'
+    const path = mode === 'linked' ? 'widget' : installed
+    if (mode === 'linked') {
+      const file = join(root, 'package.json')
+      const app = read(file)
+      app.dependencies.widget = 'file:widget'
+      writeFileSync(file, JSON.stringify(app))
+      packages[''] = app
+      packages[installed] = { link: true, resolved: path }
+      symlinkSync('../widget', join(root, installed), 'dir')
+    }
+    const pkg = { name: 'widget', version: '1.0.0' }
+    packages[path] = pkg
+    save()
+    mkdirSync(join(root, path), { recursive: true })
+    writeFileSync(join(root, path, 'package.json'), JSON.stringify(pkg))
+    const modules = path + '/node_modules'
+    symlinkSync(join(root, 'node_modules'), join(root, modules), 'dir')
+    expectRefusal(root, /Unverified dependency directory/)
+    expect(command(root, 'upgrade', '--dry-run').issues).toEqual([
+      'Unverified dependency directory at ' + modules,
+    ])
+  },
+)
+
+it.each(['lock', 'installed'])(
+  'refuses an unversioned private dependency in the %s tree even if the target satisfies its range',
+  (source) => {
+    const root = project()
+    const { packages, save } = installedCopies(root)
+    const widget = 'node_modules/widget'
+    const path = widget + '/node_modules/@bingox/router'
+    const version = read(join(root, 'vendor/router/package.json')).version
+    const pkg = { name: 'widget', dependencies: { '@bingox/router': version } }
+    const router = { name: '@bingox/router', version }
+    packages[widget] = pkg
+    packages[path] = source === 'lock' ? { name: router.name } : { version }
+    save()
+    mkdirSync(join(root, path), { recursive: true })
+    writeFileSync(join(root, widget, 'package.json'), JSON.stringify(pkg))
+    writeFileSync(
+      join(root, path, 'package.json'),
+      JSON.stringify(source === 'installed' ? { name: router.name } : router),
+    )
+    expectRefusal(root, /Unverified package version.*router/)
+  },
+)

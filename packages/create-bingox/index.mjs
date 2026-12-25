@@ -65,8 +65,10 @@ await run(async (target, name, template) => {
     await build({
       // Keep checkout and temporary paths out of generated bundle comments.
       absWorkingDir: dirname(packages),
-      // Share the private Reaction class without exposing it on the root entry.
-      entryPoints: (core ? ['index', 'compute'] : ['index']).map((name) => join(src, name + '.js')),
+      // Share private reactions and mount ownership without exposing them on the root entry.
+      entryPoints: (core ? ['index', 'compute', 'mount-context'] : ['index']).map((name) =>
+        join(src, name + '.js'),
+      ),
       splitting: core,
       chunkNames: 'shared-[hash]',
       bundle: !store,

@@ -17,6 +17,7 @@ import {
   type ForProps,
   type Signal,
 } from './index.js'
+import { releaseMount } from './mount-context.js'
 import { boundaryAttribute, boundaryEnd, checkBoundaryId } from './boundary.js'
 import { claimPreedits, observePreedits, preedit } from './preedit.js'
 import { formElement } from './forms.js'
@@ -751,6 +752,8 @@ export function hydrateStream(
     regions.set(id, { view })
   }
   const owners = new WeakMap<Node, string>()
+  const fieldOwners = new WeakMap<Element, string>()
+  const controls = 'input, textarea, select'
   const edits = observePreedits(root)
   let disposed = false
   let finished = false
@@ -775,7 +778,10 @@ export function hydrateStream(
 
   function cleanup(id: string, host: Element, stop: () => void) {
     try {
-      stop()
+      // A single delivery can rename a host and replace its contents. Keep
+      // the successor connected (including focus and ongoing composition).
+      if (host.getAttribute(boundaryAttribute) !== id) releaseMount(host, stop)
+      else stop()
     } catch (error) {
       report(id, 'cleanup', error, host)
     }
@@ -790,6 +796,12 @@ export function hydrateStream(
     if (stop) cleanup(id, host, stop)
   }
 
+  function rememberFields(id: string, tree: Element) {
+    if (tree.matches(controls) && !fieldOwners.has(tree)) fieldOwners.set(tree, id)
+    for (const field of tree.querySelectorAll(controls))
+      if (!fieldOwners.has(field)) fieldOwners.set(field, id)
+  }
+
   function retry(id: string) {
     const region = regions.get(id)
     const host = region?.host
@@ -798,6 +810,12 @@ export function hydrateStream(
     region.busy = true
     let reported = false
     try {
+      // Never adopt a different boundary's draft, even when the field
+      // names match. A replacement control has its own DOM identity.
+      for (const field of host.querySelectorAll(controls)) {
+        const owner = fieldOwners.get(field)
+        if (owner && owner !== id) field.remove()
+      }
       const stop = claimPreedits(edits.fields, () =>
         hydrate(region.view, host, {
           ...options,
@@ -820,6 +838,9 @@ export function hydrateStream(
       return false
     } finally {
       region.busy = false
+      // Include both server controls left by a failed view and those
+      // created during mismatch repair. Weak keys do not retain old DOM.
+      if (owned(id, host)) rememberFields(id, host)
     }
   }
 
@@ -864,10 +885,20 @@ export function hydrateStream(
         if (target.nextSibling) markers.add(target.nextSibling)
       } else if (target === root) {
         for (const node of record.removedNodes) releaseStale(node)
+        // Removing a gap can complete an existing host without inserting anything.
+        if (record.removedNodes.length && record.nextSibling) markers.add(record.nextSibling)
         for (const node of record.addedNodes) {
           if (node.nodeType === 8) markers.add(node)
           else if (node instanceof HTMLDivElement && node.nextSibling) markers.add(node.nextSibling)
         }
+      } else if (target instanceof Element && record.addedNodes.length) {
+        // A dynamic view or a waiting server fallback can gain more fields.
+        // Never label a successor's new subtree with the outgoing ID.
+        const host = target.closest(`[${boundaryAttribute}]`)
+        const id = host && owners.get(host)
+        if (host && id && owned(id, host))
+          for (const node of record.addedNodes)
+            if (node instanceof Element) rememberFields(id, node)
       }
     }
     for (const marker of markers) accept(marker)

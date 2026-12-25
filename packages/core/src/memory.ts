@@ -27,7 +27,8 @@ export interface RememberOptions extends DraftIdentity {
 type Snapshot = { data: string; expires: number }
 interface DraftField {
   read(): string | undefined
-  accept(data: string, now: string | undefined): void
+  store(data: string, now: string | undefined): (() => void) | undefined
+  accept(data: string): void
   discard(): void
 }
 
@@ -239,7 +240,31 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
     memory.set(key, { data: '', expires: 0, previous: observed, cleared: true })
     if (memory.size > 1024) memory.delete(memory.keys().next().value!)
   }
-  return { load, save, clear }
+  // A synchronous storage wrapper can re-enter the same slot before the
+  // native call returns. Apply its last requested write after that call,
+  // when the bytes we actually own are known again.
+  let writing = false
+  let pending: (() => void) | undefined
+  function update(action: () => void) {
+    pending = action
+    if (writing) return
+    writing = true
+    try {
+      while (pending) {
+        const apply = pending
+        pending = undefined
+        apply()
+      }
+    } finally {
+      writing = false
+      pending = undefined
+    }
+  }
+  return {
+    load,
+    save: (data: string, conditional?: boolean) => update(() => save(data, conditional)),
+    clear: () => update(clear),
+  }
 }
 
 // A snapshot is external input. Reject non-finite numbers and keys that
@@ -301,27 +326,34 @@ function restore<T>(
   }
   let last = untrack(() => serialize(cell.value))
   const scope = settings.scope
+  let revision = 0
   // Keep the original application value separate from a restored draft.
   let baseline = scope && saved !== undefined ? untrack(() => serialize(initial)) : last
   if (scope) {
     const field: DraftField = {
       read: () => serialize(cell.value),
-      accept(data, now) {
+      accept(data) {
         baseline = data
-        if (now === data) {
-          last = now
-          slot.clear()
-        } else {
-          // The user typed while saving. Persist even a return to the old
-          // baseline, and leave the live value untouched.
-          if (now !== undefined) {
-            last = now
-            slot.save(now, true)
+      },
+      store(data, now) {
+        const ticket = ++revision
+        if (now === undefined) return
+        last = now
+        if (now === data) slot.clear()
+        else slot.save(now, true)
+        // Cancellation can also leave the next receipt pending, or unmount
+        // the form. Restore the live draft only if no later writer took over.
+        if ((now === data) !== (now === baseline)) {
+          return () => {
+            if (ticket !== revision) return
+            if (now === baseline) slot.clear()
+            else slot.save(now, true)
           }
         }
       },
       discard() {
         if (baseline === undefined) return
+        revision++
         last = baseline
         slot.clear()
         if (field.read() !== baseline) cell.value = JSON.parse(baseline, snapshotValue)
@@ -340,6 +372,7 @@ function restore<T>(
     // fields to keep tracking future edits, but never store the transient reset.
     const data = serialize(cell.value)
     if (!scope?.resetting && data !== undefined && data !== last) {
+      revision++
       last = data
       // A form can reset independently of draft.discard(). Returning to the
       // accepted model must not publish an obsolete value over another tab.
@@ -459,9 +492,21 @@ export function useDraft<T>(form?: {
             if (scope.pending !== save) return false
           }
           if (!current()) return false
-          cancel()
+          // Storage callbacks can also revoke this receipt. Stage all side
+          // effects before publishing any of the accepted field baselines.
+          const rollback: (() => void)[] = []
           for (const [field, { sent, live }] of values) {
-            if (sent !== undefined) untrack(() => field.accept(sent, live))
+            if (sent !== undefined) {
+              const undo = untrack(() => field.store(sent, live))
+              if (undo) rollback.push(undo)
+            }
+            if (scope.pending !== save) {
+              for (const undo of rollback) untrack(undo)
+              return false
+            }
+          }
+          for (const [field, { sent }] of values) {
+            if (sent !== undefined) field.accept(sent)
           }
           form?.markSaved(snapshot as T)
           return true

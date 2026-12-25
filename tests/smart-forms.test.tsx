@@ -945,3 +945,105 @@ it('keeps pending draft submissions working with native validation opt-outs', ()
     stop()
   }
 })
+
+it.each(['receiver', 'property', 'query'])(
+  'keeps delayed composition with its original %s through a listener and a flush',
+  async (target) => {
+    vi.useFakeTimers()
+    for (const echo of ['plain', 'marked', 'converted']) {
+      history.replaceState(null, '', '/first?q=same')
+      const first = { a: 'same', b: 'same' }
+      const second = { ...first }
+      const row = signal(first)
+      const key = signal<keyof typeof first>('a')
+      function switchOwner() {
+        if (target === 'receiver') row.value = second
+        else if (target === 'property') key.value = 'b'
+        else {
+          history.replaceState(null, '', '/second?q=same')
+          window.dispatchEvent(new Event('popstate'))
+        }
+      }
+      function Editor() {
+        let term = queryParam('q', '')
+        if (target === 'query')
+          return <input bind:value={term} debounce={20} onCompositionEnd={switchOwner} />
+        return (
+          <input bind:value={row.value[key.value]} debounce={20} onCompositionEnd={switchOwner} />
+        )
+      }
+      const host = document.createElement('div')
+      const stop = mount(Editor, host)
+      const read = () =>
+        target === 'query' ? location.pathname + location.search : row.value[key.value]
+      try {
+        const node = host.querySelector('input')!
+        node.dispatchEvent(new CompositionEvent('compositionstart'))
+        node.value = 'kan'
+        node.dispatchEvent(new InputEvent('input', { isComposing: true }))
+        const data = echo === 'plain' ? 'kan' : '\u6f22'
+        node.dispatchEvent(new CompositionEvent('compositionend', { data }))
+        await nextTick()
+        expect(node.value).toBe('same')
+        node.value = data
+        const inputType = echo === 'marked' ? 'insertFromComposition' : ''
+        node.dispatchEvent(new InputEvent('input', { data, inputType }))
+        vi.advanceTimersByTime(30)
+        expect(read()).toBe(target === 'query' ? '/second?q=same' : 'same')
+        expect(node.value).toBe('same')
+        input(node, 'fresh')
+        vi.advanceTimersByTime(30)
+        expect(read()).toBe(target === 'query' ? '/second?q=fresh' : 'fresh')
+        expect(first.a).toBe('same')
+      } finally {
+        stop()
+      }
+    }
+  },
+)
+
+it.each(['committed', 'delayed'])('accepts final conversions and fresh %s edits', async (kind) => {
+  vi.useFakeTimers()
+  const row = signal({ name: '' })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const stop = mount(
+    () =>
+      kind === 'committed' ? (
+        <input bind:committed={row.value.name} />
+      ) : (
+        <input bind:value={row.value.name} debounce={20} />
+      ),
+    host,
+  )
+  try {
+    const node = host.querySelector('input')!
+    node.focus()
+    function compose(data: string) {
+      node.dispatchEvent(new CompositionEvent('compositionstart'))
+      node.value = 'kan'
+      node.dispatchEvent(new InputEvent('input', { isComposing: true }))
+      node.dispatchEvent(new CompositionEvent('compositionend', { data }))
+    }
+    compose('\u6f22')
+    await nextTick()
+    node.value = '\u6f22'
+    node.dispatchEvent(new InputEvent('input', { inputType: 'insertFromComposition' }))
+    vi.advanceTimersByTime(30)
+    expect([node.value, row.value.name]).toEqual(['\u6f22', '\u6f22'])
+    for (const refocus of [true, false]) {
+      compose('kan')
+      vi.advanceTimersByTime(30)
+      if (refocus) node.blur()
+      row.value = { name: '' }
+      await nextTick()
+      if (refocus) node.focus()
+      node.value = 'kan'
+      node.dispatchEvent(new InputEvent('input', { inputType: refocus ? '' : 'insertText' }))
+      vi.advanceTimersByTime(30)
+      expect([node.value, row.value.name]).toEqual(['kan', 'kan'])
+    }
+  } finally {
+    stop()
+  }
+})

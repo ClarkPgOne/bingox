@@ -108,6 +108,14 @@ const manifest = (dir) => JSON.parse(read(join(dir, 'package.json')))
 // npm's manifest can miss extra packages on disk after a manual copy.
 // Walk nested package roots only, without following project symlinks.
 function installedPackages(root, issues, visit, dir = 'node_modules') {
+  const directory = stat(join(root, dir))
+  if (!directory) return
+  // Only declared package links have verified destinations. Never recurse
+  // through a linked dependency root, including one inside a local widget.
+  if (!directory.isDirectory()) {
+    issues.push('Unverified dependency directory at ' + dir)
+    return
+  }
   for (const item of readdirSync(join(root, dir), { withFileTypes: true })) {
     if (item.name.startsWith('.') || !(item.isDirectory() || item.isSymbolicLink())) continue
     const path = dir + '/' + item.name
@@ -120,8 +128,7 @@ function installedPackages(root, issues, visit, dir = 'node_modules') {
     if (item.name.startsWith('@')) installedPackages(root, issues, visit, path)
     else {
       visit(path)
-      if (stat(join(root, path, 'node_modules'))?.isDirectory())
-        installedPackages(root, issues, visit, path + '/node_modules')
+      installedPackages(root, issues, visit, path + '/node_modules')
     }
   }
 }
@@ -207,6 +214,11 @@ function inspect(root, snapshot) {
       // A lock entry can omit a name, but an explicit alias cannot provide this package.
       if (dep.name !== undefined && dep.name !== name) {
         const issue = 'Unexpected package name at ' + key + ': ' + dep.name
+        if (!issues.includes(issue)) issues.push(issue)
+        return
+      }
+      if (typeof dep.version !== 'string' || !semver.valid(dep.version)) {
+        const issue = 'Unverified package version at ' + key
         if (!issues.includes(issue)) issues.push(issue)
         return
       }
@@ -319,7 +331,11 @@ function inspect(root, snapshot) {
       if (!declaredLinks.has(path)) issues.push('Unverified installed link at ' + path)
       return
     }
-    if (!stat(join(root, path, 'package.json'))) return
+    if (!stat(join(root, path, 'package.json'))) {
+      if (names.some((name) => path.endsWith('/node_modules/' + name)))
+        issues.push('Missing private package manifest at ' + path)
+      return
+    }
     const pkg = manifest(join(root, path))
     if (names.includes(pkg.name) && !path.endsWith('node_modules/' + pkg.name))
       issues.push(duplicate(pkg.name) + ' at ' + path)
@@ -343,7 +359,7 @@ function inspect(root, snapshot) {
     }
     onDisk[path] = pkg
     const nested = path + '/node_modules'
-    if (stat(join(root, nested))?.isDirectory()) installedPackages(root, issues, collect, nested)
+    installedPackages(root, issues, collect, nested)
   }
   for (const [path, pkg] of Object.entries(onDisk)) checkIncoming(path, pkg, path, onDisk)
   for (const id of ids) {

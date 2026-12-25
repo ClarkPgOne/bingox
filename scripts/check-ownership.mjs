@@ -50,7 +50,7 @@ export async function checkOwnership(browser) {
     await page.addScriptTag({ content: js })
 
     for (const kind of ['committed', 'delayed'])
-      for (const swap of [false, true]) {
+      for (const swap of ['none', 'before', 'listener']) {
         const edit = await page.evaluate(
           async ([kind, swap]) => {
             const dispose = window.startEditor()
@@ -64,7 +64,9 @@ export async function checkOwnership(browser) {
             f.dispatchEvent(
               new InputEvent('input', { isComposing: true, bubbles: true, data: 'from A' }),
             )
-            if (swap) row.value = second
+            if (swap === 'before') row.value = second
+            if (swap === 'listener')
+              f.addEventListener('compositionend', () => (row.value = second), { once: true })
             await window.testApi.nextTick()
             event('compositionend', { data: 'from A' })
             await new Promise((r) => setTimeout(r, 60))
@@ -89,7 +91,8 @@ export async function checkOwnership(browser) {
           },
           [kind, swap],
         )
-        const expected = swap ? ['equal', 'equal'] : ['from A', 'equal']
+        const cancelled = swap === 'before' || (kind === 'delayed' && swap === 'listener')
+        const expected = cancelled ? ['equal', 'equal'] : ['from A', 'equal']
         assert.deepEqual(edit.ended, expected, kind + ' composition')
         assert.deepEqual(edit.afterEcho, expected, kind + ' trailing input')
       }
@@ -119,16 +122,59 @@ export async function checkOwnership(browser) {
       }
     })
     assert.deepEqual(converted, ['equal', 'equal', 'fresh'])
-    for (const kind of ['fieldset', 'shadow', 'external']) {
+    for (const kind of ['committed', 'delayed']) {
+      const result = await page.evaluate(async (kind) => {
+        window.stopEditor = window.startEditor()
+        const { first, second, row } = window.editor
+        const f = document.querySelector('#' + kind)
+        f.focus()
+        f.dispatchEvent(new CompositionEvent('compositionstart'))
+        f.value = 'kan'
+        f.dispatchEvent(new CompositionEvent('compositionend', { data: '\u6f22' }))
+        await window.testApi.nextTick()
+        f.value = '\u6f22'
+        const conversion = new InputEvent('input')
+        Object.defineProperty(conversion, 'inputType', { value: 'insertFromComposition' })
+        f.dispatchEvent(conversion)
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        const converted = first.name
+        // Omit the trailing input this time. Type the same character for real
+        // in a new focus session on the empty replacement record.
+        f.dispatchEvent(new CompositionEvent('compositionstart'))
+        f.value = 'x'
+        f.dispatchEvent(new CompositionEvent('compositionend', { data: 'x' }))
+        f.blur()
+        second.name = ''
+        row.value = second
+        await window.testApi.nextTick()
+        f.focus()
+        return [converted, first.name, f.value]
+      }, kind)
+      assert.deepEqual(result, ['\u6f22', 'x', ''])
+      await page.keyboard.type('x')
+      const typed = await page.evaluate(async (kind) => {
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        const f = document.querySelector('#' + kind)
+        const result = [window.editor.second.name, f.value]
+        window.stopEditor()
+        return result
+      }, kind)
+      assert.deepEqual(typed, ['x', 'x'])
+    }
+    for (const kind of ['fieldset', 'shadow', 'external', 'late-fieldset', 'late-shadow']) {
       const validity = await page.evaluate(async (kind) => {
         const { createForm, createRoot, effect } = window.testApi
         const host = document.createElement('div')
         document.body.append(host)
-        const root = kind === 'shadow' ? host.attachShadow({ mode: 'open' }) : host
-        root.innerHTML =
-          kind === 'fieldset'
-            ? '<fieldset><form><input required name="x"></form></fieldset>'
-            : '<form id="a"></form><input name="x" form="a">'
+        const late = kind.startsWith('late-')
+        const root = late
+          ? document.createElement('div')
+          : kind === 'shadow'
+            ? host.attachShadow({ mode: 'open' })
+            : host
+        root.innerHTML = kind.endsWith('fieldset')
+          ? '<fieldset><form><input required name="x"></form></fieldset>'
+          : '<form id="a"></form><input name="x" form="a">'
         const input = root.querySelector('input'),
           form = root.querySelector('form')
         const s = createForm(
@@ -144,9 +190,13 @@ export async function checkOwnership(browser) {
           return dispose
         })
         const frame = () => new Promise((r) => requestAnimationFrame(r))
+        if (late) {
+          await frame()
+          host.attachShadow({ mode: 'open' }).append(root)
+        }
         await frame()
-        const before = [shown, s.valid]
-        if (kind === 'fieldset') root.querySelector('fieldset').disabled = true
+        const before = shown
+        if (kind.endsWith('fieldset')) root.querySelector('fieldset').disabled = true
         else input.required = true
         await frame()
         await frame()
@@ -161,11 +211,11 @@ export async function checkOwnership(browser) {
         host.remove()
         return res
       }, kind)
-      const wasValid = kind !== 'fieldset'
+      const wasValid = !kind.endsWith('fieldset')
       assert.deepEqual(validity, {
         kind,
         owned: true,
-        before: [wasValid, wasValid],
+        before: wasValid,
         after: [!wasValid, !wasValid],
         native: !wasValid,
       })

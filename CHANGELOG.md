@@ -1,5 +1,12 @@
 # Changelog
 
+## BingoX 1.8.0-rc.2 (local release candidate)
+
+- Keep streamed controls with their original boundary, preserve replacement markup and retry completion markers after a gap closes.
+- Separate input method echoes from new edits, refresh late-mounted form controls in shadow roots and keep storage callbacks from advancing an obsolete save.
+- Release removed route refreshes after navigation cancellation. Restore route builder compatibility, account for optional loaders and avoid duplicate notifications during recovery.
+- Refuse unverified dependency directories and private packages with no usable version before upgrading a starter.
+
 ## BingoX 1.8.0-rc.1 (local release candidate)
 
 - Preserve single-argument preload callbacks, discard unused SSR handoffs and keep newer navigations authoritative during rollback.

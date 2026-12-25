@@ -669,6 +669,90 @@ async function pendingPageData() {
   }
 }
 await pendingPageData()
+
+// A foreground navigation can join an expired entry's stale refresh. Keep
+// the transport signals alive beyond settlement and vary which owner leaves first.
+async function joinedRefresh() {
+  const gate = Promise.withResolvers()
+  const signals = []
+  const discarded = []
+  const active = []
+  const readers = []
+  const page = () => null
+  function stall({ signal }) {
+    signals.push(signal)
+    return gate.promise
+  }
+  async function visit(mode, cancel, removeFirst, keepReader = false) {
+    let now = 0
+    const cache = createRouteCache({
+      now: () => now,
+      maxAge: 1,
+      staleWhileRevalidate: 2,
+      maxEntries: 1,
+    })
+    const old = { id: signals.length }
+    const next = { id: signals.length }
+    const refs = keepReader ? active : discarded
+    refs.push(new WeakRef(old), new WeakRef(cache), new WeakRef(next))
+    const [router, dispose] = current.createRoot((stop) => [
+      createRouter(
+        { '/': page, '/item': route(page, stall, { cache: { key: 'item' } }) },
+        { mode: 'history', cache },
+      ),
+      stop,
+    ])
+    await cache.get('item', () => old)
+    now = 2
+    assert.equal(await router.navigate('/item'), true)
+    assert.equal(router.data, old)
+    assert.equal(router.navigate('/'), true)
+    now = 4
+    const pending = router.navigate('/item')
+    if (keepReader) readers.push(cache.revalidate('item', () => 'unexpected'))
+    const signal = signals.at(-1)
+    async function remove() {
+      if (mode === 'clear') cache.clear()
+      else if (mode === 'invalidate') cache.invalidate('item')
+      else await cache.get('other', () => 0)
+    }
+    if (removeFirst) await remove()
+    await setImmediate()
+    assert.equal(signal.aborted, false)
+    if (cancel === 'supersede') assert.equal(router.navigate('/'), true)
+    dispose()
+    assert.equal(await pending, false)
+    if (!removeFirst) await remove()
+    assert.equal(signal.aborted, !keepReader)
+    if (!keepReader) assert.equal(signal.reason.name, 'AbortError')
+    await cache.get('new', () => next)
+  }
+  try {
+    for (const mode of ['clear', 'invalidate', 'evict']) {
+      for (const cancel of ['dispose', 'supersede']) {
+        for (const removeFirst of [true, false]) {
+          for (let i = 0; i < 16; i++) await visit(mode, cancel, removeFirst)
+        }
+      }
+      await visit(mode, 'dispose', true, true)
+    }
+    assert.equal(await retained(discarded), 0, 'Cancelled refresh retained data before settlement')
+    assert.equal(await retained(active, active.length), active.length, 'Lost active reader data')
+  } finally {
+    gate.resolve('refreshed')
+  }
+  assert.deepEqual(await Promise.all(readers), ['refreshed', 'refreshed', 'refreshed'])
+  const refs = [...discarded, ...active]
+  assert.equal(await retained(refs), 0, 'Held signals retained data after refresh settlement')
+  assert.equal(signals.length, 3 * (4 * 16 + 1))
+  assert.equal(signals.filter((signal) => !signal.aborted).length, readers.length)
+  console.log(
+    'Joined refreshes',
+    '0/' + refs.length,
+    'objects retained with transport signals held',
+  )
+}
+await joinedRefresh()
 finishGuard(true)
 finishLoad({ default: () => null })
 await setImmediate()

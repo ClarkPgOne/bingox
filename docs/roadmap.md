@@ -35,7 +35,7 @@ Phase 8 reduces WebKit validation work for [forms with required selects](forms.m
 
 Phase 9 checks [repeated edits](forms.md#measure-repeated-edits) at both ends of large forms with paired, fresh-page controls. Keep the change indicator accurate after reverts, saves, resets and editor disposal. Verify programmatic changes to a reactive record during mount and hydration.
 
-Phase 10 freezes features for 1.8.0-rc.1. Verify 1.7 route callbacks, account changes during hydration, failed stream writes, editor replacement, draft acknowledgements and CLI dependency identities. Exercise long-lived caches with both resolved and stalled requests, and compare the packaged candidate against the phase 9 production build.
+Phase 10 keeps features frozen through 1.8.0-rc.2. Verify 1.7 route callbacks, account changes during hydration, failed stream writes, editor replacement, draft acknowledgements and CLI dependency identities. Exercise long-lived caches with both resolved and stalled requests, and compare the packaged candidate against the previous candidate. Check late input events, renamed stream boundaries, storage callbacks during acknowledgement and removed refreshes with an active reader.
 
 Keep the 4,608-byte gzip limit on the full browser core. Run the automated browser checks throughout development and leave [physical keyboard verification](mobile.md#physical-validation) and manual screen-reader checks for final acceptance.
 

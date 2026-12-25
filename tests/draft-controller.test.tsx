@@ -812,3 +812,99 @@ it('invalidates a save if a field getter resets the form before snapshotting', (
     stop()
   }
 })
+
+it.each(['getItem', 'setItem', 'removeItem'] as const)(
+  'keeps both field baselines and storage on the winning save during %s',
+  async (method) => {
+    const a = signal('initial-a')
+    const b = signal('initial-b')
+    let draft!: DraftController
+    let reset!: () => void
+    function Editor() {
+      remember.cell(a, 'a')
+      remember.cell(b, 'b')
+      const form = createForm(
+        () => ({ a: a.value, b: b.value }),
+        (values) => {
+          a.value = values.a
+          b.value = values.b
+        },
+      )
+      reset = () => form.reset()
+      draft = useDraft(form)
+      return null
+    }
+    const stop = mount(
+      () => (
+        <Remember id={'storage-' + method} storage="local">
+          <Editor />
+        </Remember>
+      ),
+      document.createElement('div'),
+    )
+    try {
+      a.value = 'old-a'
+      b.value = 'old-b'
+      await nextTick()
+      const acknowledge = draft.beginSave()
+      if (method === 'setItem') a.value = 'edit'
+      let accepted: boolean | undefined
+      function reenter() {
+        a.value = 'new-a'
+        b.value = 'new-b'
+        accepted = draft.beginSave()()
+      }
+      const original = Storage.prototype[method]
+      vi.spyOn(Storage.prototype, method).mockImplementationOnce(function (
+        this: Storage,
+        key: string,
+        value?: string,
+      ) {
+        reenter()
+        return Reflect.apply(original, this, [key, value])
+      })
+      expect(acknowledge()).toBe(false)
+      expect(accepted).toBe(true)
+      expect(acknowledge()).toBe(false)
+      expect(localStorage.length).toBe(0)
+      a.value = b.value = 'later'
+      reset()
+      expect([a.value, b.value]).toEqual(['new-a', 'new-b'])
+      a.value = b.value = 'later'
+      draft.discard()
+      expect([a.value, b.value]).toEqual(['new-a', 'new-b'])
+    } finally {
+      stop()
+    }
+  },
+)
+
+it.each(['unmount', 'supersede'])(
+  'restores all staged fields after %s during the second storage removal',
+  async (reason) => {
+    const editor = open('local', 'cancel-' + reason)
+    editor.write('edited')
+    await nextTick()
+    const ack = editor.draft.beginSave()
+    const remove = Storage.prototype.removeItem
+    let calls = 0
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (++calls === 2) {
+        if (reason === 'unmount') editor.stop()
+        else editor.draft.beginSave()
+      }
+      remove.call(this, key)
+    })
+    expect(ack()).toBe(false)
+    if (reason !== 'unmount') editor.stop()
+    const next = open('local', 'cancel-' + reason)
+    try {
+      expect(next.read()).toBe('edited edited')
+    } finally {
+      next.stop()
+    }
+  },
+)

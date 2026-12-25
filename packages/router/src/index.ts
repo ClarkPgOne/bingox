@@ -17,7 +17,7 @@ import {
 import { parseLoaderPayload, type LoaderPayload } from './data.js'
 import { createNavigationState } from './navigation.js'
 import { createPreloads } from './preload.js'
-import type { RouteCache } from './cache.js'
+import { abortReason, type RouteCache } from './cache.js'
 export {
   loadRouteData,
   loaderPayloadScript,
@@ -316,19 +316,21 @@ type LoadMayWait<Load, Cache> = Load extends RouteLoader
         : true
   : false
 type EntryMayWait<Entry, Cache> =
-  | (Entry extends { load?: infer Load } ? LoadMayWait<Load, Cache> : false)
+  | (Entry extends { load?: infer Load; cache?: infer Policy }
+      ? LoadMayWait<Load, Policy extends RouteCachePolicy ? Cache : undefined>
+      : false)
   | (Entry extends { children: infer Children extends RouteTree }
       ? TreeMayWait<Children, Cache>
       : false)
-// The legacy RouteTree annotation erases the individual loader types.
-type TreeMayWait<Tree extends RouteTree, Cache> = RouteTree extends Tree
-  ? Cache extends RouteCache
-    ? true
-    : false
-  : // Distribute before indexing. Union members can have disjoint route keys.
-    Tree extends unknown
-    ? EntryMayWait<Tree[keyof Tree], Cache>
-    : never
+// Distribute first. Only an erased string index gets the legacy signature.
+// A tree with all-optional keys can also be assignable from RouteTree.
+type TreeMayWait<Tree extends RouteTree, Cache> = Tree extends unknown
+  ? [string, RouteTree] extends [keyof Tree, Tree]
+    ? Cache extends RouteCache
+      ? true
+      : false
+    : EntryMayWait<Tree[keyof Tree], Cache>
+  : never
 
 /** Create inside a component or root. Synchronous guards and loaders return booleans. */
 export function createRouter<
@@ -375,6 +377,13 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
   let evaluating = false
   let disposed = false
   const preloads = createPreloads(resolve)
+
+  // Location listeners may navigate synchronously. A restored or committed
+  // entry must no longer look like a traversal awaiting a decision.
+  function clearExternal() {
+    externalPending = null
+    provisional = false
+  }
 
   function scheduleRestore(destination: string) {
     if (!navigation) return
@@ -481,8 +490,9 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       // start a newer navigation and must not roll back this entry a second time.
       const id = sequence
       const target = externalPending
-      externalPending = null
-      restore(previous, provisional, target)
+      const wasQuery = provisional
+      clearExternal()
+      restore(previous, wasQuery, target)
       if (sequence !== id || disposed) return false
     }
     const old = running
@@ -491,7 +501,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     running = controller
     externalPending = external ? request : null
     provisional = query
-    old?.abort()
+    old?.abort(abortReason('Navigation superseded'))
     if (abort.aborted) return false
     loading(false)
     error.value = null
@@ -503,8 +513,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     function finish() {
       if (running === controller) {
         running = undefined
-        externalPending = null
-        provisional = false
+        clearExternal()
         loading(false)
       }
     }
@@ -516,7 +525,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       if (abort.aborted) return false
       if (read() !== startURL) {
         finish()
-        controller.abort()
+        controller.abort(abortReason('Location changed'))
         return false
       }
       return true
@@ -534,7 +543,9 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
     function apply(destination: Target, loaded: RouteMatch | typeof cancelledLoad) {
       if (!currentRequest()) return false
       if (destination === null) {
+        finish()
         rollback()
+        return false
       } else {
         if (loaded === cancelledLoad) return false
         routeFailure.value = null
@@ -566,11 +577,14 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
         if (browser) scheduleRestore(destination)
         // A listener can start another navigation, even one that is denied.
         // Publish the accepted route before exposing its new location.
-        if (written) notify()
+        if (written) {
+          clearExternal()
+          notify()
+        }
         if (abort.aborted) return false
       }
       finish()
-      return destination !== null
+      return true
     }
     function accept(destination: Target): Navigation {
       if (!currentRequest()) return false
@@ -767,7 +781,7 @@ export function createRouter(routes: RouteTree, options: RouterOptions = {}): Ro
       if (provisional) restore(accepted(), true)
     } finally {
       // History can reject a write even after accepting the initial edit.
-      running?.abort()
+      running?.abort(abortReason('Router disposed'))
       running = undefined
       loading(false)
     }

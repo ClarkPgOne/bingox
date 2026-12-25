@@ -79,17 +79,26 @@ export interface RouteMatch extends RouteProps {
   layouts: readonly MatchedLayout[]
 }
 
+// Omitting the loader keeps the mutable 1.7 builders. Passing a loader
+// (including explicit undefined) fixes the shape for navigation inference.
+type UncachedOptions = RouteOptions & { cache?: undefined }
+type BuiltRoute<Load, Policy> = Omit<RouteDefinition, 'load' | 'cache'> & {
+  load?: Load
+  cache?: Policy
+}
+
 /** Define a page with an optional request-aware loader. */
-export function route(
-  component: Component<RouteProps>,
-  load?: undefined,
-  options?: RouteOptions,
-): Omit<RouteDefinition, 'load'> & { load?: undefined }
+export function route(component: Component<RouteProps>): RouteDefinition
 export function route<Load extends RouteLoader | undefined>(
   component: Component<RouteProps>,
-  load?: Load,
+  load: Load,
+  options?: UncachedOptions,
+): BuiltRoute<Load, undefined>
+export function route<Load extends RouteLoader | undefined>(
+  component: Component<RouteProps>,
+  load: Load,
   options?: RouteOptions,
-): Omit<RouteDefinition, 'load'> & { load?: Load }
+): BuiltRoute<Load, RouteCachePolicy>
 export function route(
   component: Component<RouteProps>,
   load?: RouteLoader,
@@ -104,19 +113,29 @@ export function route(
   }
 }
 
+type BuiltLayout<Tree, Load, Policy> = Omit<LayoutDefinition, 'children' | 'load' | 'cache'> & {
+  children: Tree
+  load?: Load
+  cache?: Policy
+}
+
 /** Define a nested layout with an optional request-aware loader. */
 export function layout<Tree extends RouteTree>(
   shell: Component<LayoutProps>,
   children: Tree,
-  load?: undefined,
-  options?: RouteOptions,
-): Omit<LayoutDefinition, 'children' | 'load'> & { children: Tree; load?: undefined }
+): LayoutDefinition & { children: Tree }
 export function layout<Tree extends RouteTree, Load extends RouteLoader | undefined>(
   shell: Component<LayoutProps>,
   children: Tree,
-  load?: Load,
+  load: Load,
+  options?: UncachedOptions,
+): BuiltLayout<Tree, Load, undefined>
+export function layout<Tree extends RouteTree, Load extends RouteLoader | undefined>(
+  shell: Component<LayoutProps>,
+  children: Tree,
+  load: Load,
   options?: RouteOptions,
-): Omit<LayoutDefinition, 'children' | 'load'> & { children: Tree; load?: Load }
+): BuiltLayout<Tree, Load, RouteCachePolicy>
 export function layout(
   shell: Component<LayoutProps>,
   children: RouteTree,

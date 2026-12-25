@@ -325,9 +325,13 @@ it.each(['clear', 'invalidate', 'evict'] as const)(
       if (!waiting) expect(signal.reason).toMatchObject({ name: 'AbortError' })
       await cache.get('item', () => 'current')
       if (reader === 'cancel') {
-        owner.abort('gone')
-        await expect(waiting).rejects.toBe('gone')
+        const reason = new Error('gone')
+        const stack = reason.stack
+        owner.abort(reason)
+        await expect(waiting).rejects.toBe(reason)
         expect(signal.aborted).toBe(true)
+        expect(signal.reason).toBe(reason)
+        expect(reason.stack).toBe(stack)
       }
       work.resolve('late')
       if (reader === 'finish') await expect(waiting).resolves.toBe('late')

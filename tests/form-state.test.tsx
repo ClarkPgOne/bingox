@@ -1611,3 +1611,53 @@ it('ignores unrelated custom controls whose form property is an ID', () => {
     stop()
   }
 })
+
+it('moves validity observation from a detached mount into its late shadow root', async () => {
+  const host = document.createElement('div')
+  const shadow = document.createElement('div').attachShadow({ mode: 'open' })
+  document.body.append(shadow.host)
+  const local = basic().state
+  const linked = basic().state
+  const stop = mount(
+    () => (
+      <section>
+        <fieldset>
+          <form ref={local.ref}>
+            <input required name="note" />
+            <button disabled={!local.valid}>Save</button>
+          </form>
+        </fieldset>
+        <form id="remote" ref={linked.ref}>
+          <button disabled={!linked.valid}>Save linked</button>
+        </form>
+        <input form="remote" name="note" />
+      </section>
+    ),
+    host,
+  )
+  const shown = () => Array.from(host.querySelectorAll('button'), (button) => !button.disabled)
+  const remove = vi.spyOn(shadow, 'removeEventListener')
+  try {
+    await nextTick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    shadow.append(host)
+    await nextTick()
+    expect(shown()).toEqual([false, true])
+    const fieldset = host.querySelector('fieldset')!
+    const remote = host.querySelector<HTMLInputElement>('input[form]')!
+    fieldset.disabled = true
+    remote.required = true
+    await nextTick()
+    expect(shown()).toEqual([true, false])
+    shadow.append(remote)
+    edit(remote, 'ok')
+    fieldset.disabled = false
+    await nextTick()
+    expect(shown()).toEqual([false, true])
+  } finally {
+    stop()
+  }
+  expect(remove).toHaveBeenCalledWith('input', expect.any(Function), true)
+  expect(remove).toHaveBeenCalledWith('change', expect.any(Function), true)
+  remove.mockRestore()
+})

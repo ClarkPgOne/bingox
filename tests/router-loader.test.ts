@@ -614,6 +614,51 @@ it('allows the latest navigation to supersede a rollback notification', async ()
   expect([router.url, location.pathname]).toEqual(['/newer', '/newer'])
 })
 
+it.each(['refusal', 'query refusal', 'redirect'] as const)(
+  'notifies once per URL when a location observer navigates during a %s',
+  async (kind) => {
+    history.replaceState(null, '', '/home')
+    const page = () => null
+    const { router } = mount(
+      { '/home': page, '/redirected': page, '/newer': page },
+      {
+        mode: 'history',
+        beforeEach: ({ path, query }) => {
+          if (query.has('q')) return false
+          if (path === '/blocked') return kind === 'redirect' ? '/redirected' : false
+          return true
+        },
+      },
+    )
+    const locations: string[] = []
+    const record = () => {
+      locations.push(location.pathname + location.search)
+    }
+    const navigate = () => router.navigate('/newer')
+    window.addEventListener('bingox:location', record)
+    window.addEventListener('bingox:location', navigate, { once: true })
+    try {
+      if (kind === 'query refusal') {
+        window.dispatchEvent(
+          new CustomEvent('bingox:query-intent', {
+            cancelable: true,
+            detail: { mode: 'history', name: 'q', value: 'blocked' },
+          }),
+        )
+      } else {
+        history.replaceState(null, '', '/blocked')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      }
+      await expect(router.ready).resolves.toBe(true)
+      expect(locations).toEqual([kind === 'redirect' ? '/redirected' : '/home', '/newer'])
+      expect([router.url, location.pathname]).toEqual(['/newer', '/newer'])
+    } finally {
+      window.removeEventListener('bingox:location', record)
+      window.removeEventListener('bingox:location', navigate)
+    }
+  },
+)
+
 it.each([
   [true, true],
   [true, false],
@@ -667,13 +712,13 @@ it.each([
 )
 
 // Compile the public signatures against synchronous, loaded and mixed route trees.
-function navigationTypes(legacy: RouteTree) {
+function navigationTypes(legacy: RouteTree, enabled: boolean) {
   const page = () => 'ok'
   const sync = createRouter(
     {
       '/': page,
       '/item': route(page, () => 1),
-      '/nested': layout(() => null, { item: route(page) }),
+      '/nested': layout(() => null, { item: route(page, undefined) }, undefined),
     },
     { beforeEach: () => true },
   )
@@ -682,6 +727,35 @@ function navigationTypes(legacy: RouteTree) {
   const loaded = createRouter({ '/': page, '/item': route(page, async () => 1) })
   // @ts-expect-error A page loader may produce a promise.
   const unsafeLoad: boolean = loaded.navigate('/item')
+  const lazy = route(page, async () => 1)
+  const optional = { ...(enabled && { '/lazy': lazy }) } satisfies RouteTree
+  const nested = { '/': layout(page, { ...(enabled && { lazy }) }, undefined) } satisfies RouteTree
+  // @ts-expect-error Optional keys can still introduce an asynchronous loader.
+  const unsafeOptional: boolean = createRouter(optional).navigate('/lazy')
+  // @ts-expect-error The same applies to a nested conditional spread.
+  const unsafeNested: boolean = createRouter(nested).navigate('/lazy')
+  const item = route(page, () => 1)
+  const cache = createRouteCache()
+  const conditional: boolean = createRouter(
+    { ...(enabled && { '/item': item }) },
+    { cache },
+  ).navigate('/item')
+  const nestedSync: boolean = createRouter(
+    { '/': layout(page, { ...(enabled && { item }) }, () => 1) },
+    { cache },
+  ).navigate('/item')
+  const draft = route(page)
+  draft.load = async () => 1
+  // @ts-expect-error A mutable page builder may have received a loader.
+  const unsafeDraft: boolean = createRouter({ '/item': draft }).navigate('/item')
+  const builder = layout(page, { default: page })
+  builder.children.item = draft
+  // @ts-expect-error New children can add asynchronous loaders to a mutable layout.
+  const unsafeBuilder: boolean = createRouter({ '/': builder }).navigate('/item')
+  const mutableOptions = enabled ? { cache: {} } : { preload: page }
+  const variable = route(page, () => 1, mutableOptions)
+  // @ts-expect-error An optional cache policy can enable a cache read.
+  const unsafePolicy: boolean = createRouter({ '/': variable }, { cache }).navigate('/')
   const asyncTree = { '/': page, '/loaded': route(page, async () => 1) }
   const syncTree = { '/': page, '/info': page }
   const union: typeof asyncTree | typeof syncTree = legacy['/'] ? asyncTree : syncTree
@@ -690,7 +764,9 @@ function navigationTypes(legacy: RouteTree) {
   const dynamic: Record<string, ReturnType<typeof route>> = { '/': route(page, async () => 1) }
   // @ts-expect-error A dynamically keyed record can still contain loaders.
   const unsafeDynamic: boolean = createRouter(dynamic).navigate('/')
-  const child = createRouter({ '/shop': layout(() => null, { item: route(page, async () => 1) }) })
+  const child = createRouter({
+    '/shop': layout(() => null, { item: route(page, async () => 1) }, undefined),
+  })
   // @ts-expect-error A nested page loader may suspend.
   const unsafeChild: boolean = child.navigate('/shop/item')
   const parent = createRouter({
@@ -714,6 +790,13 @@ function navigationTypes(legacy: RouteTree) {
   return {
     plain,
     compatible,
+    unsafeOptional,
+    unsafeNested,
+    conditional,
+    nestedSync,
+    unsafeDraft,
+    unsafeBuilder,
+    unsafePolicy,
     unsafeDynamic,
     unsafeUnion,
     unsafeLoad,

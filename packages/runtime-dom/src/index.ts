@@ -18,6 +18,12 @@ export type Component<Props = object> = (props: Props) => Child
 
 const mounts = new WeakMap<Element, () => void>()
 
+/** @internal A renamed stream host already belongs to its successor. */
+export function releaseMount(host: Element, dispose: () => void) {
+  if (mounts.get(host) === dispose) mounts.delete(host)
+  dispose()
+}
+
 /** Mount owns the target's contents. Replacing a root disposes the old one first. */
 export function mount(view: () => Child, target: string | Element) {
   const host = typeof target === 'string' ? document.querySelector(target) : target
