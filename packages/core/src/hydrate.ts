@@ -796,10 +796,14 @@ export function hydrateStream(
     if (stop) cleanup(id, host, stop)
   }
 
-  function rememberFields(id: string, tree: Element) {
-    if (tree.matches(controls) && !fieldOwners.has(tree)) fieldOwners.set(tree, id)
-    for (const field of tree.querySelectorAll(controls))
-      if (!fieldOwners.has(field)) fieldOwners.set(field, id)
+  function rememberFields(tree: Element, owner: (field: Element) => string) {
+    function remember(field: Element) {
+      if (fieldOwners.has(field)) return
+      const id = owner(field)
+      if (id) fieldOwners.set(field, id)
+    }
+    if (tree.matches(controls)) remember(tree)
+    for (const field of tree.querySelectorAll(controls)) remember(field)
   }
 
   function retry(id: string) {
@@ -815,6 +819,7 @@ export function hydrateStream(
       for (const field of host.querySelectorAll(controls)) {
         const owner = fieldOwners.get(field)
         if (owner && owner !== id) field.remove()
+        else if (!owner) fieldOwners.set(field, id)
       }
       const stop = claimPreedits(edits.fields, () =>
         hydrate(region.view, host, {
@@ -840,7 +845,7 @@ export function hydrateStream(
       region.busy = false
       // Include both server controls left by a failed view and those
       // created during mismatch repair. Weak keys do not retain old DOM.
-      if (owned(id, host)) rememberFields(id, host)
+      if (owned(id, host)) rememberFields(host, () => id)
     }
   }
 
@@ -873,7 +878,54 @@ export function hydrateStream(
     const region = regions.get(id)
     if (region?.host && !owned(id, region.host)) releaseRegion(id, region)
   }
+
+  function rememberInsertions(records: MutationRecord[]) {
+    // Records expose the live tree. Rewind IDs and moves to find the boundary
+    // each field first entered, including those still waiting for a marker.
+    const ids = new Map<Element, string>()
+    const origins = new Map<Element, Element | string>()
+    const trees = new Set<Element>()
+    function boundary(host: Element) {
+      if (!(host instanceof HTMLDivElement)) return ''
+      return ids.get(host) ?? host.getAttribute(boundaryAttribute) ?? ''
+    }
+    function owner(node: Element): string {
+      let moves = 0
+      for (;;) {
+        const prior = origins.get(node)
+        if (typeof prior === 'string') return prior
+        // A detached subtree may have been rearranged outside observation.
+        // A valid path visits each recorded parent edge at most once.
+        if (prior && ++moves > origins.size) return ''
+        const parent = prior ?? node.parentElement
+        if (!parent) return ''
+        if (parent === root) return boundary(node)
+        node = parent
+      }
+    }
+    for (let i = records.length - 1; i >= 0; i--) {
+      const { type, target, oldValue, addedNodes, removedNodes } = records[i]
+      if (!(target instanceof Element)) continue
+      if (type === 'attributes') {
+        // If the host was unnamed, its first ID also owns existing fields.
+        if (oldValue) ids.set(target, oldValue)
+        else trees.add(target)
+        continue
+      }
+      // An insertion records the ID at that point. Undoing a move restores
+      // the former parent, which may itself have arrived in this batch.
+      for (const node of addedNodes) {
+        if (!(node instanceof Element)) continue
+        origins.set(node, target === root ? boundary(node) : owner(target))
+        trees.add(node)
+      }
+      for (const node of removedNodes) if (node instanceof Element) origins.set(node, target)
+    }
+    for (const tree of trees) if (root.contains(tree)) rememberFields(tree, owner)
+  }
+
   function collect(records: MutationRecord[]) {
+    rememberInsertions(records)
     // Release stale owners before claiming any replacements. A host can
     // move within this root or be replaced without changing its marker.
     const markers = new Set<Node>()
@@ -891,22 +943,25 @@ export function hydrateStream(
           if (node.nodeType === 8) markers.add(node)
           else if (node instanceof HTMLDivElement && node.nextSibling) markers.add(node.nextSibling)
         }
-      } else if (target instanceof Element && record.addedNodes.length) {
-        // A dynamic view or a waiting server fallback can gain more fields.
-        // Never label a successor's new subtree with the outgoing ID.
-        const host = target.closest(`[${boundaryAttribute}]`)
-        const id = host && owners.get(host)
-        if (host && id && owned(id, host))
-          for (const node of record.addedNodes)
-            if (node instanceof Element) rememberFields(id, node)
       }
     }
     for (const marker of markers) accept(marker)
   }
   const observer = new MutationObserver(collect)
-  observer.observe(root, { childList: true, subtree: true, attributeFilter: [boundaryAttribute] })
+  observer.observe(root, {
+    childList: true,
+    subtree: true,
+    attributeFilter: [boundaryAttribute],
+    attributeOldValue: true,
+  })
   streams.add(root)
-  // A cached document may already contain some or all of its sections.
+  // Include incomplete sections. A view or diagnostic callback can rename
+  // any parsed host before we get to its marker.
+  for (const host of root.children) {
+    if (!(host instanceof HTMLDivElement)) continue
+    const id = host.getAttribute(boundaryAttribute)
+    if (id) rememberFields(host, () => id)
+  }
   for (const node of Array.from(root.childNodes)) accept(node)
   return {
     retry,

@@ -1,4 +1,4 @@
-# BingoX 1.8.0-rc.2
+# BingoX 1.8.0-rc.3
 
 This release candidate is available from local builds only. It freezes new features for compatibility and stability testing. Use the [local archives](#local-archives) to test upgrades from 1.7.0.
 
@@ -45,20 +45,20 @@ To create an app from the starter archive, run `npm exec --offline --yes --packa
 
 ## Full development distribution
 
-Run `npm run build:delivery` after installing the [checkout dependencies](#building-from-source). On macOS, verify the 1.8.0-rc.2 build from `dist/development/` before extracting it.
+Run `npm run build:delivery` after installing the [checkout dependencies](#building-from-source). On macOS, verify the 1.8.0-rc.3 build from `dist/development/` before extracting it.
 
 ```sh
-shasum -a 256 -c BingoX-1.8.0-rc.2.tar.gz.sha256
-tar -xzf BingoX-1.8.0-rc.2.tar.gz
-cd BingoX-1.8.0-rc.2
+shasum -a 256 -c BingoX-1.8.0-rc.3.tar.gz.sha256
+tar -xzf BingoX-1.8.0-rc.3.tar.gz
+cd BingoX-1.8.0-rc.3
 ```
 
 ### Local archives
 
-From the extracted `BingoX-1.8.0-rc.2` directory, use the included starter to create an app. The starter can run offline with an empty npm cache. Installing the build tools requires registry access or a populated cache.
+From the extracted `BingoX-1.8.0-rc.3` directory, use the included starter to create an app. The starter can run offline with an empty npm cache. Installing the build tools requires registry access or a populated cache.
 
 ```sh
-npm exec --offline --yes --package="$PWD/packages/create-bingox-1.8.0-rc.2.tgz" -- create-bingox my-app
+npm exec --offline --yes --package="$PWD/packages/create-bingox-1.8.0-rc.3.tgz" -- create-bingox my-app
 cd my-app
 npm install
 npm run dev
@@ -70,13 +70,13 @@ Back up the complete app, including vendor packages, configuration and lockfile.
 
 ### Building from source
 
-From the Git checkout, install the pinned dependencies with `npx pnpm@11.25.0 install --frozen-lockfile` and use `npm run create:app -- ../my-app`. Run `npm run build:delivery` to create `dist/development/BingoX-1.8.0-rc.2.tar.gz` and its SHA-256 file. This command uses npm, tar and Python 3. It never publishes a package. To verify the archive on macOS, use `shasum -a 256 -c BingoX-1.8.0-rc.2.tar.gz.sha256` from the archive's directory.
+From the Git checkout, install the pinned dependencies with `npx pnpm@11.25.0 install --frozen-lockfile` and use `npm run create:app -- ../my-app`. Run `npm run build:delivery` to create `dist/development/BingoX-1.8.0-rc.3.tar.gz` and its SHA-256 file. This command uses npm, tar and Python 3. It never publishes a package. To verify the archive on macOS, use `shasum -a 256 -c BingoX-1.8.0-rc.3.tar.gz.sha256` from the archive's directory.
 
 ### npm packages
 
 The registry build produces two self-contained packages. The `bingox` runtime includes its scheduler, reactivity and DOM bindings. The `create-bingox` starter carries the same runtime, compiler, plugin, router and store in a local template.
 
-Run `npm run test:npm` to build both archives in `dist/development/npm/1.8.0-rc.2/`, verify their hashes and install them offline. Run `npm run test:candidate` for the full [release checks](release-process.md). These commands never publish packages.
+Run `npm run test:npm` to build both archives in `dist/development/npm/1.8.0-rc.3/`, verify their hashes and install them offline. Run `npm run test:candidate` for the full [release checks](release-process.md). These commands never publish packages.
 
 ## Earlier releases
 

@@ -4,7 +4,9 @@ import {
   layout,
   route,
   type CacheLoader,
+  type LayoutDefinition,
   type RouteCacheReadOptions,
+  type RouteDefinition,
   type RoutePreload,
   type RouteTree,
 } from '@bingox/router'
@@ -44,28 +46,69 @@ export function checkRecovery(signal: AbortSignal) {
 // The 1.7 builder API allows adding a loader and a child after construction.
 export function checkBuilders(enabled: boolean) {
   const page = () => null
+  const args: Parameters<typeof route> = [page]
+  const layoutArgs: Parameters<typeof layout> = [page, { default: page }]
   const draft = route(page)
   draft.load = async () => 1
+  draft.cache = { key: 'draft' }
   const parent = layout(page, { default: page })
   parent.children.item = draft
+  parent.cache = { maxAge: 300 }
   const router = createRouter({ '/': route(page, () => 1) }, { cache: createRouteCache() })
   const noCachePolicy: boolean = router.navigate('/')
 
   const lazy = route(page, async () => 1)
   const routes = { ...(enabled && { '/lazy': lazy }) } satisfies RouteTree
   const nested = { '/': layout(page, { ...(enabled && { lazy }) }) } satisfies RouteTree
-  // @ts-expect-error Conditional routes may still suspend.
-  const direct: boolean = createRouter(routes).navigate('/lazy')
-  // @ts-expect-error Conditional children may still suspend.
-  const child: boolean = createRouter(nested).navigate('/lazy')
+  const flatRouter = createRouter(routes)
+  const nestedRouter = createRouter(nested)
   const fixed = layout(page, { ...(enabled && { lazy }) }, undefined)
+  const fixedRouter = createRouter({ '/': fixed })
+  // @ts-expect-error Conditional routes may still suspend.
+  const direct: boolean = flatRouter.navigate('/lazy')
+  // @ts-expect-error Conditional children may still suspend.
+  const child: boolean = nestedRouter.navigate('/lazy')
   // @ts-expect-error Even a fixed layout can contain a conditional asynchronous child.
-  const fixedChild: boolean = createRouter({ '/': fixed }).navigate('/lazy')
+  const fixedChild: boolean = fixedRouter.navigate('/lazy')
   const sync = layout(page, { ...(enabled && { item: route(page, () => 1) }) }, undefined)
   const synchronous: boolean = createRouter({ '/': sync }, { cache: createRouteCache() }).navigate(
     '/item',
   )
+  const mutable = createRouter({ '/': parent })
   // @ts-expect-error A mutable layout can acquire an asynchronous child.
-  const added: boolean = createRouter({ '/': parent }).navigate('/item')
-  return { noCachePolicy, direct, child, fixedChild, synchronous, added }
+  const added: boolean = mutable.navigate('/item')
+  return { args, layoutArgs, noCachePolicy, direct, child, fixedChild, synchronous, added }
+}
+
+// Check overload resolution separately from the expected errors on navigation.
+export function checkLoaders(enabled: boolean) {
+  const page = () => null
+  const cache = createRouteCache()
+  const item = route(page, () => 1) satisfies RouteDefinition
+  const shell = layout(page, { item }, () => 1) satisfies LayoutDefinition
+  const fixed = route(page, undefined, { cache: undefined }) satisfies RouteDefinition
+  const tree = {
+    '/': item,
+    '/shop': shell,
+    '/fixed': layout(page, { fixed }, undefined),
+    '/inline': { component: page, load: undefined },
+  } satisfies RouteTree
+  const sync: boolean = createRouter(tree, { cache }).navigate('/shop/item')
+
+  const pages: Record<string, ReturnType<typeof route>> = { '/': item, '/fixed': fixed }
+  const layouts: Record<string, ReturnType<typeof layout>> = { '/shop': shell }
+  const dynamic = createRouter({ ...pages, ...layouts })
+  const lazy = createRouter({ '/': route(page, async () => 1) })
+  const parent = createRouter({ '/': layout(page, { item }, async () => 1) })
+  const optional = route(page, () => 1, { cache: enabled ? {} : undefined })
+  const cached = createRouter({ '/': optional }, { cache: enabled ? cache : undefined })
+  // @ts-expect-error A dynamic table can contain other asynchronous definitions.
+  const unsafeDynamic: boolean = dynamic.navigate('/shop/item')
+  // @ts-expect-error A page loader may suspend without a cache.
+  const unsafePage: boolean = lazy.navigate('/')
+  // @ts-expect-error A layout loader may suspend without a cache.
+  const unsafeLayout: boolean = parent.navigate('/item')
+  // @ts-expect-error An optional policy can enable an asynchronous cache read.
+  const unsafeCache: boolean = cached.navigate('/')
+  return { sync, unsafeDynamic, unsafePage, unsafeLayout, unsafeCache }
 }

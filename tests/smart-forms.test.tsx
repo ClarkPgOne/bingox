@@ -398,6 +398,57 @@ it('commits a mobile composition when compositionend has no trailing input event
   stop()
 })
 
+it.each(['explicit', 'pre-hydration'])(
+  'keeps the original deadline when composition ends twice (%s)',
+  (mode) => {
+    vi.useFakeTimers()
+    const first = { name: 'old' }
+    const row = signal(first)
+    const host = document.createElement('div')
+    document.body.append(host)
+    const props = (ssr: boolean) =>
+      smartInput(
+        { 'bind:value': () => [row.value, 'name'], debounce: () => 50 },
+        'value',
+        null,
+        ssr,
+      )
+    host.innerHTML = renderToString(() => server('input', props(true), []))
+    const field = host.querySelector('input')!
+    field.focus()
+    const start = () => field.dispatchEvent(new CompositionEvent('compositionstart'))
+    const data = '\u6f22'
+    const end = () => field.dispatchEvent(new CompositionEvent('compositionend', { data }))
+    if (mode === 'pre-hydration') start()
+    const stop = hydrate(() => claim('input', props(false), []), host)
+    try {
+      expect(document.activeElement).toBe(field)
+      if (mode === 'explicit') start()
+      field.value = 'kan'
+      field.dispatchEvent(new InputEvent('input', { isComposing: true }))
+      field.value = data
+      if (mode === 'explicit') end()
+      else
+        field.dispatchEvent(new InputEvent('input', { inputType: 'insertFromComposition', data }))
+      vi.advanceTimersByTime(30)
+      end()
+      vi.advanceTimersByTime(19)
+      expect([field.value, first.name]).toEqual([data, 'old'])
+      vi.advanceTimersByTime(1)
+      expect([field.value, first.name]).toEqual([data, data])
+      start()
+      field.value = 'stale'
+      end()
+      row.value = { name: data }
+      end()
+      vi.advanceTimersByTime(50)
+      expect([field.value, first.name, row.value.name]).toEqual([data, data, data])
+    } finally {
+      stop()
+    }
+  },
+)
+
 it('keeps formatted money valid when compositionend triggers blur before the input echo', () => {
   vi.useFakeTimers()
   const cents = signal(250)
@@ -998,6 +1049,49 @@ it.each(['receiver', 'property', 'query'])(
       } finally {
         stop()
       }
+    }
+  },
+)
+
+it.each(['committed', 'delayed'])(
+  'protects a replacement on refocus and accepts a real %s edit before the flush',
+  async (kind) => {
+    vi.useFakeTimers()
+    const row = signal({ name: 'old' })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const stop = mount(
+      () =>
+        kind === 'committed' ? (
+          <input bind:committed={row.value.name} />
+        ) : (
+          <input bind:value={row.value.name} debounce={20} />
+        ),
+      host,
+    )
+    try {
+      const field = host.querySelector('input')!
+      field.focus()
+      field.addEventListener('compositionend', () => {
+        field.blur()
+        row.value = { name: 'other' }
+        field.focus()
+      })
+      for (const inputType of ['insertFromComposition', '', 'insertText']) {
+        const data = 'kan'
+        field.dispatchEvent(new CompositionEvent('compositionstart'))
+        field.value = data
+        field.dispatchEvent(new CompositionEvent('compositionend', { data }))
+        const fresh = inputType === 'insertText'
+        if (fresh) field.dispatchEvent(new InputEvent('beforeinput', { inputType, data }))
+        else await nextTick()
+        field.value = data
+        field.dispatchEvent(new InputEvent('input', { inputType, data }))
+        vi.advanceTimersByTime(20)
+        expect([field.value, row.value.name]).toEqual(fresh ? [data, data] : ['other', 'other'])
+      }
+    } finally {
+      stop()
     }
   },
 )

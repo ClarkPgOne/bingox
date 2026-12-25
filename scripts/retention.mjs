@@ -670,6 +670,63 @@ async function pendingPageData() {
 }
 await pendingPageData()
 
+// A preload may outlive its router, and a transport may retain the signal or
+// just its abort reason even after settlement. Neither should pin the cache.
+async function disposedPreloads() {
+  const gate = Promise.withResolvers()
+  const refs = []
+  const signals = []
+  const reasons = []
+  const page = () => null
+  let started = 0
+  function preload(signal) {
+    started++
+    if (started % 3 === 1) signals.push(signal)
+    if (started % 3 === 2)
+      signal.addEventListener('abort', () => reasons.push(signal.reason), { once: true })
+    return gate.promise
+  }
+  async function visit(method) {
+    const cache = createRouteCache()
+    const [router, dispose] = current.createRoot((stop) => [
+      createRouter(
+        { '/': page, '/item': route(page, undefined, { preload }) },
+        { mode: 'history', cache },
+      ),
+      stop,
+    ])
+    const pending = router[method]('/item')
+    await setImmediate()
+    dispose()
+    assert.equal(await pending, false)
+    // This value was never seen by the router or the transport.
+    const record = { id: started }
+    await cache.get('unrelated', () => record)
+    refs.push(new WeakRef(cache), new WeakRef(record))
+  }
+  try {
+    for (let i = 0; i < 48; i++) {
+      await visit('preload')
+      await visit('prefetch')
+    }
+    assert.equal(started, 96)
+    assert.equal(await retained(refs), 0, 'Pending preloads retained disposed router caches')
+  } finally {
+    gate.resolve()
+  }
+  assert.equal(await retained(refs), 0, 'Settled preload signals or reasons retained caches')
+  assert.equal(signals.length, 32)
+  assert.equal(reasons.length, 32)
+  for (const signal of signals) assert.equal(signal.aborted, true)
+  for (const reason of reasons) assert.equal(reason.name, 'AbortError')
+  console.log(
+    'Disposed preloads',
+    '0/' + refs.length,
+    'objects retained before or after settlement',
+  )
+}
+await disposedPreloads()
+
 // A foreground navigation can join an expired entry's stale refresh. Keep
 // the transport signals alive beyond settlement and vary which owner leaves first.
 async function joinedRefresh() {

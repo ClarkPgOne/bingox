@@ -1,3 +1,4 @@
+import { abortReason } from './cache.js'
 import type { RouteMatch, RoutePreload } from './match.js'
 
 // true means loaded, false means cancelled, null carries the original rejection.
@@ -75,7 +76,7 @@ export function createPreloads(resolve: (url: string) => RouteMatch) {
     },
     clear() {
       complete.clear()
-      for (const job of pending.values()) job.finish?.(false)
+      for (const job of pending.values()) job.finish?.(false, abortReason('Router disposed'))
     },
   }
 }

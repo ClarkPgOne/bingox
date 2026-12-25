@@ -7,7 +7,7 @@ import { defer, element, renderToStream, streamBoundary } from 'bingox/server'
 
 const client = compile(
   `
-  import { signal } from 'bingox'
+  import { flushSync, signal } from 'bingox'
   import { hydrateStream } from 'bingox/hydrate'
   const count = signal(0)
   const draft = signal('start')
@@ -22,6 +22,31 @@ const client = compile(
       return <><input name="draft" bind:value={draft.value} /><output>{draft.value}</output></>
     },
   }, { onError: event => state.errors.push(event.boundary) })
+  state.rename = async (markup, sync) => {
+    const root = document.querySelector('main')
+    root.innerHTML = markup
+    const host = root.firstElementChild
+    const show = signal(false)
+    const a = signal('account A')
+    const b = signal('account B')
+    const stream = hydrateStream(root, {
+      a: () => <section>{show.value && <input name="record" bind:committed={a.value} />}</section>,
+      b: () => <section><input name="record" bind:committed={b.value} /></section>,
+    })
+    try {
+      show.value = true
+      if (sync) flushSync()
+      else await Promise.resolve()
+      const old = host.querySelector('input')
+      host.setAttribute('data-bingox-boundary', 'b')
+      if (!sync) await Promise.resolve()
+      const pending = stream.finish()
+      const current = host.querySelector('input')
+      return [pending, old.value, b.value, current.value, current === old]
+    } finally {
+      stream.dispose()
+    }
+  }
   `,
   { hydrate: true },
 ).code
@@ -113,6 +138,17 @@ export async function checkStreamBoundaries(browser) {
     await button.click()
     assert.equal(await button.textContent(), '2')
     await page.evaluate(() => window.state.stream.dispose())
+    // Rename between the conditional render and its mutation delivery.
+    const [markup] = await Array.fromAsync(
+      renderToStream([streamBoundary('a', () => element('section', null, []))]),
+    )
+    for (const sync of [true, false]) {
+      const values = await page.evaluate(
+        ([html, sync]) => window.state.rename(html, sync),
+        [markup, sync],
+      )
+      assert.deepEqual(values, [['a'], 'account A', 'account B', 'account B', false])
+    }
     assert.deepEqual(errors, [])
   } finally {
     gate.resolve('start')

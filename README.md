@@ -6,7 +6,7 @@ BingoX is a TypeScript UI framework. Its JSX compiler turns components into DOM 
 
 [Getting started](docs/getting-started.md) · [Components and APIs](docs/guide.md) · [Runtime on npm](https://www.npmjs.com/package/bingox) · [Starter on npm](https://www.npmjs.com/package/create-bingox) · [Release guide](docs/release.md)
 
-**Development checkout** · `1.8.0-rc.2` adds [upgrade and rollback checks from 1.7.0](docs/migration.md#what-the-upgrade-test-covers), [independent recovery for ordered SSR streams](docs/server.md#recover-independent-stream-boundaries) and [cancellable route loads and preloads](docs/router.md#route-preloading). The npm commands below use stable `1.7.0`.
+**Development checkout** · `1.8.0-rc.3` adds [upgrade and rollback checks from 1.7.0](docs/migration.md#what-the-upgrade-test-covers), [independent recovery for ordered SSR streams](docs/server.md#recover-independent-stream-boundaries) and [cancellable route loads and preloads](docs/router.md#route-preloading). The npm commands below use stable `1.7.0`.
 
 **BingoX 1.7.0** adds bounded SSR stream delivery, optional TypeScript language-service diagnostics, versioned DevTools transport and a cross-browser accessibility audit. It also includes route preloading and recovery, structured SSR and hydration errors, typed Vite plugin lifecycle hooks and the large-project starter. It keeps the 1.x public API and the small browser runtime. Read the [release guide](docs/release.md) and [changelog](CHANGELOG.md).
 

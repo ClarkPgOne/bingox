@@ -90,6 +90,8 @@ In the 1.3.1 fixes included in the 1.5.0 release, `discard()` clears the current
 
 Call `useDraft(form)` during setup in a **child** of `Remember`. It returns a `DraftController` for the closest boundary. Keep one boundary per independently saved record. The controller works with the live remembered fields in that boundary, including fields outside the form. Nested boundaries remain independent.
 
+Keep serializers free of side effects. If a callback flushes another edit during acknowledgement, that edit remains a draft relative to the submitted values. With local or session storage, reload the page before discarding to check that the edit can be recovered.
+
 The example below loads an order with one accepted unit. In a real app, set `initial` to the record fetched for the current account. Pass it both to the field initializer and to [`createForm`](forms.md#track-form-state). A restored draft can change the field during setup. Without the third argument, the form would use that restored value as its baseline and initially appear clean.
 
 ```tsx

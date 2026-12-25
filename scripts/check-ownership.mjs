@@ -6,7 +6,7 @@ import { compile } from '@bingox/compiler'
 
 const source = `
 import { mount, nextTick, signal, createRoot, onCleanup, effect, flushSync } from 'bingox'
-import { createForm } from 'bingox/forms'
+import { createForm, formElement } from 'bingox/forms'
 import { createRouter, route } from '@bingox/router'
 import { hydrateStream } from 'bingox/hydrate'
 
@@ -20,6 +20,9 @@ function Editor() {
   </div>
 }
 window.startEditor=()=>mount(Editor,'#app')
+window.startAccessor=(row,set)=>mount(()=>formElement('input',{
+  'bind:committed':[()=>row.value.name,set]
+},[]),'#app')
 window.testApi={nextTick,createRoot,createForm,effect,createRouter,route,hydrateStream,signal,onCleanup,flushSync}
 `
 const compiled = compile(source, {}).code
@@ -50,7 +53,7 @@ export async function checkOwnership(browser) {
     await page.addScriptTag({ content: js })
 
     for (const kind of ['committed', 'delayed'])
-      for (const swap of ['none', 'before', 'listener']) {
+      for (const swap of ['none', 'before', 'listener', 'refocus']) {
         const edit = await page.evaluate(
           async ([kind, swap]) => {
             const dispose = window.startEditor()
@@ -65,8 +68,16 @@ export async function checkOwnership(browser) {
               new InputEvent('input', { isComposing: true, bubbles: true, data: 'from A' }),
             )
             if (swap === 'before') row.value = second
-            if (swap === 'listener')
-              f.addEventListener('compositionend', () => (row.value = second), { once: true })
+            if (swap === 'listener' || swap === 'refocus')
+              f.addEventListener(
+                'compositionend',
+                () => {
+                  if (swap === 'refocus') f.blur()
+                  row.value = second
+                  if (swap === 'refocus') f.focus()
+                },
+                { once: true },
+              )
             await window.testApi.nextTick()
             event('compositionend', { data: 'from A' })
             await new Promise((r) => setTimeout(r, 60))
@@ -96,6 +107,32 @@ export async function checkOwnership(browser) {
         assert.deepEqual(edit.ended, expected, kind + ' composition')
         assert.deepEqual(edit.afterEcho, expected, kind + ' trailing input')
       }
+    // The provisional text matches the replacement, so a value comparison
+    // alone cannot identify which accessor owns the final conversion.
+    const accessor = await page.evaluate(async () => {
+      const { signal, nextTick } = window.testApi
+      const row = signal({ name: 'old' })
+      const writes = []
+      const stop = window.startAccessor(row, (value) => {
+        writes.push(value)
+        row.value.name = value
+      })
+      try {
+        const field = document.querySelector('input')
+        field.addEventListener('compositionend', () => (row.value = { name: 'kan' }))
+        field.dispatchEvent(new CompositionEvent('compositionstart'))
+        field.value = 'kan'
+        const data = '\u6f22'
+        field.dispatchEvent(new CompositionEvent('compositionend', { data }))
+        await nextTick()
+        field.value = data
+        field.dispatchEvent(new InputEvent('input', { data, inputType: 'insertFromComposition' }))
+        return [field.value, row.value.name, writes]
+      } finally {
+        stop()
+      }
+    })
+    assert.deepEqual(accessor, ['kan', 'kan', ['kan']])
     // Some constructors drop unknown inputType values. Exercise the explicitly
     // marked conversion separately from the native constructor path above.
     const converted = await page.evaluate(async () => {
@@ -161,7 +198,16 @@ export async function checkOwnership(browser) {
       }, kind)
       assert.deepEqual(typed, ['x', 'x'])
     }
-    for (const kind of ['fieldset', 'shadow', 'external', 'late-fieldset', 'late-shadow']) {
+    for (const kind of [
+      'fieldset',
+      'shadow',
+      'external',
+      'late-fieldset',
+      'late-shadow',
+      'late-contents',
+      'late-zero',
+      'late-boxless',
+    ]) {
       const validity = await page.evaluate(async (kind) => {
         const { createForm, createRoot, effect } = window.testApi
         const host = document.createElement('div')
@@ -174,9 +220,13 @@ export async function checkOwnership(browser) {
             : host
         root.innerHTML = kind.endsWith('fieldset')
           ? '<fieldset><form><input required name="x"></form></fieldset>'
-          : '<form id="a"></form><input name="x" form="a">'
+          : '<form id="a"><button>Save</button></form><input name="x" form="a">'
         const input = root.querySelector('input'),
-          form = root.querySelector('form')
+          form = root.querySelector('form'),
+          button = root.querySelector('button')
+        if (kind === 'late-boxless') root.style.display = 'contents'
+        if (kind === 'late-contents' || kind === 'late-boxless') form.style.display = 'contents'
+        if (kind === 'late-zero') form.style.cssText = 'width:0;height:0;overflow:visible'
         const s = createForm(
           () => ({ x: '' }),
           () => {},
@@ -186,16 +236,21 @@ export async function checkOwnership(browser) {
           s.ref(form)
           effect(() => {
             shown = s.valid
+            if (button) button.disabled = !shown
           })
           return dispose
         })
         const frame = () => new Promise((r) => requestAnimationFrame(r))
         if (late) {
+          const tree = host.attachShadow({ mode: 'open' })
+          // Keep the external sibling outside the observed detached container.
+          if (button && kind !== 'late-shadow') tree.append(input)
           await frame()
-          host.attachShadow({ mode: 'open' }).append(root)
+          tree.append(root)
+          await frame()
         }
         await frame()
-        const before = shown
+        const before = button ? !button.disabled : shown
         if (kind.endsWith('fieldset')) root.querySelector('fieldset').disabled = true
         else input.required = true
         await frame()
@@ -203,8 +258,9 @@ export async function checkOwnership(browser) {
         const res = {
           kind,
           owned: input.form === form,
+          visible: !button || button.getBoundingClientRect().width > 0,
           before,
-          after: [shown, s.valid],
+          after: [button ? !button.disabled : shown, s.valid],
           native: form.checkValidity(),
         }
         stop()
@@ -215,6 +271,7 @@ export async function checkOwnership(browser) {
       assert.deepEqual(validity, {
         kind,
         owned: true,
+        visible: true,
         before: wasValid,
         after: [!wasValid, !wasValid],
         native: !wasValid,

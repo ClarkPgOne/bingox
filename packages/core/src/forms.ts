@@ -1,5 +1,6 @@
 import { formTickets, revokeFormSave } from './draft-context.js'
 import { preedit } from './preedit.js'
+import { Reaction } from './mount-context.js'
 import {
   effect,
   element,
@@ -35,18 +36,35 @@ function listen(node: Element, event: string, callback: EventListener) {
   node.addEventListener(event, callback, true)
 }
 
+// Older getter/setter pairs expose no receiver. Count invalidations on the
+// binding itself so an equal-valued switch is visible before the next flush.
+class AccessorEffect extends Reaction {
+  revision = 0
+  constructor(protected override execute: () => void) {
+    super()
+  }
+  override invalidate() {
+    this.revision++
+    super.invalidate()
+  }
+}
+
 function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Binding) {
   const phase = preedit(node)
   let composing = phase === 'abandoned' ? undefined : phase
   // Compiled member bindings append ownership metadata to the ordinary pair.
   // Signals and older hand-written pairs continue to use their own accessor.
   const target = Array.isArray(binding) && (binding as [...typeof binding, (() => Target)?])[2]
-  // An older accessor pair has no receiver metadata. Its existing binding
-  // effect also observes a record switch when the new text is identical.
   const opaque = !target && Array.isArray(binding)
-  let observed = false
-  let rebound = false
-  const revision = queryRevision.get(binding)
+  const observer = opaque ? new AccessorEffect(sync) : undefined
+  const revision = observer ? () => observer.revision : queryRevision.get(binding)
+  function captureRevision() {
+    // A dirty computed drops its inputs until read again. Reconnect it now
+    // so a second record switch before the scheduled render is observable.
+    // Reading the model must leave the active DOM preedit untouched.
+    if (observer?.slot) untrack(() => read(binding))
+    return revision ? untrack(revision) : undefined
+  }
   // A keyboard may omit the trailing input. Do not retain the previous record
   // while waiting to check a conversion delivered after compositionend.
   function capture() {
@@ -67,29 +85,17 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   function start(mode: 'implicit' | 'explicit') {
     completion = undefined
     composing = mode
-    if (opaque) {
-      // Preserve the keyboard's first implicit input while earlier work drains.
-      flushSync()
-      if (!composing || !edits.has(node)) return
-    }
-    rebound = false
     owner = capture()
-    generation = revision ? untrack(revision) : undefined
+    generation = captureRevision()
     notify(node)
   }
   function finish(data?: string) {
-    if (opaque && composing) {
-      // A second record can be selected and committed in the same task.
-      flushSync()
-      if (!composing || !edits.has(node)) return
-    }
     // A compositionend listener can switch records before the keyboard's
     // trailing input. The next implicit composition starts a fresh session.
     if (composing) completion = { echo: node.value, data }
     composing = undefined
     const next = owner && target ? untrack(target) : undefined
     if (
-      rebound ||
       (owner && next && (next[0] !== owner.record.deref() || property(next[1]) !== owner.key)) ||
       (revision && generation !== untrack(revision))
     ) {
@@ -103,7 +109,12 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       const [record, key] = next
       if (record[key] !== node.value) record[key] = node.value
       notify(node)
-    } else commit()
+    } else {
+      commit()
+      // The setter itself may have invalidated a reactive accessor. Arm the
+      // conversion check before the user's compositionend handler can run.
+      if (observer && completion) generation = captureRevision()
+    }
   }
   function reset() {
     if (composing) completion = { stale: true }
@@ -127,16 +138,15 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   listen(node, 'compositionend', (event) => {
     const data = (event as CompositionEvent).data
     if (completion) {
-      completion.echo = node.value
-      completion.data = data
+      completion.echo ??= node.value
+      completion.data ||= data
       restore()
       return
     }
     finish(data)
   })
   listen(node, 'focus', () => {
-    // Keep a late compositionend valid through blur, up to the next focus.
-    completion = undefined
+    if (completion) completion.refocused = true
     if (!composing) return
     reset()
     notify(node)
@@ -159,13 +169,13 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     if (composing === 'implicit') finish()
     else if (!composing) commit()
   })
-  effect(() => {
+  function sync() {
     const value = read(binding)
-    if (opaque && observed && composing) rebound = true
-    observed = true
     if (typeof value !== 'string') throw new TypeError('BingoX: bind:committed expects a string')
     if (!composing && node.value !== value) node.value = value
-  })
+  }
+  if (observer) observer.start()
+  else effect(sync)
 }
 
 function values(binding: Binding) {
@@ -311,13 +321,16 @@ type TextInput = HTMLInputElement | HTMLTextAreaElement
 // A reset can race with the keyboard's last compositionend and its input echo.
 // An explicit ordinary edit starts a new session, even when the text matches.
 // Some engines omit the input type but deliver the converted text as data.
-type Completion = { echo?: string; data?: string; stale?: boolean }
+type Completion = { echo?: string; data?: string; stale?: boolean; refocused?: boolean }
 function trailingInput(last: Completion, node: TextInput, event: InputEvent) {
   if (event.isComposing) return last.echo === undefined
   if (event.inputType)
     return (
       event.inputType === 'insertFromComposition' || event.inputType === 'insertCompositionText'
     )
+  // Refocusing does not rule out a trailing conversion. Without a type
+  // or data, though, matching text alone can be a fresh edit after focus.
+  if (last.refocused && !event.data) return false
   return node.value === last.echo || (!!last.data && event.data === last.data)
 }
 
@@ -669,6 +682,14 @@ function watchFields(
         if (window.ResizeObserver) {
           resize = new window.ResizeObserver(reattach)
           resize.observe(node)
+          // A form and its mount can both lack a layout box. Their visible
+          // submit button still acquires a size when the tree is inserted.
+          if (container !== node) resize.observe(container as Element)
+          const button = window.Element.prototype.querySelector.call(
+            node,
+            'button,input[type=submit]',
+          )
+          if (button) resize.observe(button)
         }
       }
     }
@@ -956,9 +977,11 @@ export function smartInput(
     function finish(event?: Event) {
       const data = (event as CompositionEvent | undefined)?.data
       if (completion) {
-        completion.echo = node.value
-        completion.data = data
-        display(current().value)
+        completion.echo ??= node.value
+        completion.data ||= data
+        // Blur can synchronously repeat compositionend. Leave the pending
+        // text and its original deadline intact unless the binding changed.
+        if (!sync() && !pending && !rejected) display(previous.value)
         return
       }
       if (!composing) return
@@ -975,6 +998,10 @@ export function smartInput(
     }
     listen(node, 'compositionstart', () => start('explicit'))
     listen(node, 'compositionend', finish)
+    listen(node, 'beforeinput', (event) => {
+      // A new edit can start before a listener's record switch has rendered.
+      if (completion && (event as InputEvent).inputType === 'insertText') sync()
+    })
     listen(node, 'input', (event) => {
       if (completion && trailingInput(completion, node, event as InputEvent)) {
         const last = completion
@@ -994,7 +1021,7 @@ export function smartInput(
       else if (!composing) input()
     })
     listen(node, 'focus', () => {
-      completion = undefined
+      if (completion) completion.refocused = true
       editing = true
       if (blurred && composing) {
         // A keyboard can close without an end event. Wait through blur for a

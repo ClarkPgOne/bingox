@@ -137,6 +137,26 @@ it('detaches the last canceled preload before an abort handler retries', async (
   expect(page).toHaveBeenCalledTimes(2)
 })
 
+it.each([undefined, null, 'stop', new Error('stop')])(
+  'forwards the abort reason from the last caller unchanged (%s)',
+  async (reason) => {
+    const work = deferred()
+    const page = vi.fn((_signal?: AbortSignal) => work.promise)
+    const { router } = mount(page)
+    const owner = new AbortController()
+    const pending = router.prefetch(item, owner.signal)
+    await Promise.resolve()
+    const stack = reason instanceof Error && reason.stack
+    owner.abort(reason)
+    await expect(pending).resolves.toBe(false)
+    const signal = page.mock.calls[0][0]!
+    expect(signal.aborted).toBe(true)
+    expect(signal.reason).toBe(owner.signal.reason)
+    if (reason instanceof Error) expect(reason.stack).toBe(stack)
+    work.resolve()
+  },
+)
+
 it('settles all pending callers when disposed even if the page ignores abort', async () => {
   const work = deferred()
   const page = vi.fn((_signal?: AbortSignal) => work.promise)
@@ -145,7 +165,9 @@ it('settles all pending callers when disposed even if the page ignores abort', a
   const joined = router.prefetch(item, new AbortController().signal)
   await Promise.resolve()
   dispose()
-  expect(page.mock.calls[0][0]?.aborted).toBe(true)
+  const signal = page.mock.calls[0][0]!
+  expect(signal.aborted).toBe(true)
+  expect(signal.reason.name).toBe('AbortError')
   await expect(Promise.all([retained, joined])).resolves.toEqual([false, false])
   work.resolve()
   await expect(router.preload(item)).resolves.toBe(false)
@@ -167,6 +189,7 @@ it('aborts a sibling on failure, preserves the original error and permits retrie
   const b = router.prefetch(item)
   await Promise.all([expect(a).rejects.toBe(failure), expect(b).rejects.toBe(failure)])
   expect(page.mock.calls[0][0]?.aborted).toBe(true)
+  expect(page.mock.calls[0][0]?.reason).toBe(failure)
   await expect(router.prefetch(item)).resolves.toBe(true)
   expect(page).toHaveBeenCalledTimes(2)
   expect(parent).toHaveBeenCalledTimes(2)

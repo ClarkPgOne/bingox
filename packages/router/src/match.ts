@@ -27,9 +27,14 @@ export interface RouteErrorProps extends RouteProps {
   retry: () => Promise<boolean>
 }
 export interface RouteOptions {
-  preload?: RoutePreload
-  error?: RouteErrorView
-  cache?: RouteCachePolicy
+  preload?: RoutePreload | undefined
+  error?: RouteErrorView | undefined
+  cache?: RouteCachePolicy | undefined
+}
+// Builders and matcher records include these keys even when their values are
+// undefined. Keep both shapes assignable with exactOptionalPropertyTypes.
+interface RouteHooks extends RouteOptions {
+  load?: RouteLoader | undefined
 }
 export type RouteProps = { params: Record<string, string>; query: URLSearchParams; data?: unknown }
 export type Routes = Record<string, RouteEntry>
@@ -37,50 +42,35 @@ export interface LayoutProps extends RouteProps {
   /** A reactive outlet. Render once inside the layout. */
   children: () => Child
 }
-export interface RouteDefinition {
+export interface RouteDefinition extends RouteHooks {
   component: Component<RouteProps>
-  load?: RouteLoader
-  preload?: RoutePreload
-  error?: RouteErrorView
-  cache?: RouteCachePolicy
 }
-export interface LayoutDefinition {
+export interface LayoutDefinition extends RouteHooks {
   layout: Component<LayoutProps>
   children: RouteTree
-  load?: RouteLoader
-  preload?: RoutePreload
-  error?: RouteErrorView
-  cache?: RouteCachePolicy
 }
 export type RouteEntry = Component<RouteProps> | RouteDefinition | LayoutDefinition
 export interface RouteTree {
   [path: string]: RouteEntry
 }
-export interface MatchedLayout {
+export interface MatchedLayout extends RouteHooks {
   pattern: string
   path: string
   layout: Component<LayoutProps>
-  load?: RouteLoader
-  preload?: RoutePreload
-  error?: RouteErrorView
-  cache?: RouteCachePolicy
   data?: unknown
 }
-export interface RouteMatch extends RouteProps {
+export interface RouteMatch extends RouteProps, RouteHooks {
   url: string
   path: string
   pattern: string | null
   page: Component<RouteProps> | undefined
-  load?: RouteLoader
-  preload?: RoutePreload
-  error?: RouteErrorView
-  cache?: RouteCachePolicy
   data?: unknown
   layouts: readonly MatchedLayout[]
 }
 
 // Omitting the loader keeps the mutable 1.7 builders. Passing a loader
 // (including explicit undefined) fixes the shape for navigation inference.
+// Keep the last overload broad enough for both Parameters and ReturnType.
 type UncachedOptions = RouteOptions & { cache?: undefined }
 type BuiltRoute<Load, Policy> = Omit<RouteDefinition, 'load' | 'cache'> & {
   load?: Load
@@ -96,9 +86,9 @@ export function route<Load extends RouteLoader | undefined>(
 ): BuiltRoute<Load, undefined>
 export function route<Load extends RouteLoader | undefined>(
   component: Component<RouteProps>,
-  load: Load,
+  load?: Load,
   options?: RouteOptions,
-): BuiltRoute<Load, RouteCachePolicy>
+): BuiltRoute<Load, RouteOptions['cache']>
 export function route(
   component: Component<RouteProps>,
   load?: RouteLoader,
@@ -133,9 +123,9 @@ export function layout<Tree extends RouteTree, Load extends RouteLoader | undefi
 export function layout<Tree extends RouteTree, Load extends RouteLoader | undefined>(
   shell: Component<LayoutProps>,
   children: Tree,
-  load: Load,
+  load?: Load,
   options?: RouteOptions,
-): BuiltLayout<Tree, Load, RouteCachePolicy>
+): BuiltLayout<Tree, Load, RouteOptions['cache']>
 export function layout(
   shell: Component<LayoutProps>,
   children: RouteTree,
@@ -166,15 +156,11 @@ export function localURL(url: string) {
 type Definition =
   (RouteDefinition & { layout?: never }) | (LayoutDefinition & { component?: never })
 type Layout = Omit<MatchedLayout, 'path'> & { depth: number }
-type Route = {
+type Route = RouteHooks & {
   pattern: string
   parts: string[]
   layouts: Layout[]
   page: Component<RouteProps>
-  load?: RouteLoader
-  preload?: RoutePreload
-  error?: RouteErrorView
-  cache?: RouteCachePolicy
 }
 const partsOf = (path: string) => (path === '/' ? [] : path.slice(1).split('/'))
 

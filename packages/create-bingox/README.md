@@ -1,6 +1,6 @@
 # Create a BingoX app
 
-This development build targets `1.8.0-rc.2`. Test it with `npm exec --offline --yes --package=/path/to/create-bingox-1.8.0-rc.2.tgz -- create-bingox my-app`. Use that same CLI to preview and apply an upgrade from an unmodified 1.7.0 starter. Check that third-party packages explicitly accept the development version.
+This development build targets `1.8.0-rc.3`. Test it with `npm exec --offline --yes --package=/path/to/create-bingox-1.8.0-rc.3.tgz -- create-bingox my-app`. Use that same CLI to preview and apply an upgrade from an unmodified 1.7.0 starter. Check that third-party packages explicitly accept the development version.
 
 The commands and links below refer to the stable 1.7.0 release.
 

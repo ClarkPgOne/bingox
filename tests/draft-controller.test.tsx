@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createRoot, mount, nextTick, signal } from 'bingox'
+import { createRoot, flushSync, mount, nextTick, signal } from 'bingox'
 import { createForm } from 'bingox/forms'
 import { Remember, remember, useDraft, type DraftController } from 'bingox/memory'
 
@@ -705,6 +705,124 @@ it.each(['capture', 'acknowledgement'] as const)(
       draft.discard()
       expect(name.value).toBe('baseline')
       expect(draft.beginSave()()).toBe(true)
+    } finally {
+      stop()
+    }
+  },
+)
+
+for (const storage of ['local', 'session'] as const) {
+  it.each(['new edit', 'original', 'submitted'])(
+    'keeps a synchronous edit to an earlier field during acknowledgement in ' + storage + ' (%s)',
+    async (edit) => {
+      const note = signal('original')
+      let draft!: DraftController
+      let armed = false
+      let readDirty!: () => boolean
+      function Editor() {
+        remember.cell(note, 'note')
+        remember.cell(
+          signal({
+            get title() {
+              if (armed) {
+                armed = false
+                note.value = edit
+                flushSync()
+              }
+              return 'stable'
+            },
+          }),
+          'side',
+        )
+        const form = createForm(
+          () => ({ note: note.value }),
+          (data) => {
+            note.value = data.note
+          },
+        )
+        readDirty = () => form.dirty
+        draft = useDraft(form)
+        return null
+      }
+      const stop = mount(
+        () => (
+          <Remember id="ack-edit" storage={storage}>
+            <Editor />
+          </Remember>
+        ),
+        document.createElement('div'),
+      )
+      try {
+        note.value = 'submitted'
+        await nextTick()
+        const accept = draft.beginSave()
+        if (edit === 'submitted') note.value = 'transient'
+        armed = true
+        expect(accept()).toBe(true)
+        await nextTick()
+        expect(note.value).toBe(edit)
+        expect(readDirty()).toBe(edit !== 'submitted')
+        // Read the bytes before unmount. Teardown could otherwise hide a lost write.
+        const disk = storage === 'local' ? localStorage : sessionStorage
+        if (edit === 'submitted') expect(disk.length).toBe(0)
+        else {
+          expect(disk.length).toBe(1)
+          expect(JSON.parse(disk.getItem(disk.key(0)!)!).data).toBe(JSON.stringify(edit))
+        }
+        draft.discard()
+        expect(note.value).toBe('submitted')
+        expect(disk.length).toBe(0)
+      } finally {
+        stop()
+      }
+    },
+  )
+}
+
+it.each(['previous', 'same', 'next'])(
+  'keeps a flushed edit to the %s slot when storage reenters acknowledgement',
+  async (order) => {
+    const a = signal('original')
+    const b = signal('original')
+    let draft!: DraftController
+    function Editor() {
+      remember.cell(a, 'a')
+      remember.cell(b, 'b')
+      draft = useDraft()
+      return null
+    }
+    const stop = mount(
+      () => (
+        <Remember id="storage-edit" storage="local">
+          <Editor />
+        </Remember>
+      ),
+      document.createElement('div'),
+    )
+    try {
+      a.value = b.value = 'submitted'
+      await nextTick()
+      const ack = draft.beginSave()
+      const original = Storage.prototype.removeItem
+      let armed = true
+      vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key) {
+        if (armed && key.endsWith(order === 'previous' ? ',"b"]' : ',"a"]')) {
+          armed = false
+          const field = order === 'next' ? b : a
+          field.value = 'original'
+          flushSync()
+        }
+        original.call(this, key)
+      })
+      expect(ack()).toBe(true)
+      expect(armed).toBe(false)
+      expect(localStorage.length).toBe(1)
+      const key = localStorage.key(0)!
+      expect(key.endsWith(order === 'next' ? ',"b"]' : ',"a"]')).toBe(true)
+      expect(JSON.parse(localStorage.getItem(key)!).data).toBe('"original"')
+      draft.discard()
+      expect([a.value, b.value]).toEqual(['submitted', 'submitted'])
+      expect(localStorage.length).toBe(0)
     } finally {
       stop()
     }

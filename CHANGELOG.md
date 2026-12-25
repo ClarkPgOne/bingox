@@ -1,5 +1,12 @@
 # Changelog
 
+## BingoX 1.8.0-rc.3 (local release candidate)
+
+- Keep edits on the original stream boundary even if the host changes identity before the DOM observer runs or the completion marker arrives.
+- Preserve a delayed edit across repeated composition events and ignore late input from a previous record after focus returns.
+- Refresh external field validity when a form without a layout box joins a shadow root. Keep synchronous follow-up edits when acknowledging a saved draft.
+- Release preloaded route data on disposal and check packaged TypeScript consumers with exact optional properties enabled and disabled.
+
 ## BingoX 1.8.0-rc.2 (local release candidate)
 
 - Keep streamed controls with their original boundary, preserve replacement markup and retry completion markers after a gap closes.

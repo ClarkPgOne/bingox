@@ -35,6 +35,7 @@ interface DraftField {
 interface PendingSave {
   accept?(): boolean
   cancel?(removed?: DraftField): void
+  writes?: Map<DraftField, string | undefined>
 }
 
 // A transport may keep this callback forever. Capture only the revocable
@@ -329,6 +330,7 @@ function restore<T>(
   let revision = 0
   // Keep the original application value separate from a restored draft.
   let baseline = scope && saved !== undefined ? untrack(() => serialize(initial)) : last
+  let member: DraftField | undefined
   if (scope) {
     const field: DraftField = {
       read: () => serialize(cell.value),
@@ -360,6 +362,7 @@ function restore<T>(
       },
     }
     scope.fields.add(field)
+    member = field
     onCleanup(() => {
       scope.fields.delete(field)
       // A new instance with the same key has its own baseline. Reject the
@@ -371,7 +374,11 @@ function restore<T>(
     // Reset flushes this effect synchronously. Read the model and its nested
     // fields to keep tracking future edits, but never store the transient reset.
     const data = serialize(cell.value)
-    if (!scope?.resetting && data !== undefined && data !== last) {
+    if (scope?.resetting || data === undefined) return
+    // A synchronous edit can supersede a staged read even when it reverts
+    // to the last stored value. Only the ordinary write can skip that case.
+    if (member) scope?.pending?.writes?.set(member, data)
+    if (data !== last) {
       revision++
       last = data
       // A form can reset independently of draft.discard(). Returning to the
@@ -438,7 +445,7 @@ export function useDraft<T>(form?: {
       if (!active) return () => false
       scope.pending?.cancel?.()
       const save: PendingSave = {}
-      const values = new Map<DraftField, { sent?: string; live?: string }>()
+      const values = new Map<DraftField, string | undefined>()
       let snapshot: T | undefined
       const current = () => !form || formTickets.get(form)?.(snapshot as object) !== false
       const revoke = () => {
@@ -448,6 +455,7 @@ export function useDraft<T>(form?: {
         if (removed && !values.has(removed)) return
         if (form) formSaves.get(form)?.delete(revoke)
         owned = scope.pending = undefined
+        save.writes = undefined
         save.cancel = save.accept = undefined
       }
       owned = scope.pending = save
@@ -461,9 +469,9 @@ export function useDraft<T>(form?: {
       try {
         snapshot = untrack(() => {
           // Register the entire snapshot before the first getter can unmount a field.
-          for (const field of scope.fields) values.set(field, {})
-          for (const [field, value] of values) {
-            value.sent = field.read()
+          for (const field of scope.fields) values.set(field, undefined)
+          for (const field of values.keys()) {
+            values.set(field, field.read())
             if (scope.pending !== save) return
           }
           return form?.snapshot()
@@ -487,15 +495,24 @@ export function useDraft<T>(form?: {
         save.accept = undefined
         try {
           if (!current()) return false
-          for (const [field, value] of values) {
-            if (value.sent !== undefined) value.live = untrack(field.read)
+          const writes = new Map<DraftField, string | undefined>()
+          save.writes = writes
+          for (const [field, sent] of values) {
+            if (sent === undefined) continue
+            writes.delete(field)
+            const live = untrack(field.read)
+            if (!writes.has(field)) writes.set(field, live)
             if (scope.pending !== save) return false
           }
           if (!current()) return false
           // Storage callbacks can also revoke this receipt. Stage all side
           // effects before publishing any of the accepted field baselines.
           const rollback: (() => void)[] = []
-          for (const [field, { sent, live }] of values) {
+          for (const [field, live] of writes) {
+            // Delete before calling storage. A nested flush can then enqueue
+            // the same field again without calling its serializer twice.
+            writes.delete(field)
+            const sent = values.get(field)
             if (sent !== undefined) {
               const undo = untrack(() => field.store(sent, live))
               if (undo) rollback.push(undo)
@@ -505,7 +522,8 @@ export function useDraft<T>(form?: {
               return false
             }
           }
-          for (const [field, { sent }] of values) {
+          save.writes = undefined
+          for (const [field, sent] of values) {
             if (sent !== undefined) field.accept(sent)
           }
           form?.markSaved(snapshot as T)

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { compile } from '@bingox/compiler'
-import { mount, nextTick, signal } from 'bingox'
+import { computed, mount, nextTick, signal } from 'bingox'
 import { formElement } from 'bingox/forms'
 import { element as claim, hydrate } from 'bingox/hydrate'
 import { element, renderToString } from 'bingox/server'
@@ -266,6 +266,52 @@ it.each(['same task', 'after flush'] as const)(
       field.dispatchEvent(new CompositionEvent('compositionend'))
       expect(replacement.name).toBe('new draft')
       expect(set).toHaveBeenCalledTimes(1)
+    } finally {
+      stop()
+    }
+  },
+)
+
+it.each([
+  ['same task', false],
+  ['after flush', false],
+  ['same task', true],
+  ['after flush', true],
+] as const)(
+  'checks an accessor conversion against a matching replacement (%s, computed=%s)',
+  async (timing, indirect) => {
+    const first = signal('old')
+    const second = signal('kan')
+    const row = signal(first)
+    const set = vi.fn((value: unknown) => {
+      row.value.value = String(value)
+    })
+    const host = document.createElement('div')
+    const stop = mount(() => {
+      const text = computed(() => row.value.value)
+      return formElement(
+        'input',
+        { 'bind:committed': [() => (indirect ? text.value : row.value.value), set] },
+        [],
+      )
+    }, host)
+    try {
+      const field = host.querySelector('input')!
+      const data = '\u6f22'
+      for (const swap of [false, true]) {
+        field.dispatchEvent(new CompositionEvent('compositionstart'))
+        field.value = 'kan'
+        if (swap)
+          field.addEventListener('compositionend', () => (row.value = second), { once: true })
+        field.dispatchEvent(new CompositionEvent('compositionend', { data }))
+        expect(first.value).toBe('kan')
+        set.mockClear()
+        if (timing === 'after flush') await nextTick()
+        field.value = data
+        field.dispatchEvent(new InputEvent('input', { data }))
+        expect(set).toHaveBeenCalledTimes(swap ? 0 : 1)
+        expect([field.value, row.value.value]).toEqual(swap ? ['kan', 'kan'] : [data, data])
+      }
     } finally {
       stop()
     }

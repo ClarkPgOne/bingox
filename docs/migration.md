@@ -1,6 +1,6 @@
 # Upgrade a BingoX application
 
-The current stable release is [1.7.0](release.md). This guide tests the local `1.8.0-rc.2` build on a separate application branch. Keep a complete copy of the original app, including `package.json`, the lockfile, source, configuration and `vendor/`. Save the old local tarballs and note any install flags. Stop the dev server before changing dependencies.
+The current stable release is [1.7.0](release.md). This guide tests the local `1.8.0-rc.3` build on a separate application branch. Keep a complete copy of the original app, including `package.json`, the lockfile, source, configuration and `vendor/`. Save the old local tarballs and note any install flags. Stop the dev server before changing dependencies.
 
 **Back up unsaved work.** Save important edits separately for each account and record before switching builds or reloading the page. In-memory drafts disappear on reload. Restoring application files cannot undo changes to browser storage. Use a separate browser profile and disposable data when testing upgrades and rollback.
 
@@ -9,6 +9,8 @@ If you tested a 1.4 prerelease, rebuild the local archives and update both packa
 ## Release candidate checks
 
 Try existing route callback code in both TypeScript and the browser. For data-loading routes, await `router.navigate(url)` before acting on the outcome. Exercise account changes after a refused first navigation, switch records during an edit, and verify that a late save cannot replace the accepted draft. Reinstall from the original lockfile before diagnosing unverified links with `doctor`.
+
+If your app enables `exactOptionalPropertyTypes`, type-check both page and layout loaders after updating the vendored packages together. Set cache policies when building routes. When you change a streamed region's ID, supply fresh input elements for the new record. Check that completing a composition while switching records leaves the next record unchanged.
 
 ## From 1.3.0 or the 1.3.1 fixes included in 1.7.0
 
@@ -22,13 +24,13 @@ The [form state](forms.md) and [draft controls](interactive-state.md) are option
 
 ## Upgrade a runtime-only project
 
-Run `npm run test:npm` in the prepared checkout. From your application directory, run `npm install /path/to/bingox/dist/development/npm/1.8.0-rc.2/bingox-1.8.0-rc.2.tgz` with your checkout path. Keep the archive available for reinstalls. Check `npm ls bingox`, then build and test the app. For the stable release, use `npm install bingox@1.7.0`.
+Run `npm run test:npm` in the prepared checkout. From your application directory, run `npm install /path/to/bingox/dist/development/npm/1.8.0-rc.3/bingox-1.8.0-rc.3.tgz` with your checkout path. Keep the archive available for reinstalls. Check `npm ls bingox`, then build and test the app. For the stable release, use `npm install bingox@1.7.0`.
 
 Explicit `signal` and `computed` code needs no JSX plugin. The standalone runtime does not include the router or store. For an app using `file:vendor/core`, use the starter procedure below.
 
 ## Upgrade a starter project
 
-Unpack the [development CLI](starter-upgrade.md#preview-the-changes) outside your app. Run the following checks from the project directory. Inspect third-party dependencies first. A range such as `^1.3.0` accepts stable 1.7.0 and excludes prereleases such as 1.8.0-rc.2.
+Unpack the [development CLI](starter-upgrade.md#preview-the-changes) outside your app. Run the following checks from the project directory. Inspect third-party dependencies first. A range such as `^1.3.0` accepts stable 1.7.0 and excludes prereleases such as 1.8.0-rc.3.
 
 ```sh
 node /path/to/bingox-cli/package/index.mjs doctor
@@ -47,7 +49,7 @@ Use this path when you need to merge local vendor changes or review project conf
 2. Compare `package.json`, `tsconfig.json` and `vite.config.ts` with your app. Preserve application-specific options, dependencies and source files. Review local vendor edits and port any necessary changes to the new copies.
 3. Replace `vendor/core`, `vendor/router`, `vendor/store` and `vendor/vite-plugin` together from the new project. Keep the four `file:vendor/…` dependency paths. A registry runtime installed on top of the vendored one can split the reactive graph.
 4. Check `npm config get install-links` and the flags used by your build scripts. Use **one** of the two sequences below. The flags apply to individual commands.
-5. In both `npm ls` and `package-lock.json`, verify that the four packages resolve to the target version (`1.8.0-rc.2` in this checkout). For linked dependencies the lockfile stores versions under `vendor/`. For copied dependencies inspect the entries under `node_modules/`.
+5. In both `npm ls` and `package-lock.json`, verify that the four packages resolve to the target version (`1.8.0-rc.3` in this checkout). For linked dependencies the lockfile stores versions under `vendor/`. For copied dependencies inspect the entries under `node_modules/`.
 6. Run the application tests, restart the dev server and review the behavior checks below. Keep all four vendor directories, the manifest, lockfile and migration changes together.
 
 **Linked dependencies** (default)

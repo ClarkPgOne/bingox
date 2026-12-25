@@ -165,25 +165,33 @@ try {
       /BINGO_FORM_BINDING/,
     )
   }
-  const program = ts.createProgram([file, ...consumers], {
-    module: ts.ModuleKind.NodeNext,
-    target: ts.ScriptTarget.ES2022,
-    jsx: ts.JsxEmit.Preserve,
-    strict: true,
-    noEmit: true,
-    typeRoots: [join(modules, '@types')],
-    types: ['node'],
-  })
-  const diagnostics = ts.getPreEmitDiagnostics(program)
-  assert.equal(
-    diagnostics.length,
-    0,
-    ts.formatDiagnostics(diagnostics, {
-      getCanonicalFileName: (name) => name,
-      getCurrentDirectory: () => dir,
-      getNewLine: () => '\n',
-    }),
-  )
+  function checkTypes(roots, exactOptionalPropertyTypes) {
+    const program = ts.createProgram(roots, {
+      module: ts.ModuleKind.NodeNext,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.Preserve,
+      strict: true,
+      exactOptionalPropertyTypes,
+      noEmit: true,
+      typeRoots: [join(modules, '@types')],
+      types: ['node'],
+    })
+    const diagnostics = ts.getPreEmitDiagnostics(program)
+    assert.equal(
+      diagnostics.length,
+      0,
+      ts.formatDiagnostics(diagnostics, {
+        getCanonicalFileName: (name) => name,
+        getCurrentDirectory: () => dir,
+        getNewLine: () => '\n',
+      }),
+    )
+    return program
+  }
+  const program = checkTypes([file, ...consumers], false)
+  // Check all packaged declarations and consumer fixtures in both modes.
+  // Older releases keep the compiler settings under which they shipped.
+  if (!baseline) checkTypes([file, ...consumers], true)
   const checker = program.getTypeChecker()
   for (const statement of program.getSourceFile(file).statements) {
     const name = statement.moduleSpecifier.text
@@ -208,7 +216,8 @@ try {
       ' packed modules, declarations and ' +
       Object.keys(baselines).slice(0, consumers.length).join(' + ') +
       ' consumer types for ' +
-      version,
+      version +
+      (baseline ? '' : ', including exact optional properties'),
   )
 } finally {
   rmSync(dir, { recursive: true, force: true })

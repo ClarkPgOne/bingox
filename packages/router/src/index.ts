@@ -76,7 +76,7 @@ export interface RouterOptions<Decision extends GuardResult = GuardResult> {
   /** Preload internal route links when they receive pointer or keyboard intent. */
   prefetch?: boolean
   /** Optional cache used by route and layout loaders that declare a cache policy. */
-  cache?: RouteCache
+  cache?: RouteCache | undefined
 }
 
 export interface NavigationStateOptions {

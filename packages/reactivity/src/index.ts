@@ -153,7 +153,7 @@ export class Dependency {
   // Two readers (an input and its validation text) can share a source without a set.
   // A third reader promotes the group until it empties, avoiding churn on reruns.
   // Only signal cells reserve the first reader slot during construction.
-  declare protected first?: Reaction | Set<Reaction>
+  declare protected first?: Reaction | Set<Reaction> | undefined
   declare private second?: Reaction
   track(observer = active) {
     if (!observer) return

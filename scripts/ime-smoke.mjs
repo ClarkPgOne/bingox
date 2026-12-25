@@ -104,6 +104,43 @@ async function replay(page) {
   })
 }
 
+async function hydratedCompletion(page) {
+  const result = await page.evaluate(() => {
+    const field = document.querySelector('#note')
+    const preserved = field === window.preedit && field === document.activeElement
+    field.value = 'kan'
+    field.dispatchEvent(new InputEvent('input', { isComposing: true }))
+    const data = '\u6f22'
+    field.value = data
+    field.dispatchEvent(new InputEvent('input', { inputType: 'insertFromComposition', data }))
+    field.dispatchEvent(new CompositionEvent('compositionend', { data }))
+    const visible = field.value
+    field.form.requestSubmit()
+    return { preserved, visible, saves: window.saves }
+  })
+  assert.deepEqual(result, {
+    preserved: true,
+    visible: '\u6f22',
+    saves: [{ note: '\u6f22', cents: 250 }],
+  })
+}
+
+// Firefox sends another trusted end event synchronously during blur.
+async function firefoxBlur(page) {
+  const field = page.locator('#note')
+  await field.evaluate((node) => {
+    node.focus()
+    node.select()
+    window.ends = []
+    node.addEventListener('compositionend', (event) => window.ends.push(event.isTrusted))
+    node.addEventListener('compositionend', () => node.blur(), { once: true })
+  })
+  await page.keyboard.insertText('kan')
+  assert.deepEqual(await page.evaluate(() => window.ends), [true, true])
+  assert.equal(await field.inputValue(), 'kan')
+  assert.equal(await page.locator('output').textContent(), 'kan')
+}
+
 // CDP produces trusted preedit input but may mark compositionend untrusted.
 // This is still a desktop
 // browser without a phone keyboard, autocorrection service or candidate UI.
@@ -166,13 +203,23 @@ for (const engine of [chromium, firefox, webkit]) {
     page.setDefaultTimeout(7500)
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
-    for (const test of engine === chromium ? [chromiumIme, replay] : [replay]) {
+    const tests = [replay, hydratedCompletion]
+    if (engine === chromium) tests.unshift(chromiumIme)
+    if (engine === firefox) tests.push(firefoxBlur)
+    for (const test of tests) {
       for (const mode of ['mount', 'hydrate']) {
+        if (test === hydratedCompletion && mode === 'mount') continue
         await page.setContent('<meta name="viewport" content="width=device-width"><main></main>')
         await page.evaluate(() => {
           window.saves = []
         })
         if (mode === 'hydrate') await page.addScriptTag({ content: server })
+        if (test === hydratedCompletion)
+          await page.evaluate(() => {
+            window.preedit = document.querySelector('#note')
+            window.preedit.focus()
+            window.preedit.dispatchEvent(new CompositionEvent('compositionstart'))
+          })
         await page.addScriptTag({ content: mode === 'hydrate' ? hydrate : mount })
         await test(page)
         await page.evaluate(() => window.dispose())

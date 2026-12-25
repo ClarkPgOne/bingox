@@ -99,7 +99,7 @@ export type Slots<Name extends string, Data = void> = {
 }
 type SlotProps<Name extends string, Data> = {
   name: Name
-  slots?: Slots<Name, Data>
+  slots?: Slots<Name, Data> | undefined
   children?: Child
 } & ([Data] extends [void] ? { data?: Data } : { data: Data })
 

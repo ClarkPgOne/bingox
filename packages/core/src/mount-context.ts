@@ -1,3 +1,4 @@
 // The portable starter bundles this private bridge with the main entry.
-// Both paths must share the same registry of mounted roots.
+// Both paths share the same mounted roots and active dependency observer.
 export { releaseMount } from '@bingox/runtime-dom'
+export { Reaction } from '@bingox/reactivity'
