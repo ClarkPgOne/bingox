@@ -163,13 +163,21 @@ Add `--unrelated=2000` to put 2,000 empty required fields in an adjacent form. E
 npm run bench:forms -- --baseline=/path/to/bingox.tgz --control --large-only --browser=firefox --unrelated=2000 --invalid-last --batch=8 --samples=24
 ```
 
-On each instrumented edit, `treeQueries` and `treeMatches` count calls to `querySelectorAll` outside the measured form and the total number of elements returned. `formQueries` and `formMatches` count the same work inside the form. Repeated results count each time. These counters exclude selector-engine internals and are disabled during timing.
+On each instrumented edit, `treeQueries` and `treeMatches` count calls to `querySelectorAll` outside the measured form and the total number of elements returned. `formQueries` and `formMatches` count the same work inside the form. Repeated results count each time. `selectCollectionReads` counts requests for the document’s live select collection. These counters exclude selector-engine internals and are disabled during timing.
+
+### Measure a required select
+
+Use `--select=internal` to replace one unbound text field with a required select inside the form. Use `--select=external` to place the same control outside the form and link it by ID. External placement requires a form ID and cannot be combined with `--anonymous`. The field count and the number of smart bindings stay the same. Outside the timed loop, the runner changes the selected option value to empty and back, then checks validity and the field message without dispatching an input event.
+
+```sh
+npm run bench:forms -- --baseline=/path/to/bingox.tgz --control --browser=webkit --large-only --select=external --invalid-last --batch=8 --samples=24
+```
 
 ### Read validity without a submit
 
 In the 1.8 development build, a controller that only tracks changes such as `dirty` skips an extra model read. The first reactive read of `valid` or `errors` enables model tracking for the controller so validity can update after bindings write to the DOM. Reading these properties outside a reactive computation does not enable this tracking.
 
-The controller checks form and select selectors separately on a detached form. A reliable form selector can confirm validity even if an individual select has a stale selector after an option changes. In that case the controller double-checks select controls against their live validity when collecting errors. If the form selector itself can be stale, the controller checks the live controls of affected forms. Environments that fire `invalid` when matching selectors use the control list.
+The controller checks form and select selectors separately on a detached form. A reliable form selector can confirm validity even if an individual select has a stale selector after an option changes. In that case the controller double-checks select controls against their live validity when collecting errors. If the form selector itself can be stale, the controller checks the current validity of selects and controls matching `:invalid`. In a document without selects, a live tag lookup lets the controller use the form selector directly. Detached trees and shadow roots keep the field lookup because the document’s collection cannot describe their contents. Environments that fire `invalid` when matching selectors use the control list.
 
 Error collection searches inside the current form first. A form with an ID can also own fields elsewhere in the same tree through the `form` attribute. The controller checks current ownership and preserves tree order so the last invalid field with a given name supplies its message. A form inside a table keeps the broader lookup because the HTML parser can associate fields outside its subtree. A direct value change or `setCustomValidity()` is visible on the next read, even before another event. Changing the `checked` attribute on an untouched required checkbox also refreshes rendered status.
 

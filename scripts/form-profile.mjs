@@ -23,6 +23,7 @@ const { values } = parseArgs({
     control: { type: 'boolean' },
     unrelated: { type: 'string', default: '0' },
     anonymous: { type: 'boolean' },
+    select: { type: 'string' },
   },
 })
 const count = values.smoke ? 1 : Number(values.samples ?? 20)
@@ -36,6 +37,9 @@ assert(
   'Unrelated count must be a nonnegative integer',
 )
 const anonymous = !!values.anonymous
+const select = values.select ?? 'none'
+assert(['none', 'internal', 'external'].includes(select), 'Unknown select placement')
+assert(!anonymous || select !== 'external', 'An external select needs a form ID')
 if (values.control) {
   assert.equal(values.baseline?.length, 1, 'A same-build control requires exactly one baseline')
   assert(!values.smoke, 'Control comparisons require both run orders')
@@ -60,6 +64,7 @@ import {createForm,formElement,smartInput} from 'bingox/forms'
 
 function assert(ok,label) { if (!ok) throw Error(label) }
 const invalidLast = ${invalidLast}
+const placement = ${JSON.stringify(select)}
 const neighborHTML=Array.from({length:${unrelated}},(_,i)=>
   (i+1)%20===0
     ? '<select required name="other'+i+'"><option value="">Choose</option></select>'
@@ -94,9 +99,26 @@ function mountCase(size,mode,metrics) {
   const inputs=form.querySelectorAll('input')
   const input=inputs[0]
   const last=inputs[size-1]
+  let choice
+  if (placement !== 'none') {
+    // Keep the original indices for the smart bindings at every tenth field.
+    const slot=inputs[Math.floor(size/2)+1]
+    choice=document.createElement('select')
+    choice.name=slot.name
+    choice.required=true
+    choice.append(new Option('Ready','ready'))
+    model[choice.name].value=choice.value
+    if (placement === 'external') {
+      slot.remove()
+      choice.setAttribute('form',form.id)
+      form.after(choice)
+    } else slot.replaceWith(choice)
+    assert(choice.form===form && form.elements.length===size,'select ownership or field count')
+  }
   if(invalidLast)last.required=true
   let invalidEvents=0
   form.addEventListener('invalid',()=>invalidEvents++,true)
+  if (placement==='external') choice.addEventListener('invalid',()=>invalidEvents++)
   let state, observed
   const dispose=createRoot(stop=>{
     state=createForm(()=>{
@@ -141,6 +163,12 @@ function mountCase(size,mode,metrics) {
       assert(!state.valid && state.errors[key]==='Unavailable','custom validity')
       target.setCustomValidity('')
       assert(state.valid && !state.errors[key],'clear custom validity')
+      if (choice) {
+        choice.options[0].value=''
+        assert(!state.valid && !choice.validity.valid && state.errors[choice.name]===choice.validationMessage,'invalid option')
+        choice.options[0].value='ready'
+        assert(state.valid && choice.validity.valid && !state.errors[choice.name],'restored option')
+      }
       target.value=''
       target.setAttribute('form','another')
       assert(state.valid && !state.errors[key],'owner removed')
@@ -150,7 +178,7 @@ function mountCase(size,mode,metrics) {
       assert(state.valid && !state.errors[key],'node removed')
       assert(!invalidEvents,'reading native status dispatched invalid')
     },
-    close(){dispose();form.remove();neighbor?.remove()}
+    close(){dispose();form.remove();choice?.remove();neighbor?.remove()}
   }
 }
 
@@ -158,7 +186,8 @@ const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(performan
 window.work=async ([size,mode])=>{
   const empty=()=>({
     iteratorVisits:0,iterations:0,modelReads:0,statusEffects:0,
-    treeQueries:0,treeMatches:0,formQueries:0,formMatches:0
+    treeQueries:0,treeMatches:0,formQueries:0,formMatches:0,
+    selectCollectionReads:0
   })
   const metrics=empty()
   const instance=mountCase(size,mode,metrics)
@@ -182,6 +211,14 @@ window.work=async ([size,mode])=>{
       }
       restore.push(()=>{prototype.querySelectorAll=original})
     }
+    // Avoid reading length here. Materializing the live collection would
+    // change the work required to answer an existence check.
+    const tags=Document.prototype.getElementsByTagName
+    Document.prototype.getElementsByTagName=function(tag){
+      if(tag==='select')metrics.selectCollectionReads++
+      return tags.call(this,tag)
+    }
+    restore.push(()=>{Document.prototype.getElementsByTagName=tags})
     Object.assign(metrics,empty())
     instance.edit('updated')
     await nextTick()
@@ -240,7 +277,7 @@ window.churn=async ([size,cycles])=>{
     await nextTick()
   }
   await frame()
-  assert(!document.querySelector('form'),'mounted form after disposal')
+  assert(!document.querySelector('form,select'),'mounted form or select after disposal')
 }
 `
 
@@ -334,6 +371,7 @@ try {
             invalidLast,
             unrelated,
             anonymous,
+            select,
             round: round + 1,
             smoke: !!values.smoke,
           }

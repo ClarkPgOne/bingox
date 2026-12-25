@@ -328,7 +328,7 @@ function controlsOf(form: HTMLFormElement) {
 let silentValidity: boolean | undefined
 let staleForm = false
 let staleSelect = false
-function nativeValidity(form: HTMLFormElement) {
+function nativeValidity(form: HTMLFormElement, errors?: Partial<Record<string, string>>) {
   if (silentValidity === undefined) {
     const probe = document.createElement('form')
     const field = document.createElement('input')
@@ -359,13 +359,37 @@ function nativeValidity(form: HTMLFormElement) {
       staleSelect ||= !select.matches(':invalid')
     }
   }
-  if (!silentValidity) return
-  if (staleForm) {
-    for (const select of fieldsInTree(form, 'select')) {
-      if ((select as HTMLSelectElement).form === form) return
-    }
+  let fields: Iterable<Element>
+  if (!silentValidity) {
+    fields = controlsOf(form)
+  } else if (staleForm && mayHaveSelect(form)) {
+    // Either selector can be stale in either direction. Check the live
+    // validity of every select and any other potentially invalid control.
+    fields = fieldsInTree(form, ':is(:invalid,select)')
+  } else {
+    const valid = window.Element.prototype.matches.call(form, ':valid')
+    if (valid || !errors) return valid
+    fields = fieldsInTree(form, staleSelect ? '[name]:is(:invalid,select)' : '[name]:invalid')
   }
-  return window.Element.prototype.matches.call(form, ':valid')
+  let valid = true
+  for (const node of fields) {
+    const control = node as HTMLInputElement
+    if (control.form !== form || !control.willValidate || control.validity.valid) continue
+    if (!errors) return false
+    valid = false
+    if (control.name) errors[control.name] = control.validationMessage
+  }
+  return valid
+}
+
+// The live tag collection reflects same-task insertion and removal. Only a
+// document root can rule out both local and external selects this way.
+function mayHaveSelect(form: HTMLFormElement) {
+  const root = window.Node.prototype.getRootNode.call(form)
+  return (
+    root.nodeType !== window.Node.DOCUMENT_NODE ||
+    !!window.Document.prototype.getElementsByTagName.call(root, 'select')[0]
+  )
 }
 
 // Named controls can mask the form's id, attribute and traversal methods.
@@ -391,10 +415,7 @@ function fieldsInTree(form: HTMLFormElement, selector: string) {
         ? window.DocumentFragment.prototype
         : window.Element.prototype
   if (table) return prototype.querySelectorAll.call(root, selector)
-  const linked = prototype.querySelectorAll.call(
-    root,
-    selector === 'select' ? 'select[form]' : '[form]' + selector,
-  )
+  const linked = prototype.querySelectorAll.call(root, '[form]' + selector)
   if (!linked.length) return local
   const before: Element[] = []
   const after: Element[] = []
@@ -980,10 +1001,10 @@ export function createForm<
   // Only tracked native validity readers need a second notification after
   // model bindings update the DOM. Imperative reads always inspect the live form.
   const watchValidity = signal(false)
-  function validity() {
+  function validity(errors?: Partial<Record<string, string>>) {
     void revision.value
     if (isTracking()) watchValidity.value = true
-    return form ? nativeValidity(form) : true
+    return form ? nativeValidity(form, errors) : true
   }
   function* active() {
     void revision.value
@@ -1029,13 +1050,7 @@ export function createForm<
   }
   function valid() {
     for (const node of active()) if (edits.get(node)?.composing) return false
-    const native = validity()
-    if (native !== undefined) return native && !messages.size
-    for (const node of controlsOf(form!)) {
-      const control = node as HTMLInputElement
-      if (control.willValidate && !control.validity.valid) return false
-    }
-    return !messages.size
+    return validity() && !messages.size
   }
   function validate() {
     return !!form && settle(form) && !messages.size
@@ -1110,23 +1125,7 @@ export function createForm<
     },
     get errors() {
       const errors: Partial<Record<Field<T>, string>> = Object.create(null)
-      const native = validity()
-      if (form && !native) {
-        const fields =
-          native === undefined
-            ? controlsOf(form)
-            : fieldsInTree(form, staleSelect ? '[name]:is(:invalid,select)' : '[name]:invalid')
-        for (const node of fields) {
-          const control = node as HTMLInputElement
-          if (
-            control.form === form &&
-            control.name &&
-            control.willValidate &&
-            !control.validity.valid
-          )
-            errors[control.name as Field<T>] = control.validationMessage
-        }
-      }
+      validity(errors)
       for (const [key, value] of messages) errors[key] = value
       return errors
     },

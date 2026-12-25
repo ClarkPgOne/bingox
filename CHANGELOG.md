@@ -17,6 +17,7 @@
 - [Draft recovery](docs/interactive-state.md#save-or-discard-a-draft) preserves follow-up edits after transient storage failures and protects previously unseen drafts written by other tabs.
 - Form validity responds to `checked` attribute changes and follows live control state when browsers retain outdated validity selectors after option edits.
 - [Large forms](docs/forms.md#compare-forms-on-the-same-page) check form and select validity separately. Error collection limits unrelated matches while preserving the order of internal and external fields, even when controls mask native form properties.
+- On browsers with stale form selectors, [select validation](docs/forms.md#measure-a-required-select) now checks live select values and other potentially invalid fields without iterating every control. The benchmark supports internal and externally linked selects.
 
 ## [BingoX 1.7.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.7.0)
 

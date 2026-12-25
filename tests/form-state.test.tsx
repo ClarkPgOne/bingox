@@ -1165,6 +1165,57 @@ it.each(['nested', 'external'])(
   },
 )
 
+it.each(['local', 'linked'])(
+  'keeps %s select errors live alongside native and server errors',
+  (location) => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const { state } = basic()
+    const stop = mount(
+      () => (
+        <form id="choices" ref={state.ref}>
+          <input name="note" />
+        </form>
+      ),
+      host,
+    )
+    const form = host.querySelector('form')!
+    const input = host.querySelector('input')!
+    const select = document.createElement('select')
+    const option = new Option('Ready', 'ready')
+    select.required = true
+    select.append(option)
+    const invalid = vi.fn()
+    select.addEventListener('invalid', invalid)
+    try {
+      expect(state.valid).toBe(true)
+      if (location === 'linked') {
+        select.setAttribute('form', 'choices')
+        host.prepend(select)
+      } else form.append(select)
+      option.value = ''
+      expect(state.valid).toBe(false)
+      expect(state.errors).toEqual({})
+      select.name = 'note'
+      input.setCustomValidity('In use')
+      const current = location === 'linked' ? 'In use' : select.validationMessage
+      expect(state.errors.note).toBe(current)
+      state.setError('note', 'Server')
+      expect(state.errors.note).toBe('Server')
+      state.setError('note', '')
+      expect(state.errors.note).toBe(current)
+      option.value = 'ok'
+      expect(state.errors.note).toBe('In use')
+      input.setCustomValidity('')
+      expect(state.valid).toBe(true)
+      expect(state.errors).toEqual({})
+      expect(invalid).not.toHaveBeenCalled()
+    } finally {
+      stop()
+    }
+  },
+)
+
 it('reads live form validity silently and includes external owners and custom errors', () => {
   const host = document.createElement('div')
   document.body.append(host)

@@ -31,6 +31,8 @@ Phase 6 checks [form update costs](forms.md#measure-form-updates) on WebKit, Chr
 
 Phase 7 isolates [validation work on large pages](forms.md#compare-forms-on-the-same-page). Check Firefox form and select validity separately. Compare forms with and without an ID next to thousands of unrelated fields, including changes in external ownership and the order of duplicate errors.
 
+Phase 8 reduces WebKit validation work for [forms with required selects](forms.md#measure-a-required-select). Compare inline and externally linked selects against the same field count without selects. Check synchronous option edits, disabled groups, ownership changes and message precedence.
+
 Keep the 4,608-byte gzip limit on the full browser core. Run the automated browser checks throughout development and leave [physical keyboard verification](mobile.md#physical-validation) and manual screen-reader checks for final acceptance.
 
 ## 1.7.0 release

@@ -416,21 +416,75 @@ for (const engine of [chromium, firefox, webkit]) {
           external.addEventListener('invalid', record)
           const mask = document.createElement('form')
           mask.name = 'querySelectorAll'
-          document.body.append(mask)
+          const tagMask = document.createElement('form')
+          tagMask.name = 'getElementsByTagName'
+          document.body.append(mask, tagMask)
           try {
             const ready = state.valid && !Object.keys(state.errors).length
             const cleanScans = scans
+            // Read before observer delivery, including a select that was not
+            // present on the first read. A foreign select must not hide it.
+            const group = document.createElement('fieldset')
+            const foreign = document.createElement('select')
+            const owned = document.createElement('select')
+            const option = new Option('Ready', 'ready')
+            owned.append(option)
+            owned.required = true
+            owned.name = 'note'
+            foreign.required = true
+            foreign.setAttribute('form', 'other')
+            group.append(foreign, owned)
+            region.append(group)
+            const withSelect = state.valid && !state.errors.note
+            option.value = ''
+            const rejected = !state.valid && state.errors.note === owned.validationMessage
+            owned.removeAttribute('name')
+            const unnamed = !state.valid && !Object.keys(state.errors).length
+            group.disabled = true
+            const disabled = state.valid && !state.errors.note
+            group.disabled = false
+            owned.name = 'note'
+            owned.setAttribute('form', 'other')
+            const foreignOnly = state.valid && !state.errors.note
+            owned.setAttribute('form', 'profile')
+            form.after(owned)
+            const linked = !state.valid && state.errors.note === owned.validationMessage
+            option.value = 'ready'
+            const recovered = state.valid && !state.errors.note
+            owned.remove()
+            group.remove()
+            const selectChecks = {
+              withSelect,
+              rejected,
+              unnamed,
+              disabled,
+              foreignOnly,
+              linked,
+              recovered,
+            }
+            const selectScans = scans - cleanScans
             external.setCustomValidity('Unavailable')
             const blocked = !state.valid && state.errors.note === 'Unavailable'
-            const blockedScans = scans - cleanScans
+            const blockedScans = scans - cleanScans - selectScans
             state.setError('note', 'Server error')
             const server = !state.valid && state.errors.note === 'Server error'
             external.setCustomValidity('')
             external.dispatchEvent(new Event('change', { bubbles: true }))
             const cleared = state.valid && !state.errors.note
-            return { ready, cleanScans, blocked, blockedScans, server, cleared, invalid }
+            return {
+              ready,
+              cleanScans,
+              selectChecks,
+              selectScans,
+              blocked,
+              blockedScans,
+              server,
+              cleared,
+              invalid,
+            }
           } finally {
             external.setCustomValidity('')
+            tagMask.remove()
             mask.remove()
             external.removeEventListener('invalid', record)
             delete controls[Symbol.iterator]
@@ -440,6 +494,16 @@ for (const engine of [chromium, firefox, webkit]) {
         {
           ready: true,
           cleanScans: 0,
+          selectChecks: {
+            withSelect: true,
+            rejected: true,
+            unnamed: true,
+            disabled: true,
+            foreignOnly: true,
+            linked: true,
+            recovered: true,
+          },
+          selectScans: 0,
           blocked: true,
           blockedScans: 0,
           server: true,
