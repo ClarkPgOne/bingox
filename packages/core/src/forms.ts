@@ -1019,9 +1019,23 @@ export function createForm<
       }
     }
   }
+  // Repeated edits can keep dirty true without enumerating the whole model.
+  // Only remember a field shared with the baseline. Always read its live value.
+  let dirtyKey: Field<T> | undefined
   function edited(first = false) {
     const values = read()
     const saved = baseline.value
+    const hint = first ? dirtyKey : undefined
+    let checked: Field<T> | undefined
+    if (hint !== undefined && Object.prototype.propertyIsEnumerable.call(values, hint)) {
+      if (!Object.is(values[hint], saved[hint])) {
+        // Plain model readers can rely on input events alone for invalidation.
+        void revision.value
+        return [hint]
+      }
+      // Do not evaluate a model getter twice when the edit was reverted.
+      checked = hint
+    }
     let pending: Set<string> | undefined
     for (const node of active()) (pending ??= new Set()).add(node.name)
     const result: Field<T>[] = []
@@ -1030,18 +1044,22 @@ export function createForm<
     const keys = Object.keys(values) as Field<T>[]
     let shared = keys.length
     for (const key of keys) {
-      const value = values[key]
+      const value = key === checked ? saved[key] : values[key]
       const changed = !Object.is(value, saved[key])
       const added = (changed || value === undefined) && !Object.hasOwn(saved, key)
       if (added) shared--
       if (added || pending?.has(key) || changed) {
         result.push(key)
-        if (first) return result
+        if (first) {
+          if (changed && !added) dirtyKey = key
+          return result
+        }
       }
     }
     if (shared < savedKeys.length) {
       for (const key of savedKeys) {
-        if (Object.hasOwn(values, key)) continue
+        // Match Object.keys and snapshots when a field becomes non-enumerable.
+        if (Object.prototype.propertyIsEnumerable.call(values, key)) continue
         result.push(key)
         if (first) break
       }
@@ -1088,7 +1106,9 @@ export function createForm<
       // Native validity is stored on the DOM. The model subscription schedules
       // readers behind ordinary value bindings, even for a preceding button.
       effect(() => {
-        if (watchValidity.value) read()
+        // A reader may return a reactive record or store by reference.
+        // Subscribe to its fields as well as the call that returned it.
+        if (watchValidity.value) Object.values(read())
         refresh()
       })
       watchFields(node, doc, refresh, () => serial)
@@ -1105,6 +1125,7 @@ export function createForm<
         messages.clear()
         accepted = ++issued
         revokeFormSave(state)
+        refresh()
       })
     },
     get dirty() {
@@ -1146,6 +1167,7 @@ export function createForm<
       if (ticket <= accepted) return
       accepted = ticket
       revokeFormSave(state)
+      dirtyKey = undefined
       savedKeys = Object.keys(values) as Field<T>[]
       baseline.value = { ...values }
     },

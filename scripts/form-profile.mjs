@@ -1,6 +1,7 @@
 // Measure the installed runtime. Instrumented work counts and timings use separate forms.
 // Every run includes the candidate. An optional trusted local baseline runs in both orders.
 import { launchPinned } from './pinned-browsers.mjs'
+import { collectPairs } from './performance.mjs'
 import { buildSync } from 'esbuild'
 import { chromium, firefox, webkit } from 'playwright'
 import { join, resolve } from 'node:path'
@@ -24,6 +25,7 @@ const { values } = parseArgs({
     unrelated: { type: 'string', default: '0' },
     anonymous: { type: 'boolean' },
     select: { type: 'string' },
+    'dirty-pairs': { type: 'string' },
   },
 })
 const count = values.smoke ? 1 : Number(values.samples ?? 20)
@@ -37,6 +39,14 @@ assert(
   'Unrelated count must be a nonnegative integer',
 )
 const anonymous = !!values.anonymous
+const dirtyPairs = Number(values['dirty-pairs'] ?? 0)
+if (values['dirty-pairs'] !== undefined) {
+  assert(values.control && values['large-only'], 'Dirty pairs require --control and --large-only')
+  assert(
+    Number.isInteger(dirtyPairs) && dirtyPairs >= 12 && dirtyPairs <= 200 && dirtyPairs % 4 === 0,
+    'Use 12 to 200 dirty pairs in complete groups of four',
+  )
+}
 const select = values.select ?? 'none'
 assert(['none', 'internal', 'external'].includes(select), 'Unknown select placement')
 assert(!anonymous || select !== 'external', 'An external select needs a form ID')
@@ -70,7 +80,7 @@ const neighborHTML=Array.from({length:${unrelated}},(_,i)=>
     ? '<select required name="other'+i+'"><option value="">Choose</option></select>'
     : '<input required name="other'+i+'">'
 ).join('')
-function mountCase(size,mode,metrics) {
+function mountCase(size,mode,metrics,position) {
   const names = Array.from({length:size},(_,i)=>'field'+i)
   const model = Object.fromEntries(names.map(name=>[name,signal('')]))
   const form = document.createElement('form')
@@ -97,8 +107,9 @@ function mountCase(size,mode,metrics) {
     }})
   }
   const inputs=form.querySelectorAll('input')
-  const input=inputs[0]
   const last=inputs[size-1]
+  const input=position==='last'?last:inputs[0]
+  const field=model[input.name]
   let choice
   if (placement !== 'none') {
     // Keep the original indices for the smart bindings at every tenth field.
@@ -119,21 +130,24 @@ function mountCase(size,mode,metrics) {
   let invalidEvents=0
   form.addEventListener('invalid',()=>invalidEvents++,true)
   if (placement==='external') choice.addEventListener('invalid',()=>invalidEvents++)
-  let state, observed
+  let state, observed, observedValue, updates=0
   const dispose=createRoot(stop=>{
     state=createForm(()=>{
       if (metrics) metrics.modelReads++
-      return Object.fromEntries(names.map(name=>[name,model[name].value]))
+      const snapshot=Object.fromEntries(names.map(name=>[name,model[name].value]))
+      if(position)observedValue=snapshot[input.name]
+      return snapshot
     },saved=>{for(const name of names) model[name].value=saved[name]})
     if(mode==='mixed') {
       for(let i=0;i<size;i+=10) {
         const props=smartInput({'bind:value':model[names[i]]},'value',null,false)
         formElement(inputs[i],props,[])
       }
-    } else input.addEventListener('input',()=>{model.field0.value=input.value})
+    } else input.addEventListener('input',()=>{field.value=input.value})
     state.ref(form)
     effect(()=>{
       if (metrics) metrics.statusEffects++
+      if (position) updates++
       observed=mode==='dirty'?[state.dirty]:[state.dirty,state.valid,state.pending,Object.keys(state.errors).length,state.edited.length]
     })
     return stop
@@ -144,8 +158,14 @@ function mountCase(size,mode,metrics) {
       input.value=value
       input.dispatchEvent(new Event('input',{bubbles:true}))
     },
-    verify(value) {
-      assert(model.field0.value===value,'model must match input')
+    verify(value,expectedUpdates) {
+      assert(field.value===value,'model must match input')
+      if(position){
+        // Verify the snapshot without subscribing the status effect to a second signal.
+        assert(observedValue===value,'stale dirty snapshot')
+        if(expectedUpdates!==undefined)assert(updates===expectedUpdates,'missing or duplicate dirty update')
+        updates=0
+      }
       const dirty=value!==''
       const expected=mode==='dirty'?[dirty]:[dirty,!invalidLast,false,Number(invalidLast),Number(dirty)]
       assert(JSON.stringify(observed)===JSON.stringify(expected),'unexpected form status')
@@ -183,14 +203,14 @@ function mountCase(size,mode,metrics) {
 }
 
 const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(performance.now())))
-window.work=async ([size,mode])=>{
+window.work=async ([size,mode,position])=>{
   const empty=()=>({
     iteratorVisits:0,iterations:0,modelReads:0,statusEffects:0,
     treeQueries:0,treeMatches:0,formQueries:0,formMatches:0,
     selectCollectionReads:0
   })
   const metrics=empty()
-  const instance=mountCase(size,mode,metrics)
+  const instance=mountCase(size,mode,metrics,position)
   const restore=[]
   try {
     await nextTick()
@@ -231,6 +251,11 @@ window.work=async ([size,mode])=>{
     await frame()
     instance.verify('again')
     result.repeat={...metrics}
+    if(position){
+      instance.edit('')
+      await nextTick()
+      instance.verify('',1)
+    }
     instance.checkNative()
     return result
   } finally {
@@ -239,11 +264,21 @@ window.work=async ([size,mode])=>{
   }
 }
 
-window.measure=async ([size,mode,count,warmup,batch])=>{
-  const instance=mountCase(size,mode)
+window.measure=async ([size,mode,count,warmup,batch,position])=>{
+  const instance=mountCase(size,mode,undefined,position)
   const settle=[], raf=[]
   try {
     await nextTick()
+    if(position){
+      // Equal warm-up work for a single edit and a long throughput batch.
+      instance.verify('')
+      for(let i=0;i<warmup;i++){
+        instance.edit('w'+String(i).padStart(6,'0'))
+        await nextTick()
+      }
+      instance.verify('w'+String(warmup-1).padStart(6,'0'),warmup)
+      warmup=0
+    }
     await frame()
     // Start immediately after a frame, with a separate reactive flush for each edit in a batch.
     for(let i=0;i<count+warmup;i++){
@@ -256,12 +291,12 @@ window.measure=async ([size,mode,count,warmup,batch])=>{
       const end=performance.now()
       const next=await frame()
       if(i>=warmup){settle.push((end-start)/batch);raf.push(next-start)}
-      instance.verify(values[batch-1])
+      instance.verify(values[batch-1],batch)
     }
     // A repeated truthy status alone cannot detect a missing subscription.
     instance.edit('')
     await nextTick()
-    instance.verify('')
+    instance.verify('',1)
     return {settle,raf}
   } finally { instance.close() }
 }
@@ -346,6 +381,69 @@ async function memory(page, size, cycles) {
   }
 }
 
+// Never patch DOM prototypes in a timed document. Each A/B and A/A observation
+// gets its own clean page and a separate instrumented check of the same build.
+async function dirtyComparison(browser, engine, bundles) {
+  const size = 1000,
+    mode = 'dirty',
+    warmup = 64
+  await collectPairs(
+    ['first', 'last'],
+    dirtyPairs,
+    async ({ scene: position, trial, control, slot }) => {
+      const index = (control ? 2 : 0) + Number(slot === 'current')
+      const { version, sha256, code, role } = bundles[index]
+      async function onPage(run) {
+        const page = await browser.newPage()
+        try {
+          const errors = []
+          page.on('pageerror', (error) => errors.push(error.message))
+          await page.addScriptTag({ content: code })
+          const result = await run(page)
+          assert.deepEqual(errors, [])
+          return result
+        } finally {
+          await page.close()
+        }
+      }
+      const { settle, raf } = await onPage((page) =>
+        page.evaluate((args) => window.measure(args), [size, mode, count, warmup, batch, position]),
+      )
+      const work = await onPage((page) =>
+        page.evaluate((args) => window.work(args), [size, mode, position]),
+      )
+      console.log(
+        JSON.stringify({
+          engine,
+          browser: browser.version(),
+          version,
+          sha256,
+          role,
+          invalidLast,
+          unrelated,
+          anonymous,
+          select,
+          round: trial + 1,
+          dirtyPairs,
+          position,
+          smoke: false,
+          size,
+          mode,
+          count,
+          batch,
+          warmup,
+          warmupUnit: 'edits',
+          work,
+          nativeChecks: true,
+          settleMs: stats(settle),
+          ...(batch === 1 ? { inputToNextRafMs: stats(raf) } : { batchToNextRafMs: stats(raf) }),
+        }),
+      )
+      return settle.reduce((a, b) => a + b, 0) / count
+    },
+  )
+}
+
 const temp = mkdtempSync(join(tmpdir(), 'bx-forms-'))
 try {
   const bundles = archives.map((archive, i) => ({
@@ -358,6 +456,10 @@ try {
   for (const engine of names) {
     const browser = await launchPinned(engines[engine])
     try {
+      if (dirtyPairs) {
+        await dirtyComparison(browser, engine, bundles)
+        continue
+      }
       const rounds =
         values.smoke || bundles.length === 1 ? [bundles] : [bundles, [...bundles].reverse()]
       for (const [round, order] of rounds.entries()) {

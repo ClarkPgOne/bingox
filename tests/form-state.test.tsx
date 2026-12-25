@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { computed, effect, mount, nextTick, signal } from 'bingox'
 import { createForm, type FormState } from 'bingox/forms'
+import { reactive } from '@bingox/store'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -198,6 +199,33 @@ it('cleans up the old form and invalidates pending saves across remounts', () =>
   } finally {
     done()
   }
+})
+
+it('invalidates a parent status reader when the composing editor unmounts', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const { state, note } = basic()
+  const read = () => [state.dirty, state.edited, state.pending, state.valid, state.errors.note]
+  const status = computed(read)
+  const stop = mount(
+    () => (
+      <form ref={state.ref}>
+        <input name="note" bind:committed={note.value} />
+      </form>
+    ),
+    host,
+  )
+  try {
+    const input = host.querySelector('input')!
+    input.dispatchEvent(new CompositionEvent('compositionstart'))
+    edit(input, 'draft')
+    state.setError('note', 'Duplicate')
+    expect(status.value).toEqual([true, ['note'], true, false, 'Duplicate'])
+  } finally {
+    stop()
+  }
+  expect(read()).toEqual([false, [], false, true, undefined])
+  expect(status.value).toEqual(read())
 })
 
 it('treats committed text as an active draft until completion or reset', async () => {
@@ -670,6 +698,41 @@ it.each(['ordinary', 'smart'])(
   },
 )
 
+it('refreshes rendered validity when the form reader returns a reactive record by reference', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const row = reactive({ note: '' })
+  const state = createForm(
+    () => row,
+    (saved) => Object.assign(row, saved),
+  )
+  const stop = mount(
+    () => (
+      <form ref={state.ref}>
+        <button disabled={!state.valid}>Save</button>
+        <output>{state.errors.note ?? 'OK'}</output>
+        <span>{state.dirty ? 'edited' : 'clean'}</span>
+        <input name="note" required bind:value={row.note} />
+      </form>
+    ),
+    host,
+  )
+  try {
+    const input = host.querySelector('input')!
+    for (const value of ['', 'Ada', '']) {
+      row.note = value
+      await nextTick()
+      expect(input.value).toBe(value)
+      expect(host.querySelector('span')!.textContent).toBe(value ? 'edited' : 'clean')
+      expect(state.valid).toBe(!!value)
+      expect(host.querySelector('button')!.disabled).toBe(!value)
+      expect(host.querySelector('output')!.textContent).toBe(input.validationMessage || 'OK')
+    }
+  } finally {
+    stop()
+  }
+})
+
 it('tracks validity and errors when their first readers appear after mount', async () => {
   const host = document.createElement('div')
   document.body.append(host)
@@ -1052,6 +1115,139 @@ it('reads native controls and validates even when named properties shadow the fo
     expect(field.value).toBe('')
     await nextTick()
     expect(state.valid).toBe(false)
+  } finally {
+    stop()
+  }
+})
+
+it('rechecks the last changed field without walking the whole model on repeated edits', () => {
+  const values: Record<string, string> = {}
+  for (let i = 0; i < 1000; i++) values['field' + i] = ''
+  const ownKeys = vi.fn(Reflect.ownKeys)
+  const row = new Proxy(values, { ownKeys })
+  const state = createForm(
+    () => row,
+    (saved) => Object.assign(values, saved),
+  )
+  values.field999 = 'one'
+  expect(state.dirty).toBe(true)
+  ownKeys.mockClear()
+  values.field999 = 'two'
+  expect(state.dirty).toBe(true)
+  expect(ownKeys).not.toHaveBeenCalled()
+  values.field0 = 'other'
+  expect(state.edited).toEqual(['field0', 'field999'])
+  values.field999 = ''
+  expect(state.dirty).toBe(true)
+  values.field0 = ''
+  expect(state.dirty).toBe(false)
+})
+
+it('rechecks live fields when earlier edits, saves and resets change the baseline', () => {
+  const model = reactive({ a: '', z: '' })
+  const state = createForm(
+    () => model,
+    (saved) => Object.assign(model, saved),
+  )
+  const dirty = computed(() => state.dirty)
+  model.z = 'first'
+  expect(dirty.value).toBe(true)
+  const sent = state.snapshot()
+  model.z = 'second'
+  expect(dirty.value).toBe(true)
+  model.a = 'also changed'
+  model.z = ''
+  expect(dirty.value).toBe(true)
+  model.a = ''
+  expect(dirty.value).toBe(false)
+  state.markSaved(sent)
+  expect(dirty.value).toBe(true)
+  const obsolete = state.snapshot()
+  state.reset()
+  state.markSaved(obsolete)
+  expect(model.z).toBe('first')
+  expect(dirty.value).toBe(false)
+})
+
+it('reads a reverted getter only once and honors enumerable, own model keys', () => {
+  const first = signal(0)
+  const last = signal(NaN)
+  const getLast = vi.fn(() => last.value)
+  let row = {
+    get first() {
+      return first.value
+    },
+    get last() {
+      return getLast()
+    },
+  }
+  const state = createForm(
+    () => row,
+    () => {},
+  )
+  last.value = -0
+  expect(state.dirty).toBe(true)
+  getLast.mockClear()
+  last.value = NaN
+  expect(state.dirty).toBe(false)
+  expect(getLast).toHaveBeenCalledOnce()
+  first.value = -0
+  expect(state.dirty).toBe(true)
+  first.value = 0
+  expect(state.dirty).toBe(false)
+  state.markSaved(state.snapshot())
+  last.value = 4
+  expect(state.dirty).toBe(true)
+  const inherited = vi.fn(() => 4)
+  const proto = Object.defineProperty({}, 'last', { get: inherited })
+  row = Object.create(proto, { first: { enumerable: true, value: 0 } })
+  expect(state.dirty).toBe(true)
+  expect(state.edited).toEqual(['last'])
+  Object.defineProperty(row, 'last', { enumerable: false, get: inherited })
+  expect(state.dirty).toBe(true)
+  expect(state.edited).toEqual(['last'])
+  state.markSaved(state.snapshot())
+  expect(state.dirty).toBe(false)
+  expect(inherited).not.toHaveBeenCalled()
+})
+
+it('keeps input events and pending drafts observable after a repeated field edit', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const model = { note: '' }
+  const value = signal('')
+  const state = createForm(
+    () => model,
+    (saved) => Object.assign(model, saved),
+  )
+  const stop = mount(
+    () => (
+      <form ref={state.ref}>
+        <input name="note" bind:committed={value.value} />
+        <output>{state.dirty ? 'edited' : 'clean'}</output>
+      </form>
+    ),
+    host,
+  )
+  try {
+    const input = host.querySelector('input')!
+    const output = host.querySelector('output')!
+    for (const text of ['a', 'b', '']) {
+      model.note = text
+      edit(input, text)
+      await nextTick()
+      expect(output.textContent).toBe(text ? 'edited' : 'clean')
+    }
+    model.note = 'draft'
+    expect(state.dirty).toBe(true)
+    input.dispatchEvent(new CompositionEvent('compositionstart'))
+    model.note = ''
+    edit(input, 'pending')
+    expect(state.dirty).toBe(true)
+    expect(state.edited).toEqual(['note'])
+    input.dispatchEvent(new CompositionEvent('compositionend'))
+    await nextTick()
+    expect(output.textContent).toBe('clean')
   } finally {
     stop()
   }

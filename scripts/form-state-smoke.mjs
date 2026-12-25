@@ -10,6 +10,7 @@ const price = '<input name="cents" bind:money={cents} max={cap}/>'
 const source = `
   import { createForm } from 'bingox/forms'
   import { signal } from 'bingox'
+  import { reactive } from '@bingox/store'
   function Editor() {
     let cap = 10
     let units = 9
@@ -85,6 +86,19 @@ const source = `
     </section>
   }
 
+  function RecordEditor() {
+    const row = reactive({ first: '', last: '' })
+    const state = createForm(() => row, saved => Object.assign(row, saved))
+    if (typeof window !== 'undefined') window.recordRow = row
+    return <form id="record" ref={state.ref}>
+      <button disabled={!state.valid}>Save</button>
+      <output>{state.errors.last ? 'blocked' : 'ok'}</output>
+      <span>{state.dirty ? 'edited' : 'clean'}</span>
+      <input name="first" bind:value={row.first}/>
+      <input name="last" required bind:value={row.last}/>
+    </form>
+  }
+
   function App(){
     let external = 9007199254740992
     return <section>
@@ -92,6 +106,7 @@ const source = `
       <Sale/>
       <Draft/>
       <Profile/>
+      <RecordEditor/>
       <input name="external" bind:number={external} />
     </section>
   }
@@ -167,6 +182,27 @@ for (const engine of [chromium, firefox, webkit]) {
       })
       if (mode === 'hydrate') await page.addScriptTag({ content: server })
       await page.addScriptTag({ content: mode === 'hydrate' ? hydrate : mount })
+      // A direct reactive record does not dispatch input events on programmatic writes.
+      // The save button precedes the bound controls, including during hydration.
+      const record = page.locator('#record')
+      for (const [key, value, valid, dirty] of [
+        ['last', 'one', true, true],
+        ['last', 'two', true, true],
+        ['first', 'another', true, true],
+        ['last', '', false, true],
+        ['first', '', false, false],
+      ]) {
+        await page.evaluate(
+          ([key, value]) => {
+            window.recordRow[key] = value
+          },
+          [key, value],
+        )
+        assert.equal(await record.locator('[name=' + key + ']').inputValue(), value)
+        assert.equal(await record.locator('button').isEnabled(), valid)
+        assert.equal(await record.locator('output').textContent(), valid ? 'ok' : 'blocked')
+        assert.equal(await record.locator('span').textContent(), dirty ? 'edited' : 'clean')
+      }
       const external = page.locator('[name=external]')
       assert.equal(await external.evaluate((node) => node.checkValidity()), false)
       await external.fill('2.5')

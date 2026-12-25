@@ -155,6 +155,19 @@ npm run bench:forms -- --baseline=/path/to/bingox.tgz --control --browser=webkit
 
 Omit `--invalid-last` to test a valid form, omit `--browser` to run all three engines, and use `--batch=1` for individual edits. Each edit waits for its own reactive flush. For a batch, `settleMs` reports elapsed time per edit and `batchToNextRafMs` covers the whole batch through the next frame callback. Single edits keep `inputToNextRafMs`. Compare both run orders and the same-build control. Short single edits may round to zero on a coarse clock.
 
+### Measure repeated edits
+
+To isolate the cost of reading only `dirty`, edit the first and last fields of a 1,000-control form in separate pages. With one trusted baseline, run both individual edits and sustained batches.
+
+```sh
+npm run bench:forms -- --baseline=/path/to/bingox.tgz --control --large-only --dirty-pairs=12 --select=internal --browser=webkit --batch=1 --samples=24
+npm run bench:forms -- --baseline=/path/to/bingox.tgz --control --large-only --dirty-pairs=12 --select=internal --browser=webkit --batch=96 --samples=8
+```
+
+Use a multiple of four between 12 and 200 for `--dirty-pairs`. Each round pairs the baseline with the candidate and compares two copies of the baseline. The runner rotates the edit position, build order and which pair runs first. Each timing page starts with 64 warm-up edits. A separate page collects work counters. Each input waits for its own reactive flush, including inside a batch.
+
+Group the JSON lines by engine, position and round. Compare each page's mean `settleMs` with its paired page and check the median paired change against the same-build control. Samples within one page share a warm runtime. Short single edits may round to zero. Batch times measure throughput and cannot predict the latency of an individual input.
+
 ### Compare forms on the same page
 
 Add `--unrelated=2000` to put 2,000 empty required fields in an adjacent form. Every twentieth field is a select. The measured form keeps its own field count. Add `--anonymous` to omit its ID and compare a form that cannot receive explicit external controls.
@@ -175,7 +188,9 @@ npm run bench:forms -- --baseline=/path/to/bingox.tgz --control --browser=webkit
 
 ### Read validity without a submit
 
-In the 1.8 development build, a controller that only tracks changes such as `dirty` skips an extra model read. The first reactive read of `valid` or `errors` enables model tracking for the controller so validity can update after bindings write to the DOM. Reading these properties outside a reactive computation does not enable this tracking.
+In the 1.8 development build, a controller that only tracks changes such as `dirty` skips an extra model read. The first reactive read of `valid` or `errors` enables model tracking for the controller so validity can update after bindings write to the DOM. Reading these properties outside a reactive computation does not enable this tracking. The reader can return a flat reactive record directly. When the application updates a field programmatically, the rendered save button and field messages follow the bound control.
+
+For repeated changes to one field, `dirty` checks the last known changed field against the current baseline. A match, removal or reset can require a full comparison. Keep the reader and its field getters free of side effects because the field order can change between checks. The reader still runs on every access, so building a new large object there has a cost. Use `edited` when you need every changed key in order.
 
 The controller checks form and select selectors separately on a detached form. A reliable form selector can confirm validity even if an individual select has a stale selector after an option changes. In that case the controller double-checks select controls against their live validity when collecting errors. If the form selector itself can be stale, the controller checks the current validity of selects and controls matching `:invalid`. In a document without selects, a live tag lookup lets the controller use the form selector directly. Detached trees and shadow roots keep the field lookup because the document’s collection cannot describe their contents. Environments that fire `invalid` when matching selectors use the control list.
 

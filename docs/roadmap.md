@@ -33,6 +33,8 @@ Phase 7 isolates [validation work on large pages](forms.md#compare-forms-on-the-
 
 Phase 8 reduces WebKit validation work for [forms with required selects](forms.md#measure-a-required-select). Compare inline and externally linked selects against the same field count without selects. Check synchronous option edits, disabled groups, ownership changes and message precedence.
 
+Phase 9 checks [repeated edits](forms.md#measure-repeated-edits) at both ends of large forms with paired, fresh-page controls. Keep the change indicator accurate after reverts, saves, resets and editor disposal. Verify programmatic changes to a reactive record during mount and hydration.
+
 Keep the 4,608-byte gzip limit on the full browser core. Run the automated browser checks throughout development and leave [physical keyboard verification](mobile.md#physical-validation) and manual screen-reader checks for final acceptance.
 
 ## 1.7.0 release
