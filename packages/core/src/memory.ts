@@ -47,7 +47,7 @@ function receipt(save: PendingSave) {
 interface DraftScope {
   fields: Set<DraftField>
   pending?: PendingSave
-  discarding?: Set<DraftField>
+  discarding?: { fields: Set<DraftField>; mounted: boolean }
 }
 
 interface Settings {
@@ -357,13 +357,14 @@ function restore<T>(
         if (baseline === undefined) return
         const restore = scope.fields.has(field) && field.read() !== baseline
         // A getter may have unmounted this field and released its slot.
-        if (!scope.discarding?.delete(field)) return
+        if (!scope.discarding?.fields.delete(field)) return
         revision++
         last = baseline
         if (restore) cell.value = JSON.parse(baseline, snapshotValue)
         slot.clear()
       },
     }
+    if (scope.discarding) scope.discarding.mounted = true
     scope.fields.add(field)
     member = field
     onCleanup(() => {
@@ -373,14 +374,14 @@ function restore<T>(
       scope.pending?.cancel?.(field)
       // Clear before releasing the slot. Reset can mount a replacement with
       // the same key before control returns to the draft controller.
-      if (scope.discarding?.has(field)) field.discard()
+      if (scope.discarding?.fields.has(field)) field.discard()
     })
   }
   function persist() {
     // Reset flushes this effect synchronously. Read the model and its nested
     // fields to keep tracking future edits, but never store the transient reset.
     const data = serialize(cell.value)
-    if (data === undefined || (member && scope?.discarding?.has(member))) return
+    if (data === undefined || (member && scope?.discarding?.fields.has(member))) return
     // A revert can supersede a pending read. Once that write has started,
     // an equal storage echo must not put the field back in the queue.
     const writes = scope?.pending?.writes
@@ -549,15 +550,19 @@ export function useDraft<T>(form?: {
       untrack(() => {
         // Reset flushes bindings synchronously. Suppress transient writes
         // only for the original fields, even if it mounts new ones.
-        const fields = (scope.discarding = new Set(scope.fields))
+        const reset = { fields: new Set(scope.fields), mounted: false }
+        scope.discarding = reset
         try {
           form?.reset()
-          for (const field of fields) field.discard()
+          for (const field of reset.fields) field.discard()
         } finally {
           scope.discarding = undefined
         }
         if (form) {
-          form.markSaved(form.snapshot())
+          // A form initialized from restored values needs its clean snapshot
+          // after discard. A newly mounted owner can bring a separate draft
+          // back into view. Keep the accepted snapshot in that case.
+          if (!reset.mounted) form.markSaved(form.snapshot())
           flushSync()
         }
       })

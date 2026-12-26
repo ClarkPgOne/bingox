@@ -168,3 +168,25 @@ export function checkOverloads() {
   const unknownMethod: boolean = createRouter({ '/': route(page, ambiguous) }).navigate('/')
   return { early, nested, sync, unknownMethod }
 }
+
+export function checkConditionalOverloads() {
+  const page = () => null
+  function lookup(ctx: RouteLoadContext): number | Promise<number>
+  function lookup(): number
+  function lookup(ctx?: RouteLoadContext): number | Promise<number> {
+    return ctx?.query.has('remote') ? Promise.resolve(7) : 0
+  }
+  const direct = createRouter({ '/': route(page, lookup) })
+  const nested = createRouter({ '/': layout(page, { item: page }, lookup) })
+  // @ts-expect-error The no-argument default hides a possible asynchronous context result.
+  const early: boolean = direct.navigate('/?remote')
+  // @ts-expect-error A conditional parent can suspend the whole navigation.
+  const child: boolean = nested.navigate('/item?remote')
+  function local(ctx: RouteLoadContext): number
+  function local(): number
+  function local(ctx?: RouteLoadContext) {
+    return ctx ? 1 : 0
+  }
+  const sync: boolean = createRouter({ '/': route(page, local) }).navigate('/')
+  return { early, child, sync }
+}

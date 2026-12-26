@@ -1,6 +1,6 @@
 # BingoX
 
-The local development build is `1.8.0-rc.5`. To test it in a runtime-only project, install the verified `dist/development/npm/1.8.0-rc.5/bingox-1.8.0-rc.5.tgz` file from the checkout. The npm commands and links below refer to the stable 1.7.0 release.
+The local development build is `1.8.0-rc.6`. To test it in a runtime-only project, install the verified `dist/development/npm/1.8.0-rc.6/bingox-1.8.0-rc.6.tgz` file from the checkout. The npm commands and links below refer to the stable 1.7.0 release.
 
 BingoX is a TypeScript UI framework. Its runtime tracks the values each binding reads and updates the corresponding DOM nodes. This ES module includes signals, a scheduler and DOM bindings with no external runtime dependencies.
 

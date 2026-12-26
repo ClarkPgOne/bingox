@@ -1,5 +1,12 @@
 # Changelog
 
+## BingoX 1.8.0-rc.6 (local release candidate)
+
+- Preserve the original owner through input capture, blur and focus transfer. Release listeners when a focused input moves between the document and a shadow root.
+- Stop stale stream hydration when a synchronous callback changes the host's boundary ID. Keep the incoming field, draft and selection.
+- Keep a restored conditional draft dirty when discard remounts it. Detect linked submit controls beside a boxless form during shadow attachment.
+- Include possible asynchronous results when a loader's context overload can return data or a promise.
+
 ## BingoX 1.8.0-rc.5 (local release candidate)
 
 - Keep an input's text on its original record when a capture handler selects another row during editing. Preserve partial replacements and canceled compositions across committed and delayed bindings.

@@ -1,6 +1,6 @@
 # BingoX
 
-The development checkout targets 1.8.0-rc.5. Use its local archives for upgrade tests from 1.7.0.
+The development checkout targets 1.8.0-rc.6. Use its local archives for upgrade tests from 1.7.0.
 
 BingoX 1.7.0 includes bounded SSR stream delivery, optional TypeScript diagnostics, versioned DevTools transport and a cross-browser accessibility audit while retaining the 1.x API. From the checkout, use `npx pnpm@11.25.0 install --frozen-lockfile` and `npm run create:app -- ../my-app`. See docs/starter-upgrade.md in this checkout for the local CLI. The registry commands and versioned links below refer to the stable 1.7.0 release.
 

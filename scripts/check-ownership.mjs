@@ -51,6 +51,7 @@ export async function checkOwnership(browser) {
     page.on('pageerror', (e) => errors.push(e.message))
     await page.goto('https://example.test/home')
     await page.addScriptTag({ content: js })
+    await checkShadowLifetime(page)
 
     for (const kind of ['committed', 'delayed'])
       for (const swap of ['none', 'before', 'listener', 'refocus']) {
@@ -201,7 +202,7 @@ export async function checkOwnership(browser) {
     // Native typing can flush a record switch between capture listeners.
     // Verify the selection, model and event provenance on every pinned engine.
     for (const kind of ['committed', 'delayed']) {
-      for (const timing of ['beforeinput', 'input', 'cancel']) {
+      for (const timing of ['beforeinput', 'input', 'cancel', 'blur', 'focus-next']) {
         await page.evaluate(
           ([kind, timing]) => {
             window.stopEditor = window.startEditor()
@@ -219,7 +220,11 @@ export async function checkOwnership(browser) {
                 type,
                 (event) => {
                   window.editor.events.push([type, event.isTrusted, event.data])
-                  if (type === timing || (type === 'beforeinput' && timing === 'cancel')) {
+                  if (type === 'input' && (timing === 'blur' || timing === 'focus-next')) {
+                    row.value = second
+                    if (timing === 'blur') field.blur()
+                    else field.parentNode.querySelector('input:not(#' + kind + ')').focus()
+                  } else if (type === timing || (type === 'beforeinput' && timing === 'cancel')) {
                     row.value = second
                     if (timing === 'cancel') event.preventDefault()
                   }
@@ -258,6 +263,9 @@ export async function checkOwnership(browser) {
       'late-boxless-added',
       'late-boxless-replaced',
       'late-boxless-nested',
+      'late-boxless-sibling',
+      'late-boxless-linked-late',
+      'late-boxless-wrapper',
     ]) {
       const validity = await page.evaluate(async (kind) => {
         const { createForm, createRoot, effect } = window.testApi
@@ -288,6 +296,20 @@ export async function checkOwnership(browser) {
           form.append(button)
           button.style.display = 'none'
         }
+        if (
+          kind === 'late-boxless-sibling' ||
+          kind === 'late-boxless-wrapper' ||
+          kind === 'late-boxless-linked-late'
+        ) {
+          button.setAttribute('form', form.id)
+          button.remove()
+          if (kind !== 'late-boxless-linked-late') root.append(button)
+          if (kind === 'late-boxless-wrapper') {
+            const box = document.createElement('section')
+            box.append(form)
+            root.append(box)
+          }
+        }
         if (kind.startsWith('late-boxless')) root.style.display = 'contents'
         if (kind === 'late-contents' || kind.startsWith('late-boxless'))
           form.style.display = 'contents'
@@ -315,6 +337,11 @@ export async function checkOwnership(browser) {
             await frame()
             form.replaceChildren(button)
             await frame()
+            await frame()
+          }
+          if (kind === 'late-boxless-linked-late') {
+            await frame()
+            root.append(button)
             await frame()
           }
           tree.append(root)
@@ -440,4 +467,83 @@ export async function checkOwnership(browser) {
   } finally {
     await ctx.close()
   }
+}
+
+// A focus transfer can skip blur. Check both the old and new root after
+// disposal, including the root that no longer contains the field.
+async function checkShadowLifetime(page) {
+  const result = await page.evaluate(async () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const shadow = host.attachShadow({ mode: 'open' })
+    const main = document.querySelector('#app')
+    function counts() {
+      const result = []
+      for (const root of [document, shadow]) {
+        for (const type of ['beforeinput', 'input']) {
+          // Each binding tests the event target before handling the edit.
+          // Count callbacks without retaining the registered functions.
+          let reads = 0
+          const event = new InputEvent(type, { bubbles: true })
+          Object.defineProperty(event, 'target', {
+            get() {
+              reads++
+              return root
+            },
+          })
+          root.dispatchEvent(event)
+          result.push(reads)
+        }
+      }
+      return result
+    }
+    const base = counts()
+    const fields = []
+    window.retainedInputs = () => fields.filter((ref) => ref.deref()).length
+    let cycles = 0
+    for (const id of ['committed', 'delayed']) {
+      for (const reverse of [false, true]) {
+        for (let i = 1; i <= 128; i++) {
+          const dispose = window.startEditor()
+          const field = document.getElementById(id)
+          fields.push(new WeakRef(field))
+          const first = reverse ? shadow : main
+          const second = reverse ? main : shadow
+          if (reverse) first.append(field)
+          field.focus()
+          if (!field.matches(':focus')) throw Error('Initial focus failed')
+          second.append(field)
+          field.focus()
+          if (!field.matches(':focus')) throw Error('Transferred focus failed')
+          dispose()
+          field.remove()
+          cycles++
+          if (i % 32 === 0) {
+            await new Promise((resolve) => requestAnimationFrame(resolve))
+            const after = counts()
+            if (
+              after.some((n, j) => n !== base[j]) ||
+              main.childElementCount ||
+              shadow.childElementCount
+            )
+              return { id, reverse, cycles, base, after }
+          }
+        }
+      }
+    }
+    host.remove()
+    delete window.editor
+    return { cycles }
+  })
+  assert.deepEqual(result, { cycles: 512 })
+  if (page.context().browser().browserType().name() === 'chromium') {
+    const session = await page.context().newCDPSession(page)
+    try {
+      await session.send('HeapProfiler.collectGarbage')
+      const retained = await page.evaluate(() => window.retainedInputs())
+      assert.equal(retained, 0, 'Released inputs should be collectible after root transfer')
+    } finally {
+      await session.detach()
+    }
+  }
+  await page.evaluate(() => delete window.retainedInputs)
 }

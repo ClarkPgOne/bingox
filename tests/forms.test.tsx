@@ -493,3 +493,96 @@ it.each(['compiled', 'accessor'])(
     }
   },
 )
+
+it.each(['blur', 'focus-next', 'refocus'])(
+  'keeps the edit owner across %s in input capture',
+  async (action) => {
+    for (const kind of ['compiled', 'accessor']) {
+      for (const composition of [true, false]) {
+        const host = document.createElement('div')
+        const next = document.createElement('button')
+        document.body.append(host, next)
+        const first = { name: 'old' }
+        const second = { name: 'other' }
+        const row = signal(first)
+        const stop = mount(
+          () =>
+            kind === 'compiled' ? (
+              <input bind:committed={row.value.name} />
+            ) : (
+              formElement(
+                'input',
+                {
+                  'bind:committed': [
+                    () => row.value.name,
+                    (text) => (row.value.name = String(text)),
+                  ],
+                },
+                [],
+              )
+            ),
+          host,
+        )
+        try {
+          const field = host.querySelector('input')!
+          field.focus()
+          host.addEventListener(
+            'input',
+            () => {
+              row.value = second
+              if (action === 'focus-next') next.focus()
+              else field.blur()
+              if (action === 'refocus') field.focus()
+            },
+            { capture: true, once: true },
+          )
+          const args = {
+            bubbles: true,
+            data: 'X',
+            isComposing: composition,
+            inputType: composition ? 'insertCompositionText' : 'insertText',
+          }
+          field.dispatchEvent(new InputEvent('beforeinput', args))
+          field.setRangeText('X', 0, 1)
+          field.dispatchEvent(new InputEvent('input', args))
+          if (composition)
+            field.dispatchEvent(new InputEvent('input', { ...args, isComposing: false }))
+          await nextTick()
+          expect([first.name, second.name, field.value]).toEqual(['old', 'other', 'other'])
+          field.focus()
+          field.value = 'fresh'
+          field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+          expect(second.name).toBe('fresh')
+        } finally {
+          stop()
+          host.remove()
+          next.remove()
+        }
+      }
+    }
+  },
+)
+
+it('releases both roots when focus follows an input across a shadow boundary without blur', () => {
+  const host = document.createElement('div')
+  const shadow = host.attachShadow({ mode: 'open' })
+  const text = signal('old')
+  const stop = mount(() => <input bind:committed={text.value} />, host)
+  const field = host.querySelector('input')!
+  const old = vi.spyOn(host, 'removeEventListener')
+  const current = vi.spyOn(shadow, 'removeEventListener')
+  try {
+    field.dispatchEvent(new FocusEvent('focus'))
+    shadow.append(field)
+    field.dispatchEvent(new FocusEvent('focus'))
+    stop()
+    for (const event of ['input', 'beforeinput']) {
+      expect(old).toHaveBeenCalledWith(event, expect.any(Function), true)
+      expect(current).toHaveBeenCalledWith(event, expect.any(Function), true)
+    }
+  } finally {
+    old.mockRestore()
+    current.mockRestore()
+    stop()
+  }
+})

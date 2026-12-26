@@ -55,9 +55,11 @@ class AccessorEffect extends Reaction {
 // inserted text to the replacement at the original selection.
 function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: () => void) {
   let root: Node | undefined
+  let dispatch: Event | undefined
   let insertion: { start: number; end: number; value?: string } | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   function settle(event?: Event) {
+    dispatch = undefined
     const edit = insertion
     insertion = undefined
     if (timer !== undefined) clearTimeout(timer)
@@ -78,9 +80,12 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
   function capture(event: Event) {
     const input = event as InputEvent
     if (event.target !== node) return
+    // An ancestor may have stopped the preceding input before the field.
+    if (dispatch && !dispatch.eventPhase) settle()
     // Some keyboards omit beforeinput. Capture before an ancestor can
     // rebind the control, without rendering over the first composing edit.
     if (event.type === 'input') {
+      dispatch = event
       prepare(true)
       return
     }
@@ -93,7 +98,11 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
     timer = setTimeout(settle)
   }
   function focus() {
-    root = node.getRootNode()
+    // A focused control can change trees without an intervening blur.
+    const next = node.getRootNode()
+    if (root === next) return
+    release()
+    root = next
     root.addEventListener('beforeinput', capture, true)
     root.addEventListener('input', capture, true)
   }
@@ -106,7 +115,9 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
   if (node.matches(':focus')) focus()
   listen(node, 'blur', () => {
     release()
-    settle()
+    // Moving focus during input capture must not discard the original
+    // receiver. The target listener will settle the in-flight edit.
+    if (!dispatch?.eventPhase) settle()
   })
   onCleanup(() => {
     release()
@@ -769,7 +780,12 @@ function watchFields(
   const observer = new window.MutationObserver((records) => {
     // A child can be the only box that signals a later shadow attachment.
     // Observe replacements and release removed descendants while detached.
-    if (resize && records.some((r) => r.type === 'childList')) {
+    if (
+      resize &&
+      records.some(
+        (r) => r.type === 'childList' || r.attributeName === 'form' || r.attributeName === 'id',
+      )
+    ) {
       if (register()) {
         if (update()) flushSync()
         return
@@ -789,8 +805,26 @@ function watchFields(
   function observeLayout() {
     if (!resize || !detached) return
     resize.disconnect()
+    // The form and its container may both use display:contents. A wrapper
+    // or linked sibling can be the only box that signals shadow attachment.
+    if (detached !== node) {
+      const getParent = Object.getOwnPropertyDescriptor(
+        window.Node.prototype,
+        'parentElement',
+      )!.get!
+      let parent = getParent.call(node)
+      while (parent) {
+        resize.observe(parent)
+        parent = getParent.call(parent)
+      }
+      // Browsers exclude detached siblings from form.elements until insertion.
+      const id = attribute(node, 'id')
+      if (id) {
+        for (const field of window.Element.prototype.querySelectorAll.call(detached, '[form]'))
+          if (attribute(field, 'form') === id) resize.observe(field)
+      }
+    }
     resize.observe(node)
-    if (detached !== node) resize.observe(detached as Element)
     // Any number of display:contents wrappers may surround the first box.
     for (const child of window.Element.prototype.querySelectorAll.call(
       node,

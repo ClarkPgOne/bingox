@@ -273,6 +273,7 @@ for (const engine of [chromium, firefox, webkit]) {
       empty: true,
     })
     await checkOwnership(browser)
+    console.log(engine.name(), '512 shadow transfers disposed without residual input callbacks')
     console.log(engine.name(), 'composition, form validity, SSR handoff and stream replacement OK')
     console.log(
       engine.name(),

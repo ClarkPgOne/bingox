@@ -692,11 +692,16 @@ export function hydrate(
   return hydrateView(view, host, options)
 }
 
+// A synchronous callback can hand the host to another region. Unwind the
+// pending repair without reporting a render failure or clearing its successor.
+const staleClaim = Symbol()
+
 function hydrateView(
   view: () => unknown,
   host: Element,
   options: HydrationOptions,
   acceptField?: Claims['acceptField'],
+  checkOwner?: () => void,
 ) {
   return mount(() => {
     const previous = collecting
@@ -715,16 +720,25 @@ function hydrateView(
                   target: host,
                   difference: diff,
                 })
-              if (report) untrack(report, diff)
+              checkOwner?.()
+              if (report) {
+                untrack(report, diff)
+                checkOwner?.()
+              }
             }
           : undefined,
         options.keyed,
       )
-      consume(position, view())
+      const result = view()
+      checkOwner?.()
+      consume(position, result)
+      checkOwner?.()
       position.finish()
       for (const commit of claims.commit) commit()
       return host
     } catch (error) {
+      // Return the mount handle to the stream for normal subscription cleanup.
+      if (error === staleClaim) return host
       for (const row of claims.inserted) remove(row)
       reportRenderError(options.onError, { phase: 'hydrate', kind: 'render', target: host, error })
       throw error
@@ -838,18 +852,24 @@ export function hydrateStream(
       // A synchronous retry or a previous sibling's callback can run before
       // mutation delivery. Leave marker discovery on its own schedule.
       rememberInsertions(insertions.takeRecords())
+      const checkOwner = () => {
+        if (disposed || !owned(id, host)) throw staleClaim
+      }
       // Never adopt a different boundary's draft, even when the field
       // names match. A replacement control has its own DOM identity.
       for (const field of host.querySelectorAll(controls)) {
         const owner = fieldOwners.get(field)
-        if (owner && owner !== id) field.remove()
-        else if (!owner) fieldOwners.set(field, id)
+        if (owner && owner !== id) {
+          field.remove()
+          if (disposed || !owned(id, host)) return false
+        } else if (!owner) fieldOwners.set(field, id)
       }
       // A view, mismatch handler or blur listener can move another field
       // after the scan. Check its first owner before reading any live state.
       function acceptField(field: Element) {
         let owner = fieldOwners.get(field)
         if (!owner) {
+          checkOwner()
           rememberInsertions(insertions.takeRecords())
           owner = fieldOwners.get(field)
           if (!owner) fieldOwners.set(field, id)
@@ -868,6 +888,7 @@ export function hydrateStream(
             },
           },
           acceptField,
+          checkOwner,
         ),
       )
       if (disposed || !owned(id, host)) {

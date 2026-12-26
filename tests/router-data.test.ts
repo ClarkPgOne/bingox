@@ -267,3 +267,27 @@ it('selects the context overload of a route loader before committing navigation'
   expect(router.url).toBe('/item')
   expect(router.data).toBe('ready')
 })
+
+it.each(['route', 'layout'])(
+  'waits for a conditional %s overload only on remote reads',
+  async (kind) => {
+    const page = () => null
+    function load(ctx: RouteLoadContext): number | Promise<number>
+    function load(): number
+    function load(ctx?: RouteLoadContext): number | Promise<number> {
+      return ctx?.query.has('remote') ? Promise.resolve(7) : 0
+    }
+    const entry = kind === 'route' ? route(page, load) : layout(page, { item: page }, load)
+    const url = kind === 'route' ? '/view' : '/view/item'
+    const router = createRoot((stop) => {
+      disposers.push(stop)
+      return createRouter({ '/': page, '/view': entry }, { mode: 'history' })
+    })
+    await router.ready
+    expect(router.navigate(url)).toBe(true)
+    const pending = router.navigate(url + '?remote=1')
+    expect(router.url).toBe(url)
+    await expect(pending).resolves.toBe(true)
+    expect(router.url).toBe(url + '?remote=1')
+  },
+)

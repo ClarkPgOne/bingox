@@ -112,17 +112,19 @@ for (const storage of ['memory', 'session', 'local'] as const) {
   })
 }
 
-function shippingEditor(storage: Mode, id: string) {
+function shippingEditor(storage: Mode, id: string, accepted = false) {
   const ship = signal(false)
   let draft!: DraftController
   let read!: () => string
   let write!: (line: string) => void
   let snapshot!: () => { ship: boolean; address: string }
   let dirty!: () => boolean
+  let edited!: () => readonly string[]
+  let reset!: () => void
   let onReset: (() => void) | undefined
 
   function Address() {
-    let address = remember('', { key: 'address' })
+    let address = remember(accepted ? 'accepted' : '', { key: 'address' })
     read = () => address
     write = (line) => {
       address = line
@@ -137,11 +139,13 @@ function shippingEditor(storage: Mode, id: string) {
         ship.value = saved.ship
         onReset?.()
       },
-      { ship: false, address: '' },
+      { ship: accepted, address: accepted ? 'accepted' : '' },
     )
     draft = useDraft(form)
     snapshot = form.snapshot
     dirty = () => form.dirty
+    edited = () => form.edited
+    reset = form.reset
     return <form ref={form.ref}>{ship.value ? <Address /> : null}</form>
   }
   const stop = mount(
@@ -165,6 +169,8 @@ function shippingEditor(storage: Mode, id: string) {
     show,
     snapshot,
     dirty,
+    edited,
+    reset,
     edit: (line: string) => write(line),
     duringReset(callback: () => void) {
       onReset = callback
@@ -173,6 +179,24 @@ function shippingEditor(storage: Mode, id: string) {
 }
 
 for (const storage of ['memory', 'session', 'local'] as const) {
+  it('keeps a restored ' + storage + ' address dirty when discard reveals it', () => {
+    const editor = shippingEditor(storage, 'restore-address', true)
+    try {
+      editor.show(false)
+      const stale = editor.draft.beginSave()
+      editor.draft.discard()
+      expect(stale()).toBe(false)
+      expect(editor.snapshot()).toEqual({ ship: true, address: 'unsaved' })
+      expect(editor.dirty()).toBe(true)
+      expect(editor.edited()).toEqual(['address'])
+      editor.reset()
+      expect(editor.snapshot()).toEqual({ ship: true, address: 'accepted' })
+      expect(editor.dirty()).toBe(false)
+    } finally {
+      editor.stop()
+    }
+  })
+
   it.each([true, false])(
     'discards only the ' + storage + ' fields mounted at entry (address visible: %s)',
     (visible) => {
@@ -218,6 +242,7 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         editor.draft.discard()
         expect(restored).toBe(visible ? '' : 'unsaved')
         expect(editor.snapshot().address).toBe('replacement edit')
+        expect(editor.dirty()).toBe(true)
         if (storage !== 'memory') {
           const area = storage === 'session' ? sessionStorage : localStorage
           const record = JSON.parse(area.getItem(area.key(0)!)!)

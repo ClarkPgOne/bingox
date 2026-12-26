@@ -84,6 +84,47 @@ const client = compile(
       stream.dispose()
     }
   }
+  state.renameInRetry = (committed) => {
+    const root = document.querySelector('main')
+    root.innerHTML = '<div data-bingox-boundary="a"><span>old</span><section><input name="record"></section></div><!--bx:ready-->'
+    const host = root.firstElementChild
+    const field = document.createElement('input')
+    field.name = 'record'
+    field.value = 'draft B'
+    const a = signal('account A')
+    const b = signal('account B')
+    let waiting = true
+    const view = (model) => {
+      const input = committed
+        ? <input name="record" bind:committed={model.value} />
+        : <input name="record" bind:value={model.value} />
+      return <><span>new</span><section>{input}</section></>
+    }
+    const stream = hydrateStream(root, {
+      a() {
+        if (waiting) throw Error('Waiting for data')
+        return view(a)
+      },
+      b: () => view(b),
+    }, {
+      onMismatch({ kind }) {
+        if (kind !== 'text' || host.getAttribute('data-bingox-boundary') !== 'a') return
+        host.setAttribute('data-bingox-boundary', 'b')
+        host.querySelector('section').replaceChildren(field)
+        field.focus()
+        field.setSelectionRange(1, 4)
+      },
+    })
+    try {
+      waiting = false
+      const active = stream.retry('a')
+      const pending = stream.finish()
+      return [active, pending, a.value, b.value, field === host.querySelector('input'),
+        document.activeElement === field, field.selectionStart, field.selectionEnd]
+    } finally {
+      stream.dispose()
+    }
+  }
   state.move = () => {
     const root = document.querySelector('main')
     root.innerHTML = '<aside><input name="record"></aside><div data-bingox-boundary="a"></div>'
@@ -247,6 +288,16 @@ export async function checkStreamBoundaries(browser) {
       assert.deepEqual(values, [['a'], 'account A', 'account B', 'account B', false])
     }
     for (const committed of [false, true]) {
+      assert.deepEqual(await page.evaluate((flag) => window.state.renameInRetry(flag), committed), [
+        false,
+        ['a'],
+        'account A',
+        'draft B',
+        true,
+        true,
+        1,
+        4,
+      ])
       assert.deepEqual(await page.evaluate((flag) => window.state.retryMove(flag), committed), [
         true,
         [],

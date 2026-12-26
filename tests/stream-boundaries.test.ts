@@ -534,6 +534,70 @@ describe('progressive hydration', () => {
       },
     )
 
+    it.each(['view', 'mismatch', 'error', 'empty', 'retry'])(
+      'abandons a stale claim when the host changes ID during %s',
+      async (mode) => {
+        const root = document.createElement('main')
+        root.innerHTML =
+          '<div data-bingox-boundary="a"><span>old</span><section><input name="note"></section></div><!--bx:ready-->'
+        const host = root.firstElementChild!
+        const field = document.createElement('input')
+        field.name = 'note'
+        field.value = mode === 'empty' ? '' : 'draft B'
+        const a = signal('account A')
+        const b = signal('account B')
+        const cleanup = vi.fn()
+        const errors: string[] = []
+        let waiting = mode === 'retry'
+        function rename() {
+          if (host.getAttribute('data-bingox-boundary') !== 'a') return
+          host.setAttribute('data-bingox-boundary', 'b')
+          host.querySelector('section')!.replaceChildren(field)
+        }
+        const render = (value: typeof a) => [
+          h('span', null, ['new']),
+          h('section', null, [h('input', { name: 'note', [binding]: value }, [])]),
+        ]
+        const stream = hydrateStream(
+          root,
+          {
+            a() {
+              if (waiting) throw Error('Waiting for data')
+              onCleanup(cleanup)
+              if (mode === 'view') rename()
+              return render(a)
+            },
+            b: () => render(b),
+          },
+          {
+            onMismatch() {
+              if (mode !== 'error') rename()
+            },
+            onError(event) {
+              if (event.kind !== 'mismatch') errors.push(event.kind)
+              else if (mode === 'error') rename()
+            },
+          },
+        )
+        if (waiting) {
+          waiting = false
+          expect(stream.retry('a')).toBe(false)
+        }
+        await Promise.resolve()
+        expect(stream.finish()).toEqual(['a'])
+        expect(host.querySelector('input')).toBe(field)
+        expect(a.value).toBe('account A')
+        expect(b.value).toBe(mode === 'empty' ? 'account B' : 'draft B')
+        expect(field.value).toBe(b.value)
+        expect(cleanup).toHaveBeenCalledOnce()
+        expect(errors).toEqual(mode === 'retry' ? ['render'] : [])
+        a.value = 'stale'
+        flushSync()
+        expect(field.value).toBe(b.value)
+        stream.dispose()
+      },
+    )
+
     it.each(['view', 'onMismatch', 'onError', 'pending', 'after finish', 'fresh', 'same ID'])(
       'checks a field moved during the destination retry (%s)',
       (mode) => {

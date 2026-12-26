@@ -316,21 +316,38 @@ type HasThen<Value> = Value extends unknown
     : false
   : never
 
-// ReturnType only sees the last overload. Trust it only if that signature
-// covers every call, retaining any metadata attached to a loader function.
-type LastSignature<Load extends RouteLoader> = ((...args: Parameters<Load>) => ReturnType<Load>) &
-  Pick<Load, keyof Load>
+// Ordinary assignability loses overloads. A no-argument function returning
+// a number also satisfies a context signature returning number | Promise<number>.
+// Compare the entire call shape, retaining properties attached to the function.
+type SameCalls<Load, Calls> =
+  (<T>() => T extends Load ? 1 : 2) extends <T>() => T extends (
+    keyof Load extends never ? Calls : Calls & Pick<Load, keyof Load>
+  )
+    ? 1
+    : 2
+    ? true
+    : false
+
+type LoaderResult<Load extends RouteLoader> =
+  SameCalls<Load, (...args: Parameters<Load>) => ReturnType<Load>> extends true
+    ? ReturnType<Load>
+    : Load extends {
+          (...args: infer First): infer A
+          (...args: infer Last): infer B
+        }
+      ? SameCalls<Load, { (...args: First): A; (...args: Last): B }> extends true
+        ? A | B
+        : unknown
+      : unknown
 
 // A guard can redirect to any page. A potentially asynchronous loader in any
 // branch therefore affects the return type of the whole router.
 type LoadMayWait<Load, Cache> = Load extends RouteLoader
   ? Cache extends RouteCache
     ? true
-    : unknown extends ReturnType<Load>
+    : unknown extends LoaderResult<Load>
       ? true
-      : LastSignature<Load> extends Load
-        ? HasThen<ReturnType<Load>>
-        : true
+      : HasThen<LoaderResult<Load>>
   : false
 type EntryMayWait<Entry, Cache> =
   | (Entry extends { load?: infer Load; cache?: infer Policy }
