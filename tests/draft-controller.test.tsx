@@ -111,6 +111,143 @@ for (const storage of ['memory', 'session', 'local'] as const) {
     current.stop()
   })
 }
+
+function shippingEditor(storage: Mode, id: string) {
+  const ship = signal(false)
+  let draft!: DraftController
+  let read!: () => string
+  let write!: (line: string) => void
+  let snapshot!: () => { ship: boolean; address: string }
+  let dirty!: () => boolean
+  let onReset: (() => void) | undefined
+
+  function Address() {
+    let address = remember('', { key: 'address' })
+    read = () => address
+    write = (line) => {
+      address = line
+    }
+    return <input name="address" bind:value={address} />
+  }
+  function Editor() {
+    const form = createForm(
+      () => ({ ship: ship.value, address: ship.value ? read() : '' }),
+      (saved) => {
+        if (ship.value) write(saved.address)
+        ship.value = saved.ship
+        onReset?.()
+      },
+      { ship: false, address: '' },
+    )
+    draft = useDraft(form)
+    snapshot = form.snapshot
+    dirty = () => form.dirty
+    return <form ref={form.ref}>{ship.value ? <Address /> : null}</form>
+  }
+  const stop = mount(
+    () => (
+      <Remember id={id} storage={storage}>
+        <Editor />
+      </Remember>
+    ),
+    document.body,
+  )
+  function show(visible: boolean) {
+    ship.value = visible
+    flushSync()
+  }
+  show(true)
+  write('unsaved')
+  flushSync()
+  return {
+    draft,
+    stop,
+    show,
+    snapshot,
+    dirty,
+    edit: (line: string) => write(line),
+    duringReset(callback: () => void) {
+      onReset = callback
+    },
+  }
+}
+
+for (const storage of ['memory', 'session', 'local'] as const) {
+  it.each([true, false])(
+    'discards only the ' + storage + ' fields mounted at entry (address visible: %s)',
+    (visible) => {
+      const editor = shippingEditor(storage, 'shipping-' + visible)
+      try {
+        const field = document.querySelector('input')!
+        if (!visible) editor.show(false)
+        expect(field.isConnected).toBe(visible)
+        expect(editor.snapshot().address).toBe(visible ? 'unsaved' : '')
+        const late = editor.draft.beginSave()
+        editor.draft.discard()
+        expect(late()).toBe(false)
+        expect(document.querySelector('input')).toBeNull()
+        expect(editor.dirty()).toBe(false)
+        if (storage !== 'memory')
+          expect((storage === 'session' ? sessionStorage : localStorage).length).toBe(
+            visible ? 0 : 1,
+          )
+        editor.show(true)
+        expect(editor.snapshot().address).toBe(visible ? '' : 'unsaved')
+      } finally {
+        editor.stop()
+      }
+    },
+  )
+
+  it.each([true, false])(
+    'keeps a new ' + storage + ' owner mounted by reset (previous owner visible: %s)',
+    (visible) => {
+      const editor = shippingEditor(storage, 'replacement-' + visible)
+      try {
+        // Memory does its first write on unmount.
+        editor.show(false)
+        if (visible) editor.show(true)
+        let restored: string | undefined
+        editor.duringReset(() => {
+          flushSync()
+          editor.show(true)
+          restored = editor.snapshot().address
+          editor.edit('replacement edit')
+          flushSync()
+        })
+        editor.draft.discard()
+        expect(restored).toBe(visible ? '' : 'unsaved')
+        expect(editor.snapshot().address).toBe('replacement edit')
+        if (storage !== 'memory') {
+          const area = storage === 'session' ? sessionStorage : localStorage
+          const record = JSON.parse(area.getItem(area.key(0)!)!)
+          expect(JSON.parse(record.data)).toBe('replacement edit')
+        }
+        editor.show(false)
+        editor.show(true)
+        expect(editor.snapshot().address).toBe('replacement edit')
+      } finally {
+        editor.stop()
+      }
+    },
+  )
+}
+
+it('preserves a peer update to a slot released during discard', () => {
+  const editor = shippingEditor('local', 'peer-shipping')
+  try {
+    const key = Object.keys(localStorage).find((key) => key.endsWith(',"address"]'))!
+    const newer = JSON.stringify({ data: JSON.stringify('other tab'), expires: 0 })
+    editor.duringReset(() => localStorage.setItem(key, newer))
+    editor.draft.discard()
+    expect(localStorage.getItem(key)).toBe(newer)
+    editor.show(true)
+    expect(editor.snapshot().address).toBe('other tab')
+  } finally {
+    editor.stop()
+  }
+})
+
 it('cancels a pending DOM draft and a stale save when discarding', async () => {
   vi.useFakeTimers()
   let draft!: DraftController
@@ -733,6 +870,30 @@ for (const storage of ['local', 'session'] as const) {
     await nextTick()
     return { note, draft, stop }
   }
+
+  it('retains a synchronous ' + storage + ' edit triggered by discard', async () => {
+    const { note, draft, stop } = await openNote()
+    try {
+      const remove = Storage.prototype.removeItem
+      vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(function (
+        this: Storage,
+        key,
+      ) {
+        remove.call(this, key)
+        note.value = { text: 'later' }
+        flushSync()
+      })
+      draft.discard()
+      await nextTick()
+      expect(note.value.text).toBe('later')
+      expect(JSON.parse(disk.getItem(disk.key(0)!)!).data).toBe(JSON.stringify(note.value))
+      draft.discard()
+      expect(note.value.text).toBe('original')
+      expect(disk.length).toBe(0)
+    } finally {
+      stop()
+    }
+  })
 
   it('keeps a revert flushed while reading the same field in ' + storage, async () => {
     const { note, draft, stop } = await openNote()

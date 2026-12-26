@@ -1,6 +1,6 @@
 {
   "name": "@bingox/scheduler",
-  "version": "1.8.0-rc.4",
+  "version": "1.8.0-rc.5",
   "type": "module",
   "private": true,
   "license": "MIT",

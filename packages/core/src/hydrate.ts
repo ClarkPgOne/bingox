@@ -59,7 +59,11 @@ class Claim {
   }
 }
 // Keep the original list identities available if a later claim throws.
-type Claims = { commit: (() => void)[]; inserted: Bounds[] }
+type Claims = {
+  commit: (() => void)[]
+  inserted: Bounds[]
+  acceptField?: (field: Element) => boolean
+}
 let collecting: Claims | undefined
 
 const fieldKeys = ['id', 'name', 'type'] as const
@@ -185,6 +189,7 @@ class Position {
         return false
       // Never seed a new control from a different named field or input type.
       if (identity) {
+        if (collecting?.acceptField?.(candidate) === false) return false
         for (const key of fieldKeys) {
           const desired = identity[key]
           const actual = candidate.getAttribute(key) ?? ''
@@ -684,9 +689,18 @@ export function hydrate(
     reportRenderError(options.onError, { phase: 'hydrate', kind: 'render', error })
     throw error
   }
+  return hydrateView(view, host, options)
+}
+
+function hydrateView(
+  view: () => unknown,
+  host: Element,
+  options: HydrationOptions,
+  acceptField?: Claims['acceptField'],
+) {
   return mount(() => {
     const previous = collecting
-    const claims: Claims = { commit: [], inserted: [] }
+    const claims: Claims = { commit: [], inserted: [], acceptField }
     collecting = claims
     try {
       const report = options.onMismatch
@@ -754,7 +768,7 @@ export function hydrateStream(
   const owners = new WeakMap<Node, string>()
   const fieldOwners = new WeakMap<Element, string>()
   const controls = 'input, textarea, select'
-  const edits = observePreedits(root)
+  const edits = observePreedits(root, reportCleanup)
   let disposed = false
   let finished = false
   let pendingEdits: Set<string> | undefined
@@ -774,6 +788,18 @@ export function hydrateStream(
 
   function owned(id: string, host: Element) {
     return host.parentNode === root && host.getAttribute(boundaryAttribute) === id
+  }
+
+  function reportCleanup(error: unknown) {
+    reportRenderError(options.onError, { phase: 'hydrate', kind: 'cleanup', target: root, error })
+  }
+
+  function disconnect(observer: MutationObserver) {
+    try {
+      observer.disconnect()
+    } catch (error) {
+      reportCleanup(error)
+    }
   }
 
   function cleanup(id: string, host: Element, stop: () => void) {
@@ -819,14 +845,30 @@ export function hydrateStream(
         if (owner && owner !== id) field.remove()
         else if (!owner) fieldOwners.set(field, id)
       }
+      // A view, mismatch handler or blur listener can move another field
+      // after the scan. Check its first owner before reading any live state.
+      function acceptField(field: Element) {
+        let owner = fieldOwners.get(field)
+        if (!owner) {
+          rememberInsertions(insertions.takeRecords())
+          owner = fieldOwners.get(field)
+          if (!owner) fieldOwners.set(field, id)
+        }
+        return !owner || owner === id
+      }
       const stop = claimPreedits(edits.fields, () =>
-        hydrate(region.view, host, {
-          ...options,
-          onError(context) {
-            if (context.kind !== 'mismatch') reported = true
-            reportRenderError(options.onError, { ...context, boundary: id })
+        hydrateView(
+          region.view,
+          host,
+          {
+            ...options,
+            onError(context) {
+              if (context.kind !== 'mismatch') reported = true
+              reportRenderError(options.onError, { ...context, boundary: id })
+            },
           },
-        }),
+          acceptField,
+        ),
       )
       if (disposed || !owned(id, host)) {
         cleanup(id, host, stop)
@@ -1017,12 +1059,12 @@ export function hydrateStream(
       if (!finished) {
         finished = true
         const pending = observer.takeRecords()
-        observer.disconnect()
+        disconnect(observer)
         try {
           rememberInsertions(insertions.takeRecords())
           collect(pending)
         } finally {
-          insertions.disconnect()
+          disconnect(insertions)
         }
       }
       const unresolved: string[] = []
@@ -1039,10 +1081,10 @@ export function hydrateStream(
     dispose() {
       if (disposed) return
       disposed = true
-      insertions.disconnect()
-      observer.disconnect()
-      edits.dispose()
       try {
+        disconnect(insertions)
+        disconnect(observer)
+        edits.dispose()
         for (const [id, region] of regions) releaseRegion(id, region)
       } finally {
         regions.clear()

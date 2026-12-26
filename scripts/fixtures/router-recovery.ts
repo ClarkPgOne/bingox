@@ -7,6 +7,7 @@ import {
   type LayoutDefinition,
   type RouteCacheReadOptions,
   type RouteDefinition,
+  type RouteLoadContext,
   type RoutePreload,
   type RouteTree,
 } from '@bingox/router'
@@ -138,4 +139,32 @@ export function checkThenables(enabled: boolean) {
     '/': route(page, () => ({ then: 'later' })),
   }).navigate('/')
   return { early, parent, ambiguous, synchronous }
+}
+
+export function checkOverloads() {
+  const page = () => null
+  type Later = { then(resolve: (x: number) => void): void }
+  function load(ctx: RouteLoadContext): Later
+  function load(): number
+  function load(ctx?: RouteLoadContext): Later | number {
+    return ctx
+      ? {
+          then(resolve) {
+            resolve(1)
+          },
+        }
+      : 0
+  }
+  const overloaded = createRouter({ '/': route(page, load) })
+  const shell = createRouter({ '/': layout(page, { item: page }, load) })
+  // @ts-expect-error Navigation passes a context, so the last signature alone is unsafe.
+  const early: boolean = overloaded.navigate('/')
+  // @ts-expect-error A layout can use the asynchronous overload too.
+  const nested: boolean = shell.navigate('/item')
+  const fixed = Object.assign(() => load(), { key: 'home' })
+  const sync: boolean = createRouter({ '/': route(page, fixed) }).navigate('/')
+  const ambiguous = (ctx: RouteLoadContext): { then: unknown } => load(ctx)
+  // @ts-expect-error There is no evidence that the then property is non-callable.
+  const unknownMethod: boolean = createRouter({ '/': route(page, ambiguous) }).navigate('/')
+  return { early, nested, sync, unknownMethod }
 }

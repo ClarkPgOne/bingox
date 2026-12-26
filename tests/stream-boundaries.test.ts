@@ -534,6 +534,69 @@ describe('progressive hydration', () => {
       },
     )
 
+    it.each(['view', 'onMismatch', 'onError', 'pending', 'after finish', 'fresh', 'same ID'])(
+      'checks a field moved during the destination retry (%s)',
+      (mode) => {
+        const root = document.createElement('main')
+        root.innerHTML =
+          '<div data-bingox-boundary="a"></div>' +
+          '<div data-bingox-boundary="b"><span>old</span><section></section></div><!--bx:ready-->'
+        const source = root.firstElementChild!
+        const place = root.querySelector('section')!
+        const field = document.createElement('input')
+        field.name = 'customer'
+        const local = mode === 'fresh' || mode === 'same ID'
+        field.value = local ? 'draft B' : 'draft A'
+        if (mode === 'same ID') place.after(field)
+        else if (!local && mode !== 'pending') source.append(field)
+        const model = signal('account B')
+        const write = vi.fn((value: unknown) => {
+          model.value = String(value)
+        })
+        let waiting = true
+        const stream = hydrateStream(
+          root,
+          {
+            b() {
+              if (waiting) throw Error('Waiting for data')
+              if (mode === 'view') place.append(field)
+              return [
+                h('span', null, ['new']),
+                h('section', null, [
+                  h('input', { name: 'customer', [binding]: [() => model.value, write] }, []),
+                ]),
+              ]
+            },
+          },
+          {
+            onError({ kind }) {
+              if (kind === 'mismatch' && mode === 'onError') place.append(field)
+            },
+            onMismatch({ kind }) {
+              if (kind !== 'text' || mode === 'onError' || mode === 'view') return
+              if (mode === 'pending') source.append(field)
+              place.append(field)
+            },
+          },
+        )
+        try {
+          if (mode === 'after finish') expect(stream.finish()).toEqual(['b'])
+          waiting = false
+          expect(stream.retry('b')).toBe(true)
+          expect(stream.finish()).toEqual([])
+          expect(write.mock.calls).toEqual(local ? [['draft B']] : [])
+          const current = place.querySelector('input')!
+          expect(current === field).toBe(local)
+          expect(current.value).toBe(local ? 'draft B' : 'account B')
+          current.value = 'edited'
+          current.dispatchEvent(new Event('input', { bubbles: true }))
+          expect(model.value).toBe('edited')
+        } finally {
+          stream.dispose()
+        }
+      },
+    )
+
     it('checks pending moves on retry without activating other pending regions early', async () => {
       const root = document.createElement('main')
       root.innerHTML =
@@ -764,6 +827,53 @@ describe('progressive hydration', () => {
     expect((errors[0]!.error as AggregateError).errors[0]).toBe(failure)
     expect(stream.retry('editor')).toBe(false)
   })
+
+  it.each(['preedit', 'observer'])(
+    'releases subscriptions and the root even if %s cleanup fails',
+    (mode) => {
+      const root = document.createElement('form')
+      root.innerHTML = '<div data-bingox-boundary="a"><input></div><!--bx:ready-->'
+      const field = root.querySelector('input')!
+      const model = signal('start')
+      const cleanup = vi.fn()
+      const onError = vi.fn()
+      const stream = hydrateStream(
+        root,
+        {
+          a() {
+            onCleanup(cleanup)
+            return h('input', { 'bind:value': model }, [])
+          },
+        },
+        { onError },
+      )
+      const error = Error('stream cleanup')
+      const remove = vi.spyOn(Element.prototype, 'removeEventListener')
+      const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+      const fail = () => {
+        throw error
+      }
+      if (mode === 'preedit') remove.mockImplementationOnce(fail)
+      else disconnect.mockImplementationOnce(fail)
+      try {
+        stream.dispose()
+        stream.dispose()
+        expect(onError).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ phase: 'hydrate', kind: 'cleanup', target: root, error }),
+        )
+        expect(disconnect).toHaveBeenCalledTimes(2)
+        expect(remove.mock.contexts.filter((target) => target === root)).toHaveLength(4)
+        expect(cleanup).toHaveBeenCalledOnce()
+        field.value = 'after disposal'
+        field.dispatchEvent(new Event('input'))
+        expect(model.value).toBe('start')
+        hydrateStream(root, {}).dispose()
+      } finally {
+        remove.mockRestore()
+        disconnect.mockRestore()
+      }
+    },
+  )
 
   it('cleans up all siblings when a boundary disposer throws', async () => {
     const root = document.createElement('main')

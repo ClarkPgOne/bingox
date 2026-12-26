@@ -25,21 +25,63 @@ const client = compile(
       return <><input name="draft" bind:value={draft.value} /><output>{draft.value}</output></>
     },
   }, { onError: event => state.errors.push(event.boundary) })
-  state.formRoot = () => {
+  state.formRoot = (finish) => {
     const root = document.createElement('form')
     document.body.append(root)
-    root.innerHTML = '<div data-bingox-boundary="a"><input name="children"><input name="childNodes"></div><!--bx:ready-->'
+    root.innerHTML = '<div data-bingox-boundary="a"><input name="children"><input name="childNodes"><input name="addEventListener"><input name="removeEventListener"></div><!--bx:ready-->'
     const field = root.querySelector('input')
     field.value = 'edited'
     const model = signal('start')
     const stream = hydrateStream(root, {
-      a: () => <><input name="children" bind:value={model.value} /><input name="childNodes" /></>,
+      a: () => <>
+        <input name="children" bind:value={model.value} />
+        <input name="childNodes" />
+        <input name="addEventListener" />
+        <input name="removeEventListener" />
+      </>,
     })
     try {
-      return [stream.finish(), model.value, root.querySelector('input') === field]
+      const pending = finish ? stream.finish() : []
+      const same = root.querySelector('input') === field
+      stream.dispose()
+      field.value = 'after disposal'
+      field.dispatchEvent(new Event('input'))
+      hydrateStream(root, {}).dispose()
+      return [pending, model.value, same]
     } finally {
       stream.dispose()
       root.remove()
+    }
+  }
+  state.retryMove = (committed) => {
+    const root = document.querySelector('main')
+    root.innerHTML = '<div data-bingox-boundary="a"><input name="record"></div>' +
+      '<div data-bingox-boundary="b"><span>old</span><section></section></div><!--bx:ready-->'
+    const field = root.querySelector('input')
+    field.value = 'draft A'
+    const place = root.querySelector('section')
+    const model = signal('account B')
+    let waiting = true
+    const stream = hydrateStream(root, {
+      b() {
+        if (waiting) throw Error('Waiting for data')
+        const input = committed
+          ? <input name="record" bind:committed={model.value} />
+          : <input name="record" bind:value={model.value} />
+        return <><span>new</span><section>{input}</section></>
+      },
+    }, {
+      onMismatch({ kind }) {
+        if (kind === 'text') place.append(field)
+      },
+    })
+    try {
+      waiting = false
+      const active = stream.retry('b')
+      const current = place.querySelector('input')
+      return [active, stream.finish(), model.value, current.value, current === field]
+    } finally {
+      stream.dispose()
     }
   }
   state.move = () => {
@@ -204,7 +246,22 @@ export async function checkStreamBoundaries(browser) {
       )
       assert.deepEqual(values, [['a'], 'account A', 'account B', 'account B', false])
     }
-    assert.deepEqual(await page.evaluate(() => window.state.formRoot()), [[], 'edited', true])
+    for (const committed of [false, true]) {
+      assert.deepEqual(await page.evaluate((flag) => window.state.retryMove(flag), committed), [
+        true,
+        [],
+        'account B',
+        'account B',
+        false,
+      ])
+    }
+    for (const finish of [false, true]) {
+      assert.deepEqual(await page.evaluate((flag) => window.state.formRoot(flag), finish), [
+        [],
+        'edited',
+        true,
+      ])
+    }
     // The same element first arrives in an incomplete host from a static sibling.
     await page.evaluate(() => window.state.move())
     await page.locator('input').focus()

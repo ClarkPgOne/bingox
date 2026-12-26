@@ -439,3 +439,57 @@ it.each(['explicit', 'implicit'])(
     }
   },
 )
+
+it.each(['compiled', 'accessor'])(
+  'synchronizes %s text before a canceled composition and rejects an edit switched during input',
+  async (kind) => {
+    const host = document.createElement('div')
+    const row = signal({ name: 'old' })
+    const stop = mount(
+      () =>
+        kind === 'compiled' ? (
+          <input bind:committed={row.value.name} />
+        ) : (
+          formElement(
+            'input',
+            {
+              'bind:committed': [() => row.value.name, (text) => (row.value.name = String(text))],
+            },
+            [],
+          )
+        ),
+      host,
+    )
+    try {
+      const field = host.querySelector('input')!
+      const second = { name: 'other' }
+      const third = { name: 'last' }
+      host.addEventListener('compositionstart', () => (row.value = second), {
+        capture: true,
+        once: true,
+      })
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      await nextTick()
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+      expect([field.value, second.name]).toEqual(['other', 'other'])
+      field.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText' }))
+
+      const edit = {
+        inputType: 'insertCompositionText',
+        isComposing: true,
+        data: 'X',
+        bubbles: true,
+      }
+      host.addEventListener('input', () => (row.value = third), { capture: true, once: true })
+      field.setSelectionRange(0, 1)
+      field.dispatchEvent(new InputEvent('beforeinput', edit))
+      field.setRangeText('X')
+      field.dispatchEvent(new InputEvent('input', edit))
+      await nextTick()
+      field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: false }))
+      expect([field.value, second.name, third.name]).toEqual(['last', 'other', 'last'])
+    } finally {
+      stop()
+    }
+  },
+)

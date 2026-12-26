@@ -1661,3 +1661,58 @@ it('moves validity observation from a detached mount into its late shadow root',
   expect(remove).toHaveBeenCalledWith('change', expect.any(Function), true)
   remove.mockRestore()
 })
+
+it('tracks layout targets that change before shadow attachment and releases them on disposal', async () => {
+  const observed = new Set<Element>()
+  let notify!: () => void
+  class Layout {
+    constructor(callback: () => void) {
+      notify = callback
+    }
+    observe(node: Element) {
+      observed.add(node)
+    }
+    disconnect() {
+      observed.clear()
+    }
+  }
+  vi.stubGlobal('ResizeObserver', Layout)
+  const host = document.createElement('section')
+  const state = basic().state
+  let stop: (() => void) | undefined
+  try {
+    stop = mount(
+      () => (
+        <form ref={state.ref} id="details">
+          <button hidden>Save</button>
+        </form>
+      ),
+      host,
+    )
+    const form = host.querySelector('form')!
+    const first = form.querySelector('button')!
+    await nextTick()
+    expect(observed.has(first)).toBe(true)
+    const label = document.createElement('label')
+    const child = document.createElement('input')
+    label.append(child)
+    first.replaceWith(label)
+    await nextTick()
+    expect(observed.has(first)).toBe(false)
+    expect(observed.has(child)).toBe(true)
+    const shadow = document.createElement('div').attachShadow({ mode: 'open' })
+    shadow.append(host)
+    notify()
+    expect(observed.size).toBe(0)
+    host.remove()
+    await nextTick()
+    expect(observed.has(child)).toBe(true)
+    stop()
+    stop = undefined
+    notify()
+    expect(observed.size).toBe(0)
+  } finally {
+    stop?.()
+    vi.unstubAllGlobals()
+  }
+})

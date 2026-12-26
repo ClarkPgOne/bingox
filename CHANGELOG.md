@@ -1,5 +1,13 @@
 # Changelog
 
+## BingoX 1.8.0-rc.5 (local release candidate)
+
+- Keep an input's text on its original record when a capture handler selects another row during editing. Preserve partial replacements and canceled compositions across committed and delayed bindings.
+- Recheck streamed fields at the point of adoption. Release listeners and claim ownership even when controls shadow event methods on a form root.
+- Include mounted draft fields that disappear during discard while preserving unrelated fields and newer storage writes.
+- Refresh layout observations when detached forms replace controls before entering a shadow root.
+- Account for overloaded route and layout loaders and uncertain thenable results in the navigation return type.
+
 ## BingoX 1.8.0-rc.4 (local release candidate)
 
 - Preserve draft ownership across stream retries, detached controls, moves from static content and reentrant callbacks. Forms with controls named `matches` or `querySelectorAll` can activate normally.

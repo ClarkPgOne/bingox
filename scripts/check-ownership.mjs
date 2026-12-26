@@ -198,6 +198,53 @@ export async function checkOwnership(browser) {
       }, kind)
       assert.deepEqual(typed, ['x', 'x'])
     }
+    // Native typing can flush a record switch between capture listeners.
+    // Verify the selection, model and event provenance on every pinned engine.
+    for (const kind of ['committed', 'delayed']) {
+      for (const timing of ['beforeinput', 'input', 'cancel']) {
+        await page.evaluate(
+          ([kind, timing]) => {
+            window.stopEditor = window.startEditor()
+            const { row, second } = window.editor
+            row.value = { name: 'old' }
+            window.editor.first = row.value
+            second.name = 'other'
+            window.testApi.flushSync()
+            const field = document.querySelector('#' + kind)
+            field.focus()
+            field.setSelectionRange(0, 1)
+            window.editor.events = []
+            for (const type of ['beforeinput', 'input']) {
+              field.parentNode.addEventListener(
+                type,
+                (event) => {
+                  window.editor.events.push([type, event.isTrusted, event.data])
+                  if (type === timing || (type === 'beforeinput' && timing === 'cancel')) {
+                    row.value = second
+                    if (timing === 'cancel') event.preventDefault()
+                  }
+                },
+                { capture: true, once: true },
+              )
+            }
+          },
+          [kind, timing],
+        )
+        await page.keyboard.press('Shift+KeyX')
+        const result = await page.evaluate(async (kind) => {
+          await new Promise((resolve) => setTimeout(resolve, 60))
+          const { first, second, events } = window.editor
+          const field = document.querySelector('#' + kind)
+          const result = [first.name, second.name, field.value, events]
+          window.stopEditor()
+          return result
+        }, kind)
+        const expected = timing === 'beforeinput' ? 'Xther' : 'other'
+        const events = [['beforeinput', true, 'X']]
+        if (timing !== 'cancel') events.push(['input', true, 'X'])
+        assert.deepEqual(result, ['old', expected, expected, events], kind + ' ' + timing)
+      }
+    }
     for (const kind of [
       'fieldset',
       'shadow',
@@ -208,6 +255,9 @@ export async function checkOwnership(browser) {
       'late-zero',
       'late-boxless',
       'late-boxless-hidden',
+      'late-boxless-added',
+      'late-boxless-replaced',
+      'late-boxless-nested',
     ]) {
       const validity = await page.evaluate(async (kind) => {
         const { createForm, createRoot, effect } = window.testApi
@@ -230,6 +280,13 @@ export async function checkOwnership(browser) {
           cancel.type = 'button'
           cancel.hidden = true
           form.prepend(cancel)
+        }
+        if (kind === 'late-boxless-added') button.remove()
+        if (kind === 'late-boxless-replaced') form.innerHTML = '<button hidden>Cancel</button>'
+        if (kind === 'late-boxless-nested') {
+          form.innerHTML = '<label style="display:contents"><input name="local"></label>'
+          form.append(button)
+          button.style.display = 'none'
         }
         if (kind.startsWith('late-boxless')) root.style.display = 'contents'
         if (kind === 'late-contents' || kind.startsWith('late-boxless'))
@@ -254,6 +311,12 @@ export async function checkOwnership(browser) {
           // Keep the external sibling outside the observed detached container.
           if (button && kind !== 'late-shadow') tree.append(input)
           await frame()
+          if (kind === 'late-boxless-added' || kind === 'late-boxless-replaced') {
+            await frame()
+            form.replaceChildren(button)
+            await frame()
+            await frame()
+          }
           tree.append(root)
           await frame()
         }
@@ -266,7 +329,10 @@ export async function checkOwnership(browser) {
         const res = {
           kind,
           owned: input.form === form,
-          visible: !button || button.getBoundingClientRect().width > 0,
+          visible:
+            kind === 'late-boxless-nested'
+              ? form.querySelector('input').getBoundingClientRect().width > 0
+              : !button || button.getBoundingClientRect().width > 0,
           before,
           after: [button ? !button.disabled : shown, s.valid],
           native: form.checkValidity(),

@@ -10,6 +10,7 @@ import {
   route,
   serializeLoaderPayload,
   type LoaderPayload,
+  type RouteLoadContext,
 } from '@bingox/router'
 
 const disposers: (() => void)[] = []
@@ -238,4 +239,31 @@ it('waits for callback thenables and leaves non-callable then fields alone', asy
   expect(router.data).toBe('ready')
   expect(router.navigate('/text')).toBe(true)
   expect(router.data).toEqual({ then: 'later' })
+})
+
+it('selects the context overload of a route loader before committing navigation', async () => {
+  type Later = { then(resolve: (value: string) => void): void }
+  function load(context: RouteLoadContext): Later
+  function load(): string
+  function load(context?: RouteLoadContext): Later | string {
+    return context
+      ? {
+          then(resolve) {
+            queueMicrotask(() => resolve('ready'))
+          },
+        }
+      : 'default'
+  }
+  const page = () => null
+  const router = createRoot((stop) => {
+    disposers.push(stop)
+    return createRouter({ '/': page, '/item': route(page, load) }, { mode: 'history' })
+  })
+  await router.ready
+  expect(load()).toBe('default')
+  const pending = router.navigate('/item')
+  expect(router.url).toBe('/')
+  await expect(pending).resolves.toBe(true)
+  expect(router.url).toBe('/item')
+  expect(router.data).toBe('ready')
 })

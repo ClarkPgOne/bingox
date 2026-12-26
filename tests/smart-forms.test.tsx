@@ -1304,3 +1304,110 @@ it.each(['committed', 'delayed'])(
     }
   },
 )
+
+it.each(['receiver', 'property', 'query'])(
+  'keeps the %s from beforeinput on an implicit delayed restart with no echo',
+  async (target) => {
+    vi.useFakeTimers()
+    history.replaceState(null, '', '/first?q=old')
+    const a = { left: 'old', right: 'other' }
+    const row = signal(a)
+    const key = signal<keyof typeof a>('left')
+    const host = document.createElement('div')
+    function Editor() {
+      let term = queryParam('q', '')
+      return target === 'query' ? (
+        <input bind:value={term} debounce={20} />
+      ) : (
+        <input bind:value={row.value[key.value]} debounce={20} />
+      )
+    }
+    const stop = mount(Editor, host)
+    try {
+      const field = host.querySelector('input')!
+      field.dispatchEvent(new CompositionEvent('compositionstart'))
+      field.value = 'kan'
+      field.dispatchEvent(new CompositionEvent('compositionend', { data: 'kan' }))
+      await nextTick()
+      const edit = {
+        bubbles: true,
+        isComposing: true,
+        inputType: 'insertCompositionText',
+        data: 'X',
+      }
+      host.addEventListener(
+        'input',
+        () => {
+          if (target === 'property') key.value = 'right'
+          else if (target === 'receiver') row.value = { left: 'other', right: '' }
+          else {
+            history.replaceState(null, '', '/second?q=other')
+            window.dispatchEvent(new Event('popstate'))
+          }
+        },
+        { capture: true, once: true },
+      )
+      field.setSelectionRange(0, 1)
+      field.dispatchEvent(new InputEvent('beforeinput', edit))
+      field.setRangeText('X')
+      expect(field.value).toBe('Xan')
+      field.dispatchEvent(new InputEvent('input', edit))
+      await nextTick()
+      field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: false }))
+      vi.advanceTimersByTime(30)
+      const read = () =>
+        target === 'query' ? new URLSearchParams(location.search).get('q') : row.value[key.value]
+      expect([a.left, read(), field.value]).toEqual(['old', 'other', 'other'])
+      input(field, 'fresh')
+      vi.advanceTimersByTime(20)
+      expect(read()).toBe('fresh')
+    } finally {
+      stop()
+    }
+  },
+)
+
+it.each(['committed', 'delayed'])(
+  'uses the new %s text and selection when the row switches in beforeinput capture',
+  async (kind) => {
+    vi.useFakeTimers()
+    const first = { name: 'old' }
+    const row = signal(first)
+    const host = document.createElement('div')
+    const stop = mount(
+      () =>
+        kind === 'committed' ? (
+          <input bind:committed={row.value.name} />
+        ) : (
+          <input bind:value={row.value.name} debounce={20} />
+        ),
+      host,
+    )
+    try {
+      const field = host.querySelector('input')!
+      for (const composing of [false, true]) {
+        const next = { name: 'other' }
+        host.addEventListener('beforeinput', () => (row.value = next), {
+          capture: true,
+          once: true,
+        })
+        field.setSelectionRange(0, 1)
+        const edit = {
+          bubbles: true,
+          data: 'X',
+          inputType: composing ? 'insertCompositionText' : 'insertText',
+          isComposing: composing,
+        }
+        field.dispatchEvent(new InputEvent('beforeinput', edit))
+        field.setRangeText('X')
+        field.dispatchEvent(new InputEvent('input', edit))
+        await nextTick()
+        if (composing) field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: false }))
+        vi.advanceTimersByTime(20)
+        expect([first.name, next.name, field.value]).toEqual(['old', 'Xther', 'Xther'])
+      }
+    } finally {
+      stop()
+    }
+  },
+)

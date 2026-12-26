@@ -306,11 +306,20 @@ function fromLoaderPayload(match: RouteMatch, payload: LoaderPayload) {
 
 // Match the runtime's callable check, including optional methods and
 // callback thenables that return void instead of another promise.
-type HasThen<Value> = Value extends { then?: infer Method }
-  ? Extract<Method, (...args: never[]) => unknown> extends never
-    ? false
-    : true
-  : false
+type HasThen<Value> = Value extends unknown
+  ? 'then' extends keyof Value
+    ? Extract<Value['then'], (...args: never[]) => unknown> extends never
+      ? ((...args: never[]) => unknown) extends Value['then']
+        ? true
+        : false
+      : true
+    : false
+  : never
+
+// ReturnType only sees the last overload. Trust it only if that signature
+// covers every call, retaining any metadata attached to a loader function.
+type LastSignature<Load extends RouteLoader> = ((...args: Parameters<Load>) => ReturnType<Load>) &
+  Pick<Load, keyof Load>
 
 // A guard can redirect to any page. A potentially asynchronous loader in any
 // branch therefore affects the return type of the whole router.
@@ -319,7 +328,9 @@ type LoadMayWait<Load, Cache> = Load extends RouteLoader
     ? true
     : unknown extends ReturnType<Load>
       ? true
-      : HasThen<ReturnType<Load>>
+      : LastSignature<Load> extends Load
+        ? HasThen<ReturnType<Load>>
+        : true
   : false
 type EntryMayWait<Entry, Cache> =
   | (Entry extends { load?: infer Load; cache?: infer Policy }

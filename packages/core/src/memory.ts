@@ -47,7 +47,7 @@ function receipt(save: PendingSave) {
 interface DraftScope {
   fields: Set<DraftField>
   pending?: PendingSave
-  resetting?: boolean
+  discarding?: Set<DraftField>
 }
 
 interface Settings {
@@ -355,10 +355,13 @@ function restore<T>(
       },
       discard() {
         if (baseline === undefined) return
+        const restore = scope.fields.has(field) && field.read() !== baseline
+        // A getter may have unmounted this field and released its slot.
+        if (!scope.discarding?.delete(field)) return
         revision++
         last = baseline
+        if (restore) cell.value = JSON.parse(baseline, snapshotValue)
         slot.clear()
-        if (field.read() !== baseline) cell.value = JSON.parse(baseline, snapshotValue)
       },
     }
     scope.fields.add(field)
@@ -368,13 +371,16 @@ function restore<T>(
       // A new instance with the same key has its own baseline. Reject the
       // entire save before it can advance only the form or surviving fields.
       scope.pending?.cancel?.(field)
+      // Clear before releasing the slot. Reset can mount a replacement with
+      // the same key before control returns to the draft controller.
+      if (scope.discarding?.has(field)) field.discard()
     })
   }
   function persist() {
     // Reset flushes this effect synchronously. Read the model and its nested
     // fields to keep tracking future edits, but never store the transient reset.
     const data = serialize(cell.value)
-    if (scope?.resetting || data === undefined) return
+    if (data === undefined || (member && scope?.discarding?.has(member))) return
     // A revert can supersede a pending read. Once that write has started,
     // an equal storage echo must not put the field back in the queue.
     const writes = scope?.pending?.writes
@@ -538,22 +544,18 @@ export function useDraft<T>(form?: {
       return receipt(save)
     },
     discard() {
-      if (!active) return
+      if (!active || scope.discarding) return
       scope.pending?.cancel?.()
       untrack(() => {
-        // The form may have been constructed from an already restored draft.
-        // Cancel deferred writes first, then prefer the accepted field values.
-        if (form) {
-          // reset() flushes bindings synchronously. Do not publish that
-          // intermediate state over a newer draft in another document.
-          scope.resetting = true
-          try {
-            form.reset()
-          } finally {
-            scope.resetting = false
-          }
+        // Reset flushes bindings synchronously. Suppress transient writes
+        // only for the original fields, even if it mounts new ones.
+        const fields = (scope.discarding = new Set(scope.fields))
+        try {
+          form?.reset()
+          for (const field of fields) field.discard()
+        } finally {
+          scope.discarding = undefined
         }
-        for (const field of scope.fields) field.discard()
         if (form) {
           form.markSaved(form.snapshot())
           flushSync()

@@ -28,19 +28,33 @@ export function trackPreedit(fields: Preedits, target: Element, event: Event) {
 }
 
 // Observe composition only. The stream never intercepts or replays user events.
-export function observePreedits(root: Element) {
+export function observePreedits(root: Element, reportCleanup: (error: unknown) => void) {
   const fields: Preedits = new WeakMap()
+  let disposed = false
   function capture(event: Event) {
-    if (event.target instanceof Element && !event.defaultPrevented)
+    if (!disposed && event.target instanceof Element && !event.defaultPrevented)
       trackPreedit(fields, event.target, event)
   }
-  for (const type of preeditEvents) root.addEventListener(type, capture, true)
-  return {
-    fields,
-    dispose() {
-      for (const type of preeditEvents) root.removeEventListener(type, capture, true)
-    },
+  // Controls named addEventListener or removeEventListener shadow form methods.
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    for (const type of preeditEvents) {
+      try {
+        Element.prototype.removeEventListener.call(root, type, capture, true)
+      } catch (error) {
+        reportCleanup(error)
+      }
+    }
   }
+  try {
+    for (const type of preeditEvents)
+      Element.prototype.addEventListener.call(root, type, capture, true)
+  } catch (error) {
+    dispose()
+    throw error
+  }
+  return { fields, dispose }
 }
 
 let active: Preedits | undefined

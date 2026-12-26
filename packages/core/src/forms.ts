@@ -49,6 +49,86 @@ class AccessorEffect extends Reaction {
   }
 }
 
+// A trusted beforeinput can flush an ancestor's record switch even before
+// capture reaches the field. Replacing its value at that point aborts the
+// native insertion in WebKit. Wait for the real input, then apply just the
+// inserted text to the replacement at the original selection.
+function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: () => void) {
+  let root: Node | undefined
+  let insertion: { start: number; end: number; value?: string } | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function settle(event?: Event) {
+    const edit = insertion
+    insertion = undefined
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+    if (!event) clear()
+    if (edit?.value === undefined) return
+    node.value = edit.value
+    const input = event as InputEvent | undefined
+    if (!input?.isTrusted || input.inputType !== 'insertText' || !input.data) return
+    const start = Math.min(edit.start, node.value.length)
+    const end = Math.min(edit.end, node.value.length)
+    if (
+      node.maxLength < 0 ||
+      node.value.length - (end - start) + input.data.length <= node.maxLength
+    )
+      node.setRangeText(input.data, start, end, 'end')
+  }
+  function capture(event: Event) {
+    const input = event as InputEvent
+    if (event.target !== node) return
+    // Some keyboards omit beforeinput. Capture before an ancestor can
+    // rebind the control, without rendering over the first composing edit.
+    if (event.type === 'input') {
+      prepare(true)
+      return
+    }
+    if (!event.isTrusted || input.inputType !== 'insertText' || input.isComposing) return
+    if (timer !== undefined) settle()
+    const { selectionStart: start, selectionEnd: end } = node
+    if (start === null || end === null) return
+    insertion = { start, end: !start && end === node.value.length ? Infinity : end }
+    // A canceled beforeinput has no corresponding input.
+    timer = setTimeout(settle)
+  }
+  function focus() {
+    root = node.getRootNode()
+    root.addEventListener('beforeinput', capture, true)
+    root.addEventListener('input', capture, true)
+  }
+  function release() {
+    root?.removeEventListener('beforeinput', capture, true)
+    root?.removeEventListener('input', capture, true)
+    root = undefined
+  }
+  listen(node, 'focus', focus)
+  if (node.matches(':focus')) focus()
+  listen(node, 'blur', () => {
+    release()
+    settle()
+  })
+  onCleanup(() => {
+    release()
+    if (timer !== undefined) clearTimeout(timer)
+  })
+  listen(node, 'beforeinput', (event) => {
+    if (event.defaultPrevented) return
+    const { selectionStart, selectionEnd, value } = node
+    prepare(false)
+    if (selectionStart !== null && value !== node.value)
+      node.setSelectionRange(
+        selectionStart,
+        selectionStart === 0 && selectionEnd === value.length ? node.value.length : selectionEnd,
+      )
+  })
+  listen(node, 'input', settle)
+  return (text: string) => {
+    if (insertion) insertion.value = node.value === text ? undefined : text
+    else if (node.value !== text) node.value = text
+  }
+}
+
 function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Binding) {
   const phase = preedit(node)
   let composing = phase === 'abandoned' ? undefined : phase
@@ -74,6 +154,16 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   let owner = composing ? capture() : undefined
   let generation = composing && revision ? untrack(revision) : undefined
   let completion: Completion | undefined
+  let before: { owner: typeof owner; generation: typeof generation } | undefined
+  const render = textEdits(
+    node,
+    (edited) => {
+      if (composing || (edited && before)) return
+      if (!edited) untrack(sync)
+      before = { owner: capture(), generation: revision && untrack(revision) }
+    },
+    () => (before = undefined),
+  )
   function restore() {
     node.value = read(binding) as string
   }
@@ -84,11 +174,18 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   function start(mode: 'implicit' | 'explicit') {
     // A canceled second session must not commit the previous record's text.
     // An implicit start already carries the keyboard's first edit.
-    if (completion && mode === 'explicit') untrack(sync)
+    if (mode === 'explicit') untrack(sync)
     completion = undefined
     composing = mode
-    owner = capture()
-    generation = captureRevision()
+    if (mode === 'explicit' || !before) {
+      owner = capture()
+      generation = captureRevision()
+    } else {
+      owner = before.owner
+      generation = before.generation
+      if (observer?.slot) observer.run(true)
+    }
+    before = undefined
     notify(node)
   }
   function finish(data?: string) {
@@ -119,6 +216,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     }
   }
   function reset() {
+    before = undefined
     if (composing) completion = { stale: true }
     else if (completion) completion.stale = true
     owner = undefined
@@ -155,6 +253,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   })
   listen(node, 'input', (event) => {
     if (completion && trailingInput(completion, node, event as InputEvent)) {
+      before = undefined
       const last = completion
       if (!(event as InputEvent).isComposing) completion = undefined
       if (last.stale || node.value === last.echo || (opaque && read(binding) !== last.echo))
@@ -169,12 +268,17 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       return
     }
     if (composing === 'implicit') finish()
-    else if (!composing) commit()
+    else if (before) {
+      owner = before.owner
+      generation = before.generation
+      before = undefined
+      finish()
+    } else if (!composing) commit()
   })
   function sync() {
     const value = read(binding)
     if (typeof value !== 'string') throw new TypeError('BingoX: bind:committed expects a string')
-    if (!composing && node.value !== value) node.value = value
+    if (!composing) render(value)
   }
   if (observer) observer.start()
   else effect(sync)
@@ -663,6 +767,15 @@ function watchFields(
   let detached: Node | undefined
   let resize: ResizeObserver | undefined
   const observer = new window.MutationObserver((records) => {
+    // A child can be the only box that signals a later shadow attachment.
+    // Observe replacements and release removed descendants while detached.
+    if (resize && records.some((r) => r.type === 'childList')) {
+      if (register()) {
+        if (update()) flushSync()
+        return
+      }
+      observeLayout()
+    }
     if (records.some(affectsFields) && update()) flushSync()
   })
   const options = {
@@ -673,6 +786,18 @@ function watchFields(
     attributeFilter: [...constraints, 'id'],
   }
   observer.observe(node, options)
+  function observeLayout() {
+    if (!resize || !detached) return
+    resize.disconnect()
+    resize.observe(node)
+    if (detached !== node) resize.observe(detached as Element)
+    // Any number of display:contents wrappers may surround the first box.
+    for (const child of window.Element.prototype.querySelectorAll.call(
+      node,
+      ':not(option, optgroup)',
+    ))
+      resize.observe(child)
+  }
   function reattach() {
     if (membership.get(node) === update && register() && update()) flushSync()
   }
@@ -708,15 +833,7 @@ function watchFields(
         if (container !== node) observer.observe(container, options)
         if (window.ResizeObserver) {
           resize = new window.ResizeObserver(reattach)
-          resize.observe(node)
-          // A boxless form can have a hidden first button. Watch its layout
-          // children and nested submitters only until attachment is detected.
-          if (container !== node) resize.observe(container as Element)
-          const children = window.Element.prototype.querySelectorAll.call(
-            node,
-            ':scope > *,button,input[type=submit],input[type=image]',
-          )
-          for (const child of children) resize.observe(child)
+          observeLayout()
         }
       }
     }
@@ -870,6 +987,16 @@ export function smartInput(
     let completion: Completion | undefined
     let editing = node.ownerDocument.activeElement === node
     let previous = untrack(current)
+    let before: typeof previous | undefined
+    const render = textEdits(
+      node,
+      (edited) => {
+        if (composing || (edited && before)) return
+        if (!edited) untrack(sync)
+        before = edited && completion ? untrack(current) : previous
+      },
+      () => (before = undefined),
+    )
     function cancel() {
       if (timer !== undefined) clearTimeout(timer)
       timer = undefined
@@ -882,7 +1009,7 @@ export function smartInput(
     }
     function display(value: unknown) {
       const text = editing && codec.edit ? codec.edit(value) : codec.format(value)
-      if (node.value !== text) node.value = text
+      render(text)
       rejected = undefined
       if (typeof value === 'number') valid(value)
       else {
@@ -997,12 +1124,12 @@ export function smartInput(
     }
     function start(mode: typeof composing) {
       cancel()
-      // The new session may start on a replacement before its render runs.
-      // Adopt that owner without overwriting an implicit first input.
-      if (completion) {
-        if (mode === 'explicit') untrack(sync)
-        else previous = untrack(current)
-      }
+      // A beforeinput snapshot belongs to the text already edited, even
+      // when an ancestor has selected another record in input capture.
+      if (mode === 'explicit') untrack(sync)
+      else if (before) previous = before
+      else if (completion) previous = untrack(current)
+      before = undefined
       completion = undefined
       composing = mode
       watchSubmit()
@@ -1030,18 +1157,9 @@ export function smartInput(
     }
     listen(node, 'compositionstart', () => start('explicit'))
     listen(node, 'compositionend', finish)
-    listen(node, 'beforeinput', (event) => {
-      // A paste, replacement or deletion can also precede the next render.
-      // Keep the user's selection when sync replaces the previous record's text.
-      const { inputType, isComposing } = event as InputEvent
-      if (!completion || !inputType || isComposing || inputType.includes('Composition')) return
-      const { selectionStart, selectionEnd } = node
-      const all = selectionStart === 0 && selectionEnd === node.value.length
-      if (sync() && selectionStart !== null)
-        node.setSelectionRange(selectionStart, all ? node.value.length : selectionEnd)
-    })
     listen(node, 'input', (event) => {
       if (completion && trailingInput(completion, node, event as InputEvent)) {
+        before = undefined
         const last = completion
         if (!(event as InputEvent).isComposing) completion = undefined
         if (last.stale) return display(current().value)
@@ -1057,6 +1175,8 @@ export function smartInput(
         return
       }
       completion = undefined
+      if (before) previous = before
+      before = undefined
       if (composing === 'implicit') finish()
       else if (!composing) input()
     })
@@ -1106,6 +1226,7 @@ export function smartInput(
       },
       flush,
       reset() {
+        before = undefined
         if (composing) completion = { stale: true }
         else if (completion) completion.stale = true
         composing = undefined
