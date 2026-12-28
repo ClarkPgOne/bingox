@@ -2,7 +2,7 @@
 
 Build the final packages from a clean checkout. Keep prerelease work on the development branch. Release checks run without a publisher credential and never change Git refs or npm distribution tags.
 
-The [1.7.0 release](https://github.com/ClarkPgOne/bingox/releases/tag/v1.7.0) uses a dedicated workflow and two public packages. Candidate verification stops before tagging, creating a release or publishing tarballs. Final promotion is a separate explicit step.
+The [1.8.0 release](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.0) uses a dedicated workflow and two public packages. Candidate verification stops before tagging, creating a release or publishing tarballs. Final promotion is a separate explicit step.
 
 ## Check archive reproducibility
 
@@ -10,7 +10,7 @@ Run `npm run build:delivery` in two independent checkouts of the same revision w
 
 ## Verify mobile input
 
-Run `npm run test:touch` and `npm run test:interactions`. Then follow the [physical keyboard checklist](mobile.md#device-checklist-for-170) and record device-specific evidence separately. Log any untested platform explicitly. A passing automated run cannot confirm physical keyboard behavior.
+Run `npm run test:touch` and `npm run test:interactions`. Then follow the [physical keyboard checklist](mobile.md#device-checklist-for-180) and record device-specific evidence separately. Log any untested platform explicitly. A passing automated run cannot confirm physical keyboard behavior.
 
 ## Review upgrade and rollback instructions
 
@@ -22,14 +22,14 @@ Run `npm run test:upgrade` with the published baselines. Check 1.0.0, 1.1.0, 1.2
 2. Check the [API reference](api.md) against the public surface. Preserve the 1.0.0, 1.1.0, 1.2.0, 1.3.0 and 1.7.0 inventories and compile all five generations of consumer fixtures. Check the release modules, compiler transforms and declarations in both tarballs. Keep framework internals out of the root entry. Never edit built declarations to hide an API.
 3. Install the locked dependencies with `npx pnpm@11.25.0 install --frozen-lockfile`. Use Node.js 24 to match CI, plus Python 3 and tar. Install the Playwright browsers with `./node_modules/.bin/playwright install chromium firefox webkit`. Verify them with `node scripts/pinned-browsers.mjs`.
 4. Run `npm run test:candidate` and the mobile checks above. Review test failures, the three-engine [upgrade](migration.md), [production application](application-checks.md) report and the paired [performance checks](performance-checks.md) in CI. Check `test-results/release.json` for the version, intended tag and verified hashes.
-5. Inspect `dist/development/npm/<version>/`. Only `bingox` and `create-bingox` are public npm packages. The nine archives in `dist/development/release/<version>/` belong to the offline distribution. Keep those sets separate.
+5. Inspect `dist/development/npm/<version>/`. Only `bingox` and `create-bingox` are public npm packages. The ten archives in `dist/development/release/<version>/` belong to the offline distribution. Keep those sets separate.
 
 ## RC13 acceptance checklist
 
 The 1.8.0-rc.13 repair scope is frozen. Compare the same cases with rc.12. A failed blocking case holds promotion.
 
 - Keep edits with their original record when a forwarding proxy switches rows, a shadow root handles capture before focus listeners or a nested selection flushes synchronously. A prior selection followed by an equal-digit restart must receive the new edit. Preserve ordinary same-row refreshes.
-- Discard must not revive text on reset or reopen when a form reads both raw and derived values. Preserve newer sibling edits in either field registration order.
+- Discard must not revive text on reset or reopen when a form reads raw text and a derived length, including a cached length. Use the returned reader throughout or specify explicit defaults for projections that can equal the raw text. Preserve newer sibling edits in either field registration order.
 - Retain field ownership on source-first stream takeovers after a pending sibling leaves. Drain ownership records before repeated finalization or the last retry disconnects observation.
 - Run the existing candidate and paired production checks, including historical upgrades, retention, browser checks and the 4,608-byte gzip limit for both the workspace and installed core. Track WebKit short form batches with same-version controls.
 - In the HMR smoke fixture, send duplicate notifications after edits four and nine. Verify that every distinct save, including a revert or intentional retry, still produces exactly one update and one cleanup. Keep the filter out of the framework and user projects.
@@ -44,6 +44,6 @@ Before creating an annotated tag, confirm a clean checkout, matching local and r
 
 Set `VERSION` to the approved stable version without the `v` prefix. Run `git ls-remote origin refs/heads/main "refs/tags/v$VERSION"`. Confirm the head matches the verified final commit and the tag is absent. Create an annotated tag only after the final checks. Never move a released tag.
 
-The [release workflow](../.github/workflows/release.yml) is scoped to the `v1.7.0` tag. Before tagging a new final version, review the workflow trigger, verification steps, pinned digests and release notes for that version. Check the main CI result, delivery archive and checksum, two npm archives and their `SHA256SUMS` against the same verified commit. Inspect the GitHub Release before publishing to npm.
+The [release workflow](../.github/workflows/release.yml) is scoped to the `v1.8.0` tag. Before tagging a new final version, review the workflow trigger, verification steps, pinned digests and release notes for that version. Check the main CI result, delivery archive and checksum, two npm archives and their `SHA256SUMS` against the same verified commit. Inspect the GitHub Release before publishing to npm.
 
 Publish only the two verified public tarballs after approval. Verify the registry version and integrity of each package and install the published starter in a clean directory. If a step fails, inspect the registry and Git refs before retrying. Preserve successful publications and issue a new patch for corrections.

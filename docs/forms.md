@@ -1,6 +1,6 @@
 # Form bindings
 
-The [1.3.0 starter](getting-started.md#create-an-app) includes [numeric and currency inputs, custom codecs, delayed writes and URL parameters](interactive-state.md#input-bindings-and-query-parameters). Use [form state](#track-form-state) to track changes, show errors and reset a group of controls.
+The [1.8.0 starter](getting-started.md#create-an-app) includes [numeric and currency inputs, custom codecs, delayed writes and URL parameters](interactive-state.md#input-bindings-and-query-parameters). Use [form state](#track-form-state) to track changes, show errors and reset a group of controls.
 
 Use one binding per control. Give each control a label. For checkbox state use `bind:checked`. For a single choice or immediate text updates use `bind:value`. Two additional bindings handle multiple selections and input method editors (IMEs).
 
@@ -50,7 +50,7 @@ Use `bind:committed` with a string and a textarea or a plain text input. Support
 
 Outside a composition session, ordinary input events update the model immediately. When an outer capture handler changes focus, a pending edit stays with the original record. Delayed bindings preserve deletions, including Backspace and Delete. From `compositionstart` through `compositionend`, the browser owns the visible draft. Model changes during this period leave it in place. When composition ends on the same field, the control's current value wins. A final composition echo does not write twice. Replacing a selected digit with the same digit is a separate edit. Currency formatting waits for that edit even when an input listener moves focus. An explicit `onInput` handler still receives intermediate events. If a blur handler causes another composition end, a pending delayed edit keeps its original deadline. Reusing a control for another record must not forward the old completion to that record. Read the model for committed text. Hydration preserves edits made to a matching control before activation. If a keyboard closes without sending `compositionend`, refocusing restores the last model value so the next edit can commit. A late end event before refocus still commits the text.
 
-In the 1.8 development build, a compiled binding such as `bind:committed={row.value.name}` checks the record and property key when composition ends. If either changed, the input restores the current field and ignores the old text's trailing input event. This applies even when both records started with identical text. After composition ends, successive model writes take effect at the usual flush, including when the form is submitted in the same task. A selection made before a new edit can receive that edit. Refreshing a list during capture keeps the edit when the computed row still points to the same object and data property. Changing records during input capture must not transfer the edit to the newly selected record, including when a shadow host receives the event or a nested listener changes the selection. A composing query parameter also follows its original route. Older getter/setter pairs lack receiver metadata, so a change to their reactive dependencies cancels a pending composition even if the text is unchanged. If a custom getter hides a switch in nonreactive state, key the editor by record ID so the old control unmounts.
+In BingoX 1.8.0, a compiled binding such as `bind:committed={row.value.name}` checks the record and property key when composition ends. If either changed, the input restores the current field and ignores the old text's trailing input event. This applies even when both records started with identical text. After composition ends, successive model writes take effect at the usual flush, including when the form is submitted in the same task. A selection made before a new edit can receive that edit. Refreshing a list during capture keeps the edit when the computed row still points to the same object and data property. Changing records during input capture must not transfer the edit to the newly selected record, including when a shadow host receives the event or a nested listener changes the selection. A composing query parameter also follows its original route. Older getter/setter pairs lack receiver metadata, so a change to their reactive dependencies cancels a pending composition even if the text is unchanged. If a custom getter hides a switch in nonreactive state, key the editor by record ID so the old control unmounts.
 
 For a deferred editor, [start the island observer](./server.md#replay-interactions-while-loading) before users can edit. An unfinished composition can then continue across hydration. A standalone `hydrate()` call cannot distinguish an ordinary early edit from a composition whose events it missed.
 
@@ -62,7 +62,7 @@ In the 1.5.0 release, validation also follows changes to option values, option t
 
 Create one controller per form during component setup. Import `createForm` from `bingox/forms`. Return a flat object of strings, numbers, booleans, `null` or `undefined` from the reader. Give each corresponding control a matching `name`. The restore callback writes accepted values back to the model.
 
-This example accepts a valid submission locally. Replace `src/main.tsx` in the 1.3 starter with the following code.
+This example accepts a valid submission locally. Replace `src/main.tsx` in the 1.8.0 starter with the following code.
 
 ```tsx
 import { mount } from 'bingox'
@@ -124,7 +124,7 @@ For a draft, set `novalidate` on the form or `formnovalidate` on the submit butt
 
 ## Validate repeatable order lines
 
-The [repeatable order editor](../examples/order-editor/RepeatableOrder.tsx) uses the existing `bingox/forms`, `bingox/async` and `bingox/memory` modules. Copy it into a starter generated from this checkout and pass its default export to `mount`. The example expects two relative endpoints.
+The [repeatable order editor](../examples/order-editor/RepeatableOrder.tsx) uses the existing `bingox/forms`, `bingox/async` and `bingox/memory` modules. Copy it into a 1.8.0 starter and pass its default export to `mount`. The example expects two relative endpoints.
 
 | Request | Response |
 | --- | --- |
@@ -139,7 +139,7 @@ A line keeps the same ID when its label, product code or position changes. The e
 
 ### Edit an order during validation
 
-In the 1.8 development editor, changing the order while product checks are in flight releases the pending submission. Submit again to check the new order. Unchanged rows share their pending requests. An active POST continues even if the user edits a line. Its receipt acknowledges only the submitted values.
+In the 1.8.0 order editor, changing the order while product checks are in flight releases the pending submission. Submit again to check the new order. Unchanged rows share their pending requests. An active POST continues even if the user edits a line. Its receipt acknowledges only the submitted values.
 
 The editor indexes accepted codes by stable line ID. A late event from a deleted draft line cannot target a newly added line with the same ID. A rejected code stays invalid across blur, repeated input and canceled composition that leaves the text unchanged. Changing the code, retrying a failed lookup or resetting the line clears its custom error. When a POST accepts a code, a redundant lookup for that same code can no longer override the accepted result.
 
@@ -190,7 +190,7 @@ npm run bench:forms -- --baseline=/path/to/bingox.tgz --control --browser=webkit
 
 ### Read validity without a submit
 
-In the 1.8 development build, a controller that only tracks changes such as `dirty` skips an extra model read. The first reactive read of `valid` or `errors` enables model tracking for the controller so validity can update after bindings write to the DOM. Reading these properties outside a reactive computation does not enable this tracking. The reader can return a flat reactive record directly. When the application updates a field programmatically, the rendered save button and field messages follow the bound control.
+In BingoX 1.8.0, a controller that only tracks changes such as `dirty` skips an extra model read. The first reactive read of `valid` or `errors` enables model tracking for the controller so validity can update after bindings write to the DOM. Reading these properties outside a reactive computation does not enable this tracking. The reader can return a flat reactive record directly. When the application updates a field programmatically, the rendered save button and field messages follow the bound control.
 
 For repeated changes to one field, `dirty` checks the last known changed field against the current baseline. A match, removal or reset can require a full comparison. Keep the reader and its field getters free of side effects because the field order can change between checks. The reader still runs on every access, so building a new large object there has a cost. Use `edited` when you need every changed key in order.
 

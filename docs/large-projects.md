@@ -4,25 +4,25 @@ The `large` starter provides a framework-oriented layout for applications that g
 
 ## Create the starter
 
-From a BingoX v1.6 checkout, run the CLI with the `large` template:
+Pass `--template large` to create a BingoX 1.8.0 app with two entry points.
 
 ```sh
-node packages/create-bingox/index.mjs my-app --template large
+npm create bingox@1.8.0 my-app -- --template large
 cd my-app
 npm install
 npm run dev
 ```
 
-When the v1.6 package is published, the equivalent npm command is:
+From a prepared [v1.8.0 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.8.0), you can also run the CLI directly.
 
 ```sh
-npm create bingox@1.7.0 my-app -- --template large
+node packages/create-bingox/index.mjs my-app --template large
 ```
 
-The default command keeps generating the small single-file starter:
+Omit the template option for the [single-file starter](getting-started.md#create-an-app).
 
 ```sh
-npm create bingox my-app
+npm create bingox@1.8.0 my-app
 ```
 
 ## Directory layout

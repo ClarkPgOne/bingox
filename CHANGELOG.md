@@ -1,116 +1,26 @@
 # Changelog
 
-## BingoX 1.8.0-rc.13 (local release candidate)
+## [BingoX 1.8.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.0)
 
-- Preserve the recipient of a text edit through shadow capture, synchronous updates and reactive forwarding. Accept a completed selection before a new composition.
-- Reconcile raw and derived values during draft discard. Preserve newer sibling writes regardless of field registration order.
-- Capture outgoing field ownership before a streamed region is cleared and before disconnecting its observer.
-- Exercise duplicate file notifications, reverts and intentional retries in the development hot update test. The filter is local to the fixture.
+Create an app with `npm create bingox@1.8.0 my-app` or install the standalone runtime with `npm install bingox@1.8.0`. Keep the runtime and JSX compiler on the same version.
 
-## BingoX 1.8.0-rc.12 (local release candidate)
+### Recover streamed sections independently
 
-- Keep implicit composition edits with their original record across shadow roots and nested event dispatch. Allow list refreshes that preserve the same record and field.
-- Keep sibling edits dirty when a storage key matches another field name. Prevent discarded values from returning during a synchronous remount of the same draft.
-- Keep field tracking active while a completed stream region awaits another hydration attempt.
+Use [named stream boundaries](docs/server.md#recover-independent-stream-boundaries) to hydrate a completed section while later sections are still loading. Pair `streamBoundary` on the server with `hydrateStream` in the browser. Existing ordered sections keep their markup. Hydration retries preserve matching inputs and avoid transferring edits between records when a host is replaced.
 
-## BingoX 1.8.0-rc.11 (local release candidate)
+### Cancel route work without disrupting other readers
 
-- Apply successive model writes after composition and keep edits with the displayed record when selection or focus changes during input.
-- Restore draft baselines for custom cells, preserve newer acknowledgements during storage removal and avoid recomputing unrelated defaults.
-- Keep late controls with their original stream region after `finish()`. Retry a replacement host when a busy activation returns.
-- Avoid allocating an unused context slot on list observers. Keep the active-reader shortcut for large forms.
+[Route preloads and cache reads](docs/router.md#route-preloading) accept an optional `AbortSignal`. Cancelling one reader leaves shared work available to the others. Same-URL navigation can refresh data in place. Back navigation restores the scroll position and selection recorded just before an accepted push.
 
-## BingoX 1.8.0-rc.10 (local release candidate)
+### Keep form edits with their records
 
-- Keep late composition edits with the displayed record across window capture and focus changes.
-- Preserve later edits to ordinary fields during discard. Keep unrelated computed values cached and prevent a synchronous remount from restoring deleted storage.
-- Keep projected list controls with their original stream region. Restore the controller context across manual retries and document the provisional result of a nested `finish()`.
-- Check for an active observer before consulting draft defaults on repeated signal reads.
+- [Form state](docs/forms.md#read-validity-without-a-submit) avoids unnecessary model reads and repeated validity scans on large forms.
+- Edits during asynchronous order validation retire obsolete submissions. Input composition follows the original field across selection changes.
+- [Draft recovery](docs/interactive-state.md#save-or-discard-a-draft) protects newer sibling edits during discard. When a projection can equal the raw field value, read both through the returned adapter or provide explicit defaults.
 
-## BingoX 1.8.0-rc.9 (local release candidate)
+### Upgrade existing applications
 
-- Preserve same-digit currency edits when focus moves during input. Keep new edits with the active record after a binding changes.
-- Separate conditional draft defaults by field and record. Preserve restored edits and changes made while clearing a sibling.
-- Preserve control ownership across stream retries after the last chunk. Finish processing sibling markers before releasing composition tracking.
-- Refresh validity when a hidden form without an ID joins a shadow root inside a fieldset.
-
-## BingoX 1.8.0-rc.8 (local release candidate)
-
-- Preserve a pending edit when a separator moves focus before cancellation. Keep committed edits with the original record when the target misses `beforeinput`. Preserve native and currency edits across focus changes.
-- Keep restored conditional drafts dirty after repeated mounts and preserve newer edits made during storage cleanup.
-- Check ownership between streamed boundary callbacks. Follow replacement hosts during finalization while stopping cyclic handoffs.
-- Refresh linked controls when a hidden or boxless form enters a shadow root. Preserve synchronous navigation types when loader metadata is assigned in groups.
-
-## BingoX 1.8.0-rc.7 (local release candidate)
-
-- Preserve accepted form values when discarding drafts. Reconcile conditional fields after resets triggered inside an effect.
-- Keep edits on their original record when an outer capture handler moves focus. Retain deletions in delayed bindings.
-- Isolate retries between stream regions, preserve a successor's fallback on disposal and check for new boundaries during final hydration.
-- Refresh linked controls when an initially isolated form joins a shadow root without a layout box.
-- Preserve synchronous navigation types when adding metadata to a loader in separate steps.
-
-## BingoX 1.8.0-rc.6 (local release candidate)
-
-- Preserve the original owner through input capture, blur and focus transfer. Release listeners when a focused input moves between the document and a shadow root.
-- Stop stale stream hydration when a synchronous callback changes the host's boundary ID. Keep the incoming field, draft and selection.
-- Keep a restored conditional draft dirty when discard remounts it. Detect linked submit controls beside a boxless form during shadow attachment.
-- Include possible asynchronous results when a loader's context overload can return data or a promise.
-
-## BingoX 1.8.0-rc.5 (local release candidate)
-
-- Keep an input's text on its original record when a capture handler selects another row during editing. Preserve partial replacements and canceled compositions across committed and delayed bindings.
-- Recheck streamed fields at the point of adoption. Release listeners and claim ownership even when controls shadow event methods on a form root.
-- Include mounted draft fields that disappear during discard while preserving unrelated fields and newer storage writes.
-- Refresh layout observations when detached forms replace controls before entering a shadow root.
-- Account for overloaded route and layout loaders and uncertain thenable results in the navigation return type.
-
-## BingoX 1.8.0-rc.4 (local release candidate)
-
-- Preserve draft ownership across stream retries, detached controls, moves from static content and reentrant callbacks. Forms with controls named `matches` or `querySelectorAll` can activate normally.
-- Keep composition updates with their original record, including legacy accessors and repeated completion events. Accept new edits after a reset and refresh delayed inputs when replacing selected text.
-- Refresh validation for late-mounted shadow forms with a hidden first button. Stop equal-value storage feedback during draft acknowledgement without losing subsequent edits.
-- Account for callback-style thenables when inferring whether page or layout navigation may suspend.
-
-## BingoX 1.8.0-rc.3 (local release candidate)
-
-- Keep edits on the original stream boundary even if the host changes identity before the DOM observer runs or the completion marker arrives.
-- Preserve a delayed edit across repeated composition events and ignore late input from a previous record after focus returns.
-- Refresh external field validity when a form without a layout box joins a shadow root. Keep synchronous follow-up edits when acknowledging a saved draft.
-- Release preloaded route data on disposal and check packaged TypeScript consumers with exact optional properties enabled and disabled.
-
-## BingoX 1.8.0-rc.2 (local release candidate)
-
-- Keep streamed controls with their original boundary, preserve replacement markup and retry completion markers after a gap closes.
-- Separate input method echoes from new edits, refresh late-mounted form controls in shadow roots and keep storage callbacks from advancing an obsolete save.
-- Release removed route refreshes after navigation cancellation. Restore route builder compatibility, account for optional loaders and avoid duplicate notifications during recovery.
-- Refuse unverified dependency directories and private packages with no usable version before upgrading a starter.
-
-## BingoX 1.8.0-rc.1 (local release candidate)
-
-- Preserve single-argument preload callbacks, discard unused SSR handoffs and keep newer navigations authoritative during rollback.
-- Release cancelled loader and stream state, even when the underlying operation is still pending. Recover replaced stream hosts and retain nested island ownership.
-- Protect saved draft baselines against reentrant reads, keep input with its original record and refresh validation for associated controls.
-- Flag unverified installed links and mismatched private package names before changing vendor files.
-
-### Earlier 1.8 development changes
-
-- The development CLI recognizes the four vendor directories from the published 1.7.0 starter. Run `doctor` and `upgrade --dry-run` on an application copy before applying the [upgrade](docs/starter-upgrade.md).
-- Upgrade checks now catch conflicting installed packages, invalid lockfile identities and incompatible peer ranges hidden by private dependencies.
-- Compatibility tests cover the 1.7.0 runtime, default starter and large two-entry starter, including clean installs and rollback.
-- Ordered SSR supports [named stream boundaries](docs/server.md#recover-independent-stream-boundaries), optional server fallbacks and independent hydration retries. Plain sections keep their existing markup.
-- Stream piping observes initial backpressure and releases the writer after cancellation or producer failure. Nested renders report the original failure once.
-- Retrying a failed keyed hydration preserves matching draft identities. Interaction replay respects updated island ownership and disabled controls.
-- Cancel a [route preload](docs/router.md#route-preloading) or cache read independently. Shared work continues for the remaining callers and cancelled results cannot replace newer data.
-- Navigating to the same URL refreshes layout and page data in place. Accepted pushes capture the latest scroll position and selection for Back, including edits made while a loader was pending.
-- The [warehouse build](docs/application-checks.md#what-gets-built) loads editor-specific events, refs and slots with the editor while keeping context in the initial module. Existing `bingox/components` imports work unchanged.
-- Text updates share a primitive conversion across direct bindings and projected rows. First string mounts keep their direct insertion path. Route matching classifies exact paths and parameter patterns during setup.
-- [Form state](docs/forms.md#read-validity-without-a-submit) can skip JavaScript control scans for valid and invalid forms. Dirty-only subscriptions avoid redundant model reads. Direct native changes remain visible and reading validity does not dispatch validation events.
-- Editing an order during product checks releases the obsolete submission and keeps unchanged lookups available. A rejected code stays invalid through blur. An exclusive action that directly returns its own promise reports a recoverable error.
-- [Draft recovery](docs/interactive-state.md#save-or-discard-a-draft) preserves follow-up edits after transient storage failures and protects previously unseen drafts written by other tabs.
-- Form validity responds to `checked` attribute changes and follows live control state when browsers retain outdated validity selectors after option edits.
-- [Large forms](docs/forms.md#compare-forms-on-the-same-page) check form and select validity separately. Error collection limits unrelated matches while preserving the order of internal and external fields, even when controls mask native form properties.
-- On browsers with stale form selectors, [select validation](docs/forms.md#measure-a-required-select) now checks live select values and other potentially invalid fields without iterating every control. The benchmark supports internal and externally linked selects.
-- [Repeated form edits](docs/forms.md#measure-repeated-edits) recheck a changed field before scanning the model. Programmatic updates to reactive records refresh rendered validity, and unmounting an editor clears stale status in parent views.
+Read the [upgrade and rollback guide](docs/migration.md) before replacing packages. The [starter CLI](docs/starter-upgrade.md) recognizes the published 1.0.0 through 1.3.0 starters and both 1.7.0 templates. Run `npx create-bingox@1.8.0 doctor` and preview changes with `npx create-bingox@1.8.0 upgrade --dry-run`. Use the manual migration path for 1.4.0 through 1.6.0 or customized layouts.
 
 ## [BingoX 1.7.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.7.0)
 

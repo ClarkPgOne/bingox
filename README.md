@@ -1,4 +1,4 @@
-# BingoX
+# BingoX 1.8.0
 
 **Write state with `let`. Update the DOM where the value changes.**
 
@@ -6,18 +6,19 @@ BingoX is a TypeScript UI framework. Its JSX compiler turns components into DOM 
 
 [Getting started](docs/getting-started.md) · [Components and APIs](docs/guide.md) · [Runtime on npm](https://www.npmjs.com/package/bingox) · [Starter on npm](https://www.npmjs.com/package/create-bingox) · [Release guide](docs/release.md)
 
-**Development checkout** · `1.8.0-rc.13` adds [upgrade and rollback checks from 1.7.0](docs/migration.md#what-the-upgrade-test-covers), [independent recovery for ordered SSR streams](docs/server.md#recover-independent-stream-boundaries) and [cancellable route loads and preloads](docs/router.md#route-preloading). The npm commands below use stable `1.7.0`.
+**[New in 1.8.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.0)**
 
-**BingoX 1.7.0** adds bounded SSR stream delivery, optional TypeScript language-service diagnostics, versioned DevTools transport and a cross-browser accessibility audit. It also includes route preloading and recovery, structured SSR and hydration errors, typed Vite plugin lifecycle hooks and the large-project starter. It keeps the 1.x public API and the small browser runtime. Read the [release guide](docs/release.md) and [changelog](CHANGELOG.md).
-
-**[New in 1.7.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.7.0)** · Stream SSR sections with backpressure, inspect versioned diagnostics, run the accessibility audit and [start a large application](docs/large-projects.md) with shared runtime chunks.
+- [Hydrate a finished section](docs/server.md#recover-independent-stream-boundaries) while the server prepares the rest of an ordered stream. Retry one section without restarting its neighbors.
+- [Cancel a route preload](docs/router.md#route-preloading) or a shared cache read without interrupting other callers. With `restoreState`, the router captures scroll and selection just before an accepted push.
+- [Edit order lines](docs/forms.md#validate-repeatable-order-lines) while product checks run. The example reuses pending checks for unchanged rows.
+- [Recover a draft](docs/interactive-state.md#save-or-discard-a-draft) after a failed storage write. Discarding the in-memory fallback leaves a newer draft from another tab intact.
 
 ## Start here
 
 Use Node.js 22.18 or newer with npm. Choose a new lowercase project directory.
 
 ```sh
-npm create bingox@1.7.0 my-app
+npm create bingox@1.8.0 my-app
 cd my-app
 npm install
 npm run dev
@@ -25,7 +26,9 @@ npm run dev
 
 Open the URL printed by Vite and click the counter twice. You should see **Clicks: 2** and **Double the count is 4**. The starter includes the runtime, router, store and Vite plugin with the JSX compiler. Commit `vendor/` and `package-lock.json` with your app.
 
-To try explicit derived state, replace `src/main.tsx` with this component.
+For separate public and admin pages, run `npm create bingox@1.8.0 my-dashboard -- --template large` from the parent directory to create the [large starter](docs/large-projects.md).
+
+To try explicit derived state in the default starter, replace `src/main.tsx` with this component.
 
 ```tsx
 import { mount, derived } from 'bingox'
@@ -49,7 +52,7 @@ Click twice to see **2 × 2 = 4**. Run `npm run build` to check types and create
 ### Add the runtime to an existing project
 
 ```sh
-npm install bingox@1.7.0
+npm install bingox@1.8.0
 ```
 
 Use [explicit signals and effects](docs/getting-started.md#install-the-runtime) in plain JavaScript or TypeScript. The [starter](https://www.npmjs.com/package/create-bingox) supplies the Vite plugin for JSX and reactive `let` declarations.
@@ -78,14 +81,16 @@ The runtime and starter include four optional modules. The [order editor](docs/i
 
 ## Upgrade an existing starter
 
-Save a complete copy of your app, including `vendor/` and the lockfile, and back up important drafts. Stop the dev server. From the starter project directory, run these two read-only checks.
+Save a complete copy of your app, including `vendor/` and the lockfile, and back up important drafts. Stop the dev server. For an unmodified 1.0.0, 1.1.0, 1.2.0, 1.3.0 or 1.7.0 starter, run these two read-only checks from the app directory.
 
 ```sh
-npx create-bingox@1.7.0 doctor
-npx create-bingox@1.7.0 upgrade --dry-run
+npx create-bingox@1.8.0 doctor
+npx create-bingox@1.8.0 upgrade --dry-run
 ```
 
-For 1.7.0, use the published starter package for every step. When upgrading from 1.3.0 or an earlier release, review workspaces and dependency ranges manually before making changes. Read the [starter upgrade guide](docs/starter-upgrade.md) before using `upgrade --apply`. The [migration guide](docs/migration.md) covers runtime-only apps, manual upgrades for customized or preview starters, input validation changes and rollback.
+Review the plan and the [starter upgrade guide](docs/starter-upgrade.md) before running `npx create-bingox@1.8.0 upgrade --apply`. Repeat `doctor`, reinstall dependencies in the original npm install mode and test your app. The [upgrade checks](docs/migration.md#what-the-upgrade-test-covers) cover both 1.7.0 starter templates with linked and copied dependencies.
+
+For 1.4.0 through 1.6.0 starters, workspaces, locally edited vendor packages or unknown prereleases, follow the [manual migration steps](docs/migration.md#manual-replacement). The [migration guide](docs/migration.md) also covers runtime-only apps and rollback.
 
 Since 1.1, simple destructured props follow parent updates. Use `const initial = props.title` during setup to keep a snapshot, or set `reactiveProps: false` in the Vite plugin to preserve 1.0 behavior across the app. Form bindings update the model before JSX event handlers on the same control run.
 
@@ -102,7 +107,7 @@ See the [changelog](CHANGELOG.md), [API reference](docs/api.md) and [production 
 | Plain TypeScript | Use `signal(0)`, `computed(() => count.value * 2)` and explicit `.value` reads. |
 | Form controls | Use `bind:value` for immediate input, `bind:checked` for checkboxes and [extended bindings](docs/forms.md) for multiple selection and composition. |
 | Dense forms | New starters include [automatic offscreen layout](docs/form-grid.md#automatic-layout-for-large-forms) for large plain forms. Import `bingox/dense.css` in existing apps. |
-| Routing | Use [nested layouts](docs/router.md#nested-layouts) with relative child routes. Await navigation when a guard can return a promise. |
+| Routing | Use [nested layouts](docs/router.md#nested-layouts) with relative child routes. Await navigation when a guard or loader can return a promise. |
 | Lists | Reassign the array and supply a unique key with `<For each={items} by={item => item.id}>`. |
 | Host frameworks | [Embed a compiled component](docs/embedding.md) in HTML, React or Vue and update its props in place. |
 | Transactions | Group synchronous writes with [`transaction`](docs/api.md#choosing-an-entry) from `bingox/transaction` and commit once. |
@@ -115,10 +120,10 @@ Read the [component and API guide](docs/guide.md), [compiler diagnostics and com
 
 ## Run the playground
 
-Check out the release tag to run the 1.7.0 playground. The workspace uses pnpm for installation and npm for scripts.
+Check out the release tag to run the 1.8.0 playground. The workspace uses pnpm for installation and npm for scripts.
 
 ```sh
-git clone --branch v1.7.0 https://github.com/ClarkPgOne/bingox.git
+git clone --branch v1.8.0 https://github.com/ClarkPgOne/bingox.git
 cd bingox
 npx pnpm@11.25.0 install --frozen-lockfile
 npm run dev
@@ -198,6 +203,7 @@ Run the following scripts from the repository root. Build the [documentation sit
 | `npm run test:debug` | Check the counter and deep cart traces in the browser. |
 | `npm run build:devtools` | Build the unpacked Chromium extension into `tools/devtools/dist`. |
 | `npm run test:grid` | Check the 1,000-field example and reactive validation in the production build. |
+| `npm run bench:forms` | [Measure form updates](docs/forms.md#measure-form-updates) with 50 or 1,000 controls, including repeated edits and validation work. |
 | `npm run bench:form-grid` | Compare the default and opt-in grid layouts for native JavaScript and BingoX. |
 | `npm run test:touch` | Run [touch emulation](docs/mobile.md) in Chromium and WebKit across portrait, landscape and compact viewports. |
 | `npm run bench:form-frames` | Measure and verify six rounds of 1,000-field form updates in Firefox and WebKit. |

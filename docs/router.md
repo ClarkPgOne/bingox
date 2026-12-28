@@ -21,7 +21,7 @@ await router.prefetch('/reports')
 
 The preload hook is explicit and side-effect aware. It does not run the route data loader or mount a component. Existing `bingox.lazy` route components continue to control dynamic module loading during navigation. Automatic intent prefetch is disabled by default so applications can choose their own network policy.
 
-### Cancel a preload in 1.8 development
+### Cancel a preload
 
 You can pass either method directly to `urls.map(router.preload)` or `urls.map(router.prefetch)`. To cancel the batch with a signal, use `urls.map(url => router.preload(url, signal))`. Cancelling a caller resolves its promise to `false`. Other callers still waiting for the same URL share the work. Cancelling the last caller or disposing the router aborts the signal supplied to the hooks. A dynamic import can still finish, but its late completion cannot mark a retry as loaded.
 
@@ -48,7 +48,7 @@ const router = createRouter(routes, {
 
 BingoX saves window coordinates and a focused control's `id` or `name` on the history entry when leaving a page. Back and Forward restore those values after the new route has mounted. Text controls also restore their selection when the browser exposes a writable selection range. A control without an `id` or `name` is not restored. Set `restoreState: true` to enable both options, or enable only one of `scroll` and `focus`. The state is best effort and is kept in the host history entry, and the router never copies field values.
 
-In 1.8 development the router captures state just before an accepted programmatic push. It includes changes made while guards or loaders ran. Rejected navigations, same-URL refreshes and replacements skip capture. Restoration waits for the destination view and skips obsolete traversals. Use a stable unique ID or a unique name. Selection direction is preserved where available. Password and file inputs are excluded, and a missing ID never falls back to a different control with the same name. Host state that cannot safely hold the snapshot is left untouched.
+In BingoX 1.8.0, the router captures state just before an accepted programmatic push. It includes changes made while guards or loaders ran. Rejected navigations, same-URL refreshes and replacements skip capture. Restoration waits for the destination view and skips obsolete traversals. Use a stable unique ID or a unique name. Selection direction is preserved where available. Password and file inputs are excluded, and a missing ID never falls back to a different control with the same name. Host state that cannot safely hold the snapshot is left untouched.
 
 ## History mode
 
@@ -273,7 +273,7 @@ Fresh entries avoid the loader. Stale entries render the last value while one ba
 Call `invalidate` after a mutation and `clear` when a deployment or tenant boundary changes. Cache keys must include every parameter that affects the result. The cache does not serialize data into SSR HTML. Pair it with a request-scoped server cache before sharing data between users.
 `maxEntries` bounds the process-local cache with least-recently-used eviction. The default is unlimited for compatibility. `onEvent` receives cache hits, stale reads, misses, refreshes, writes, errors, evictions and invalidations. Observer exceptions are isolated from route loading. Persistence and cross-process invalidation remain adapter responsibilities.
 
-### Shared cache reads in 1.8 development
+### Shared cache reads
 
 Pass `{ signal }` to `cache.get` or `cache.revalidate` to cancel one read. The read rejects with the signal's reason. A superseded router navigation resolves to `false`. The built-in cache gives the loader a shared signal and aborts it only when the last waiting reader cancels and no background refresh is needed. Readers that omit a signal keep the request alive. A failed forced refresh preserves the original fresh lifetime. Invalidation, eviction and clearing the cache cancel an obsolete background refresh as soon as no foreground readers remain. An active reader can still receive the result, but it cannot repopulate a removed entry.
 
@@ -308,7 +308,7 @@ The optional `beforeEach(to, from, signal)` guard runs on the initial route, pro
 
 Synchronous guards and loaders keep the boolean return value of `router.navigate`. TypeScript also accounts for conditional entries, mutable route builders and loader results with a callable `then` method. A callback-style thenable can defer navigation even when its `then` method returns no value. If you add loaders to `route(page)` or children to `layout(shell, children)` later, await navigation. Use an explicit `undefined` loader for a fixed synchronous definition. A router cache alone does not make a synchronous loader asynchronous without a cache policy. Asynchronous guards or loaders and cache reads (even fresh hits) return a promise of that boolean. Use `await router.navigate(url)` for either kind. TypeScript checks the whole inferred tree because guards can redirect. Prefer `satisfies RouteTree` over an explicit `RouteTree` annotation, which erases individual loader types and retains the legacy synchronous signature when no asynchronous guard or cache is supplied. Return a redirect instead of calling `navigate` from a guard.
 
-If a loader has multiple call signatures, navigation can use the context overload even when the no-argument overload returns immediately. In 1.8.0-rc.13, await navigation if either overload can suspend, even if a zero-argument call returns a synchronous default. Adding metadata in groups, for example `Object.assign(Object.assign(load, { key, area }), { priority })`, preserves the return type of a synchronous loader. Navigation remains conservative when a loader has more than two overloads. When inference cannot prove that a loader is synchronous, the result includes `Promise<boolean>`. To select a particular signature explicitly, wrap the loader with `context => load(context)`.
+If a loader has multiple call signatures, navigation can use the context overload even when the no-argument overload returns immediately. Await navigation if either overload can suspend, even if a zero-argument call returns a synchronous default. Adding metadata in groups, for example `Object.assign(Object.assign(load, { key, area }), { priority })`, preserves the return type of a synchronous loader. Navigation remains conservative when a loader has more than two overloads. When inference cannot prove that a loader is synchronous, the result includes `Promise<boolean>`. To select a particular signature explicitly, wrap the loader with `context => load(context)`.
 
 Pass the cache policy when constructing a route or layout. For example, use `route(page, load, { cache: { maxAge: 300 } })`. If a helper adds a policy later through a second reference, TypeScript cannot update the original variable's inferred type. Use a mutable `RouteDefinition` or `LayoutDefinition` and await navigation when configuring policies dynamically.
 

@@ -166,7 +166,7 @@ The example sends the product and estimate as two sections. Its [HTTP adapter](.
 
 ## Recover independent stream boundaries
 
-This feature requires the 1.8 development build on both sides. The 1.7 ordered stream API continues to yield the same HTML for ordinary sections. Add a named boundary only for a region that can activate independently. Render it directly inside a flow container such as `<main id="orders">`. Keep the document shell in the application adapter.
+Use BingoX 1.8.0 on both the server and the client. Ordinary ordered sections produce the same HTML as in 1.7. Add a named boundary only for a region that can activate independently. Render it directly inside a flow container such as `<main id="orders">`. Keep the document shell in the application adapter.
 
 ```tsx
 // Server entry compiled for SSR.
@@ -230,6 +230,7 @@ window.addEventListener('pagehide', (event) => {
 - If another mount takes over a complete host with the same ID, that region becomes pending again. Release the temporary mount before retrying. Field tracking resumes even if all regions had activated. It includes existing controls in registered hosts and subsequent edits, but cannot reconstruct a composition that occurred while tracking was idle. It stops again after the last successful retry or on disposal. After `finish()`, a pending host that is still detached or renamed when changes are processed is no longer retryable. A takeover never restarts marker discovery.
 - Call `finish()` after the last HTML chunk, including on a truncated response. It processes pending markers, stops looking for new markers and returns unresolved IDs in registration order. Calling it from a render error handler also processes the remaining sibling markers. Completed regions can still be retried, including those with an ongoing text composition. Call `dispose()` before replacing or permanently removing the container.
 - If an error handler calls `finish()` during activation, the nested call returns a provisional snapshot. If the handler replaces the busy host with another complete host of the same ID, activation gets one follow-up attempt after the original call unwinds. It can include a later sibling that is ready but has yet to run. Use the outer call's result or call `finish()` again after the outer call returns to get the updated list.
+- Avoid calling `finish()` from a cleanup callback. A cleanup that replaces a sibling host during finalization can invalidate a region already checked by the outer call. Wait for cleanup and the outer call to return before checking unresolved IDs again.
 - Use matching `keyed: true` options for editable lists. A failed claim retains server key markers for retry. This protects matching drafts and selection but does not roll back arbitrary DOM mutations or application side effects. The controller tracks ongoing text composition for committed and smart inputs without replaying events. Use an island for [interaction replay](#replay-interactions-while-loading).
 
 ## Reuse a region
@@ -249,7 +250,7 @@ export default function activate(host: Element) {
 
 `hydrate(view, host, options)` accepts a host element or selector and returns an idempotent disposer. Mount and hydration share container ownership. Disposing a root removes its listeners, subscriptions and content. A later root can take over the container.
 
-Use `onError` when the application needs structured telemetry for server or hydration failures. The callback receives `{ phase, kind, error, target, difference }`. Server rendering reports `phase: 'server'` with `kind: 'render'` or `kind: 'cleanup'`. Hydration reports `phase: 'hydrate'` with `kind: 'render'` for a thrown view and `kind: 'mismatch'` for each structural repair. A mismatch has no thrown `error`; inspect its `difference` or keep using `onMismatch` for repair-specific handling. Observer exceptions are ignored so the original rendering failure remains the thrown error.
+Use `onError` when the application needs structured telemetry for server or hydration failures. The callback receives `{ phase, kind, error, target, difference }`. Server rendering reports `phase: 'server'` with `kind: 'render'` or `kind: 'cleanup'`. Hydration reports `phase: 'hydrate'` with `kind: 'render'` for a thrown view and `kind: 'mismatch'` for each structural repair. A mismatch has no thrown `error`. Inspect its `difference` or keep using `onMismatch` for repair-specific handling. Observer exceptions are ignored so the original rendering failure remains the thrown error.
 
 ```ts
 const html = renderToString(() => <Page />, {
