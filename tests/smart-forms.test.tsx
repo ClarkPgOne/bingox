@@ -484,6 +484,84 @@ it.each([
   },
 )
 
+it.each(['form', 'window'])(
+  'keeps same-digit money edits valid on %s capture blur after a missing echo',
+  (where) => {
+    vi.useFakeTimers()
+    const host = document.body.appendChild(document.createElement('div'))
+    const cents = signal(1205)
+    const stop = mount(
+      () => (
+        <form>
+          <input name="price" bind:money={cents.value} debounce={80} />
+        </form>
+      ),
+      host,
+    )
+    try {
+      const field = host.querySelector('input')!
+      const form = field.form!
+      const submitted = vi.fn()
+      form.addEventListener('submit', (event) => {
+        event.preventDefault()
+        submitted(cents.value, new FormData(form).get('price'))
+      })
+      field.focus()
+      field.dispatchEvent(new CompositionEvent('compositionstart'))
+      field.value = '23.45'
+      field.dispatchEvent(new InputEvent('input', { isComposing: true }))
+      field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+      vi.advanceTimersByTime(80)
+      expect(cents.value).toBe(2345)
+      const outer = where === 'window' ? window : form
+      outer.addEventListener('input', () => field.blur(), { capture: true, once: true })
+      field.setRangeText('2', 0, 1)
+      field.dispatchEvent(
+        new InputEvent('input', { inputType: 'insertText', bubbles: true, data: '2' }),
+      )
+      vi.advanceTimersByTime(80)
+      form.requestSubmit()
+      expect(submitted.mock.calls).toEqual([[2345, '$23.45']])
+      expect(field.validity.customError).toBe(false)
+    } finally {
+      stop()
+    }
+  },
+)
+
+it.each([true, false])(
+  'accepts a money edit without beforeinput immediately after refocus (composition=%s)',
+  async (compose) => {
+    vi.useFakeTimers()
+    const host = document.body.appendChild(document.createElement('div'))
+    const first = { price: 2345 }
+    const second = { price: 3456 }
+    const row = signal(first)
+    const stop = mount(() => <input bind:money={row.value.price} debounce={80} />, host)
+    try {
+      const field = host.querySelector('input')!
+      field.focus()
+      if (compose) {
+        field.dispatchEvent(new CompositionEvent('compositionstart'))
+        field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+        vi.advanceTimersByTime(80)
+      }
+      field.blur()
+      row.value = second
+      field.focus()
+      expect(field.value).toBe('34.56')
+      field.setRangeText('56.78')
+      field.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: '56.78' }))
+      await nextTick()
+      expect([first.price, second.price, field.value]).toEqual([2345, 3456, '56.78'])
+      vi.advanceTimersByTime(80)
+      expect([first.price, second.price, field.value]).toEqual([2345, 5678, '56.78'])
+    } finally {
+      stop()
+    }
+  },
+)
+
 it('keeps formatted money valid when compositionend triggers blur before the input echo', () => {
   vi.useFakeTimers()
   const cents = signal(250)

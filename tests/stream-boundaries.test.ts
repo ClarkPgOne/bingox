@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createContext } from 'bingox/components'
 import { flushSync, mount, onCleanup, signal } from 'bingox'
 import { element as h, hydrateStream, type StreamHydration } from 'bingox/hydrate'
 import {
@@ -17,6 +18,41 @@ async function render(...sections: StreamSection[]) {
 }
 
 describe('ordered stream boundaries', () => {
+  it('isolates sibling context when a render error finishes the current delivery', async () => {
+    const root = document.createElement('main')
+    const account = createContext('guest')
+    let pending: string[] | undefined
+    let restored: string | undefined
+    const stream = hydrateStream(
+      root,
+      {
+        x() {
+          account.provide('private X')
+          throw Error('Waiting for X')
+        },
+        a: () => h('input', { value: account.use() }, []),
+      },
+      {
+        onError({ boundary, kind }) {
+          if (boundary !== 'x' || kind !== 'render') return
+          pending = stream.finish()
+          restored = account.use()
+        },
+      },
+    )
+    try {
+      root.innerHTML =
+        '<div data-bingox-boundary="x"></div><!--bx:ready-->' +
+        '<div data-bingox-boundary="a"><input></div><!--bx:ready-->'
+      await Promise.resolve()
+      expect(pending).toEqual(['x'])
+      expect(root.querySelector('input')!.value).toBe('guest')
+      expect(restored).toBe('private X')
+    } finally {
+      stream.dispose()
+    }
+  })
+
   it('leaves plain chunks intact and starts a named loader only on pull', async () => {
     const load = vi.fn(async () => '</div><!--bx:ready--><script>')
     const section = streamBoundary('orders.1', () =>
@@ -661,6 +697,99 @@ describe('progressive hydration', () => {
       },
     )
 
+    it.each(['before', 'during', 'fresh'])(
+      'isolates a live conditional field created after finish (%s retry)',
+      (move) => {
+        const root = document.createElement('main')
+        root.innerHTML =
+          '<div data-bingox-boundary="a"></div><!--bx:ready-->' +
+          '<div data-bingox-boundary="b"><section></section></div><!--bx:ready-->'
+        const place = root.querySelector('section')!
+        const visible = signal(false)
+        const a = signal('account A')
+        const b = signal('account B')
+        let waiting = true
+        let field: HTMLInputElement
+        const stream = hydrateStream(root, {
+          a: () => () => visible.value && h('input', { name: 'customer', [binding]: a }, []),
+          b() {
+            if (waiting) throw Error('Waiting for data')
+            if (move === 'during') place.append(field)
+            return h('section', null, [h('input', { name: 'customer', [binding]: b }, [])])
+          },
+        })
+        try {
+          expect(stream.finish()).toEqual(['b'])
+          visible.value = true
+          flushSync()
+          field = root.querySelector('input')!
+          field.value = 'private A'
+          field.dispatchEvent(new Event('input', { bubbles: true }))
+          expect(a.value).toBe('private A')
+          if (move === 'before') place.append(field)
+          if (move === 'fresh') {
+            const local = document.createElement('input')
+            local.name = 'customer'
+            local.value = 'draft B'
+            place.append(local)
+          }
+          waiting = false
+          expect(stream.retry('b')).toBe(true)
+          const current = place.querySelector('input')!
+          expect(current).not.toBe(field)
+          expect(b.value).toBe(move === 'fresh' ? 'draft B' : 'account B')
+          expect(current.value).toBe(b.value)
+          current.value = 'edited B'
+          current.dispatchEvent(new Event('input', { bubbles: true }))
+          expect([a.value, b.value]).toEqual(['private A', 'edited B'])
+          expect(stream.finish()).toEqual([])
+        } finally {
+          stream.dispose()
+        }
+        field.value = 'disposed'
+        field.dispatchEvent(new Event('input'))
+        expect(a.value).toBe('private A')
+      },
+    )
+
+    it('owns a repaired control before its ref retries another region after finish', () => {
+      const root = document.createElement('main')
+      root.innerHTML =
+        '<div data-bingox-boundary="a"></div><!--bx:ready-->' +
+        '<div data-bingox-boundary="b"></div><!--bx:ready-->'
+      const a = signal('account A')
+      const b = signal('account B')
+      let waiting = true
+      let active = false
+      function move(field: HTMLInputElement) {
+        root.lastElementChild!.append(field)
+        active = stream.retry('b')
+      }
+      const stream = hydrateStream(root, {
+        a() {
+          if (waiting) throw Error('Waiting for A')
+          return h('input', { [binding]: a, ref: () => move }, [])
+        },
+        b() {
+          if (waiting) throw Error('Waiting for B')
+          return h('input', { [binding]: b }, [])
+        },
+      })
+      try {
+        expect(stream.finish()).toEqual(['a', 'b'])
+        waiting = false
+        expect(stream.retry('a')).toBe(true)
+        expect(active).toBe(true)
+        expect(b.value).toBe('account B')
+        const current = root.querySelector('input')!
+        current.value = 'edited B'
+        current.dispatchEvent(new Event('input'))
+        expect([a.value, b.value]).toEqual(['account A', 'edited B'])
+      } finally {
+        stream.dispose()
+      }
+    })
+
     it('checks pending moves on retry without activating other pending regions early', async () => {
       const root = document.createElement('main')
       root.innerHTML =
@@ -1108,6 +1237,106 @@ describe('progressive hydration', () => {
     expect(stream.retry('b')).toBe(false)
     expect(view).not.toHaveBeenCalled()
     stream.dispose()
+  })
+
+  it('finishes the rest of a delivery and follows a later replacement from an error handler', async () => {
+    const root = document.createElement('main')
+    const model = signal('model')
+    const field = document.createElement('input')
+    field.value = 'draft'
+    const calls: string[] = []
+    let pending: string[] | undefined
+    const stream = hydrateStream(
+      root,
+      {
+        x() {
+          calls.push('x')
+          throw Error('Waiting for data')
+        },
+        a() {
+          calls.push('a')
+          const host = root.lastElementChild!
+          if (!host.contains(field)) {
+            const next = host.cloneNode() as Element
+            next.append(field)
+            host.replaceWith(next)
+          }
+          return h('input', { 'bind:value': model }, [])
+        },
+      },
+      {
+        onError({ boundary, kind }) {
+          if (boundary === 'x' && kind === 'render') pending = stream.finish()
+        },
+      },
+    )
+    try {
+      root.innerHTML =
+        '<div data-bingox-boundary="x"></div><!--bx:ready-->' +
+        '<div data-bingox-boundary="a"></div><!--bx:ready-->'
+      await Promise.resolve()
+      expect(pending).toEqual(['x'])
+      expect(stream.retry('a')).toBe(true)
+      expect(calls).toEqual(['x', 'a', 'a'])
+      expect(root.querySelector('input')).toBe(field)
+      expect(model.value).toBe('draft')
+      field.value = 'edited'
+      field.dispatchEvent(new Event('input'))
+      expect(model.value).toBe('edited')
+    } finally {
+      stream.dispose()
+    }
+  })
+
+  it('keeps composition tracking for a later sibling when an earlier error finishes a delivery', async () => {
+    const root = document.createElement('main')
+    const write = vi.fn()
+    const remove = vi.spyOn(Element.prototype, 'removeEventListener')
+    const removed = () => remove.mock.contexts.filter((target) => target === root)
+    let waiting = true
+    const stream = hydrateStream(
+      root,
+      {
+        x() {
+          if (waiting) throw Error('Waiting for X')
+          return null
+        },
+        a() {
+          if (waiting) throw Error('Waiting for A')
+          return h('input', { 'bind:committed': [() => 'model', write] }, [])
+        },
+      },
+      {
+        onError({ boundary, kind }) {
+          if (boundary === 'x' && kind === 'render') stream.finish()
+        },
+      },
+    )
+    try {
+      root.innerHTML =
+        '<div data-bingox-boundary="x"></div><!--bx:ready-->' +
+        '<div data-bingox-boundary="a"><input></div><!--bx:ready-->'
+      await Promise.resolve()
+      waiting = false
+      expect(stream.retry('x')).toBe(true)
+      expect(removed()).toHaveLength(0)
+      const field = root.querySelector('input')!
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      field.value = 'preedit'
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+      expect(stream.retry('a')).toBe(true)
+      expect(removed()).toHaveLength(4)
+      expect(root.querySelector('input')).toBe(field)
+      expect(field.value).toBe('preedit')
+      expect(write).not.toHaveBeenCalled()
+      field.value = 'confirmed'
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+      expect(write.mock.calls).toEqual([['confirmed']])
+      expect(stream.finish()).toEqual([])
+    } finally {
+      stream.dispose()
+      remove.mockRestore()
+    }
   })
 
   it('drains a same-ID replacement on the last marker', () => {

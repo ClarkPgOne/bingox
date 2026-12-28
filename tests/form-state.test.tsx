@@ -1841,3 +1841,66 @@ it.each(['hidden', 'wrapper', 'template', 'replacement'])(
     }
   },
 )
+
+it.each(['hidden', 'contents', 'replacement'])(
+  'tracks an outer fieldset after an anonymous form joins a closed shadow root (%s)',
+  async (kind) => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const host = document.body.appendChild(document.createElement('div'))
+    const tree = host.attachShadow({ mode: 'closed' })
+    const group = document.createElement('fieldset')
+    const button = document.createElement('button')
+    tree.append(group, button)
+    const form = document.createElement('form')
+    form.hidden = kind !== 'contents'
+    const field = document.createElement('input')
+    field.name = 'required'
+    field.required = true
+    if (kind === 'contents') {
+      form.style.display = 'contents'
+      field.hidden = true
+    }
+    form.append(field)
+    const { state } = basic()
+    const stop = createRoot((dispose) => {
+      state.ref(form)
+      effect(() => {
+        button.disabled = !state.valid
+      })
+      return dispose
+    })
+    try {
+      await nextTick()
+      if (kind === 'replacement') {
+        form.replaceChildren(field)
+        await nextTick()
+      }
+      expect(button.disabled).toBe(true)
+      group.append(form)
+      await nextTick()
+      expect(form.childNodes).toHaveLength(1)
+      expect(form.elements).toHaveLength(1)
+      group.disabled = true
+      await nextTick()
+      expect(field.willValidate).toBe(false)
+      expect(button.disabled).toBe(false)
+      group.disabled = false
+      await nextTick()
+      expect(button.disabled).toBe(true)
+      form.remove()
+      await nextTick()
+      expect(form.querySelectorAll('[aria-hidden=true]')).toHaveLength(1)
+    } finally {
+      stop()
+      host.remove()
+      vi.unstubAllGlobals()
+    }
+    expect(form.childNodes).toHaveLength(1)
+  },
+)

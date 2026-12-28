@@ -625,6 +625,67 @@ it.each(['committed', 'accessor', 'delayed'])(
   },
 )
 
+it.each(['committed', 'accessor', 'delayed'])(
+  'captures the owner of a focused implicit %s restart before input listeners can switch rows',
+  async (kind) => {
+    vi.useFakeTimers()
+    try {
+      for (const during of [false, true]) {
+        for (const name of ['replacement', 'previous draft']) {
+          const host = document.body.appendChild(document.createElement('div'))
+          const first = { name: 'old' }
+          const second = { name }
+          const row = signal(first)
+          const stop = mount(() => {
+            if (kind === 'committed') return <input bind:committed={row.value.name} />
+            if (kind === 'delayed') return <input bind:value={row.value.name} debounce={30} />
+            return formElement(
+              'input',
+              {
+                'bind:committed': [
+                  () => row.value.name,
+                  (value) => (row.value.name = String(value)),
+                ],
+              },
+              [],
+            )
+          }, host)
+          try {
+            const field = host.querySelector('input')!
+            field.focus()
+            field.dispatchEvent(new CompositionEvent('compositionstart'))
+            field.value = 'previous draft'
+            field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+            if (during)
+              host.addEventListener('input', () => (row.value = second), {
+                capture: true,
+                once: true,
+              })
+            else row.value = second
+            field.value = 'new'
+            field.dispatchEvent(new InputEvent('input', { isComposing: true }))
+            field.dispatchEvent(new InputEvent('input'))
+            await nextTick()
+            const expected = during ? name : 'new'
+            expect(field.value).toBe(expected)
+            if (kind === 'delayed') expect(second.name).toBe(name)
+            vi.advanceTimersByTime(30)
+            expect([first.name, second.name]).toEqual([
+              kind === 'delayed' ? 'old' : 'previous draft',
+              expected,
+            ])
+          } finally {
+            stop()
+            host.remove()
+          }
+        }
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  },
+)
+
 it('checks the displayed owner even if an edit without beforeinput leaves the same text', () => {
   const host = document.body.appendChild(document.createElement('div'))
   const first = { name: 'old' }

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createRoot, effect, flushSync, mount, nextTick, signal } from 'bingox'
+import { computed, createRoot, effect, flushSync, mount, nextTick, onCleanup, signal } from 'bingox'
+import { inject, provide } from 'bingox/components'
 import { createForm } from 'bingox/forms'
 import { Remember, remember, useDraft, type DraftController } from 'bingox/memory'
 
@@ -274,10 +275,16 @@ for (const storage of ['memory', 'session', 'local'] as const) {
       }
     },
   )
-  it.each([false, true])(
-    'ignores a released ' + storage + ' reader when discarding a remembered switch (scheduled: %s)',
-    (scheduled) => {
-      const id = 'discard-return-' + scheduled
+  it.each(
+    ['declared', 'auto', 'signal', 'adapter'].flatMap((source) =>
+      [false, true].map((scheduled) => ({ source, scheduled })),
+    ),
+  )(
+    'ignores a released ' +
+      storage +
+      ' $source reader when discarding a remembered switch (scheduled: $scheduled)',
+    ({ source, scheduled }) => {
+      const id = 'discard-return-' + source + scheduled
       const start = () => {
         const requested = signal(false)
         let readZip = () => ''
@@ -286,7 +293,43 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         let show!: (visible: boolean) => void
         let draft!: DraftController
         let form!: ReturnType<typeof createForm<{ ship: boolean; zip: string; note: string }>>
-        function Extra() {
+        const observed: string[] = []
+        const assignments: string[] = []
+        function Automatic() {
+          let postal = ''
+          const trimmed = computed(() => postal.trim())
+          readZip = () => trimmed.value
+          writeZip = (value) => {
+            postal = value
+          }
+          effect(() => observed.push(trimmed.value))
+          return <input name="zip" bind:value={postal} />
+        }
+        function Manual() {
+          const raw = signal('')
+          const reader = remember.cell(
+            source === 'signal'
+              ? raw
+              : {
+                  get value() {
+                    return raw.value
+                  },
+                  set value(value) {
+                    assignments.push(value)
+                    raw.value = value
+                  },
+                },
+            'address',
+          )
+          const postal = source === 'signal' ? raw : reader
+          readZip = () => postal.value.trim()
+          writeZip = (value) => {
+            postal.value = value
+          }
+          effect(() => observed.push(postal.value.trim()))
+          return <input name="zip" bind:value={postal.value} />
+        }
+        function Declared() {
           let postal = remember('', { key: 'address' })
           readZip = () => postal.trim()
           writeZip = (value) => {
@@ -294,6 +337,7 @@ for (const storage of ['memory', 'session', 'local'] as const) {
           }
           return <input name="zip" bind:value={postal} />
         }
+        const Extra = source === 'declared' ? Declared : source === 'auto' ? Automatic : Manual
         function Editor() {
           let ship = remember(true, { key: 'shipping' })
           remember.cell(note, 'note')
@@ -317,7 +361,7 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         }
         const stop = mount(
           () => (
-            <Remember id={id} storage={storage}>
+            <Remember id={id} storage={storage} include={['postal']}>
               <Editor />
             </Remember>
           ),
@@ -327,6 +371,8 @@ for (const storage of ['memory', 'session', 'local'] as const) {
           form,
           draft,
           requested,
+          observed,
+          assignments,
           show,
           note,
           edit: (value: string) => writeZip(value),
@@ -345,6 +391,7 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         // The parent still holds the last child reader while the next one mounts.
         current.show(true)
         current.show(false)
+        current.observed.length = current.assignments.length = 0
         if (scheduled) current.requested.value = true
         else current.draft.discard()
         flushSync()
@@ -356,6 +403,8 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         expect(document.querySelector('input')!.value).toBe(' unaccepted ')
         expect(current.form.dirty).toBe(true)
         expect(current.form.edited).toEqual(['zip'])
+        if (source !== 'declared') expect(current.observed).toEqual(['unaccepted'])
+        if (source === 'adapter') expect(current.assignments).toEqual([' unaccepted '])
         current.form.reset()
         expect(current.form.snapshot()).toEqual({ ship: true, note: 'unaccepted', zip: '' })
         expect(current.form.dirty).toBe(false)
@@ -369,6 +418,108 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         expect(reopened.form.dirty).toBe(false)
       } finally {
         reopened.stop()
+      }
+    },
+  )
+
+  it.each([false, true])(
+    'uses the incoming ' + storage + ' key for implicit defaults (scheduled: %s)',
+    (scheduled) => {
+      for (const [home, initial] of [
+        ['', ''],
+        ['Office', ''],
+        ['Office', 'Home'],
+      ]) {
+        const id = 'destinations-' + scheduled + home + initial
+        const start = () => {
+          const request = signal(false)
+          let show!: (value: boolean) => void
+          let select!: (value: boolean) => void
+          let read = () => ''
+          let write: (value: string) => void = () => {}
+          let draft!: DraftController
+          let form!: ReturnType<
+            typeof createForm<{ visible: boolean; office: boolean; label: string }>
+          >
+          function Label(props: { office: boolean }) {
+            let label = remember(props.office ? 'Office' : initial, {
+              key: props.office ? 'office' : 'home',
+            })
+            read = () => label
+            write = (value) => {
+              label = value
+            }
+            return <input name="label" bind:value={label} />
+          }
+          function Editor() {
+            let visible = remember(true)
+            let office = remember(false)
+            show = (value) => {
+              visible = value
+              flushSync()
+            }
+            select = (value) => {
+              office = value
+            }
+            form = createForm(
+              () => ({ visible, office, label: visible ? read() : '' }),
+              (saved) => {
+                if (visible) write(saved.label)
+                office = saved.office
+                visible = saved.visible
+              },
+            )
+            draft = useDraft(form)
+            effect(() => {
+              if (request.value) draft.discard()
+            })
+            return <form ref={form.ref}>{visible ? <Label office={office} /> : null}</form>
+          }
+          const stop = mount(
+            () => (
+              <Remember id={id} storage={storage}>
+                <Editor />
+              </Remember>
+            ),
+            document.body,
+          )
+          return { stop, draft, form, request, show, select, edit: (value: string) => write(value) }
+        }
+        const seed = start()
+        seed.edit(home)
+        seed.show(false)
+        seed.select(true)
+        seed.show(true)
+        expect(seed.form.snapshot().label).toBe('Office')
+        seed.edit('')
+        seed.show(false)
+        seed.stop()
+        const current = start()
+        try {
+          current.show(true)
+          current.show(false)
+          if (scheduled) current.request.value = true
+          else current.draft.discard()
+          flushSync()
+          expect(current.form.snapshot()).toEqual({ visible: true, office: false, label: home })
+          expect(current.form.edited).toEqual(home ? ['label'] : [])
+          expect(current.form.dirty).toBe(!!home)
+          current.form.reset()
+          expect(document.querySelector('input')!.value).toBe(initial)
+          expect(current.form.dirty).toBe(false)
+        } finally {
+          current.stop()
+        }
+        const reopened = start()
+        try {
+          expect(reopened.form.snapshot().label).toBe(initial)
+          reopened.show(false)
+          reopened.select(true)
+          reopened.show(true)
+          expect(reopened.form.snapshot().label).toBe('')
+        } finally {
+          reopened.stop()
+        }
       }
     },
   )
@@ -1119,12 +1270,57 @@ it.each(['capture', 'acknowledgement'] as const)(
 
 for (const storage of ['local', 'session'] as const) {
   const disk = storage === 'local' ? localStorage : sessionStorage
-  it.each(['implicit', 'explicit', 'acknowledged'])(
-    'keeps a newer sibling edit while clearing ' + storage + ' drafts (%s baseline)',
-    (mode) => {
+  it.each(['removed', 'blocked', 'replaced'])(
+    'checks the new ' + storage + ' owner after deferred removal (%s)',
+    (outcome) => {
+      const editor = shippingEditor(storage, 'reopen-' + outcome)
+      try {
+        const key = disk.key(0)!
+        const old = disk.getItem(key)!
+        editor.duringReset(() => {
+          flushSync()
+          editor.show(true)
+        })
+        if (outcome === 'blocked')
+          vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(() => {
+            throw Error('denied')
+          })
+        editor.draft.discard()
+        expect(editor.snapshot().address).toBe('')
+        expect(disk.getItem(key)).toBe(outcome === 'blocked' ? old : null)
+        const accept = editor.draft.beginSave()
+        editor.edit('newer')
+        // Even identical bytes are a peer update after a successful removal.
+        if (outcome === 'replaced') disk.setItem(key, old)
+        expect(accept()).toBe(true)
+        flushSync()
+        const expected = outcome === 'replaced' ? 'unsaved' : 'newer'
+        expect(JSON.parse(disk.getItem(key)!).data).toBe(JSON.stringify(expected))
+        editor.show(false)
+        editor.show(true)
+        expect(editor.snapshot().address).toBe(expected)
+      } finally {
+        editor.stop()
+      }
+    },
+  )
+
+  it.each(
+    ['implicit', 'explicit', 'acknowledged'].flatMap((mode) =>
+      [false, true].map((child) => ({ mode, child })),
+    ),
+  )(
+    'keeps a newer sibling edit while clearing ' +
+      storage +
+      ' drafts (child: $child, $mode baseline)',
+    ({ mode, child }) => {
       const start = () => {
         const subject = signal('base')
         const body = signal('base')
+        function Zip() {
+          let zip = remember('', { key: 'zip' })
+          return <input name="zip" bind:value={zip} />
+        }
         let draft!: DraftController
         let form!: ReturnType<typeof createForm<{ subject: string; body: string }>>
         function Editor() {
@@ -1142,6 +1338,7 @@ for (const storage of ['local', 'session'] as const) {
           return (
             <form ref={form.ref}>
               <input name="body" bind:value={body.value} />
+              {child && subject.value === 'first' ? <Zip /> : null}
             </form>
           )
         }
@@ -1161,23 +1358,35 @@ for (const storage of ['local', 'session'] as const) {
         current.subject.value = 'first'
         current.body.value = 'second'
         flushSync()
+        const edit = (name: string, value: string) => {
+          const input = document.querySelector<HTMLInputElement>('[name=' + name + ']')!
+          input.value = value
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+          flushSync()
+        }
+        if (child) edit('zip', 'pending')
         const remove = Storage.prototype.removeItem
         let during: string | undefined
-        const spy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(function (
+        const spy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (
           this: Storage,
           key,
         ) {
           remove.call(this, key)
-          current.body.value = 'newer'
-          flushSync()
-          during = document.querySelector('input')!.value
+          if (JSON.parse(key.slice(7))[2] === (child ? 'zip' : 'subject')) {
+            if (child) edit('body', 'newer')
+            else {
+              current.body.value = 'newer'
+              flushSync()
+            }
+            during = document.querySelector('input')!.value
+          }
         })
         current.draft.discard()
         expect(during).toBe('newer')
         expect(current.form.snapshot()).toEqual({ subject: 'base', body: 'newer' })
         expect(current.form.edited).toEqual(['body'])
         expect(document.querySelector('input')!.value).toBe('newer')
-        expect(spy).toHaveBeenCalledTimes(1)
+        expect(spy).toHaveBeenCalledTimes(child ? 2 : 1)
         expect(disk.length).toBe(1)
         expect(JSON.parse(disk.getItem(disk.key(0)!)!).data).toBe('"newer"')
       } finally {
@@ -1667,3 +1876,45 @@ it.each(['unmount', 'supersede'])(
     }
   },
 )
+
+it('keeps computed context, identity and cleanup isolated during implicit discard', () => {
+  const token = Symbol()
+  const live = new Set<symbol>()
+  let draft!: DraftController
+  let form!: ReturnType<typeof createForm<{ name: string; stable: boolean }>>
+  function Editor() {
+    provide(token, 'local')
+    const field = remember.cell(signal('name'), 'name')
+    const name = computed(() => {
+      const id = Symbol()
+      live.add(id)
+      onCleanup(() => live.delete(id))
+      return { label: inject(token, 'fallback') + field.value }
+    })
+    form = createForm(
+      () => ({ name: name.value.label, stable: name.value === name.value }),
+      () => {},
+    )
+    draft = useDraft(form)
+    return <form ref={form.ref} />
+  }
+  const stop = mount(
+    () => (
+      <Remember id="computed-discard">
+        <Editor />
+      </Remember>
+    ),
+    document.body,
+  )
+  try {
+    expect(form.snapshot()).toEqual({ name: 'localname', stable: true })
+    const original = [...live]
+    expect(original).toHaveLength(1)
+    draft.discard()
+    expect(form.edited).toEqual([])
+    expect([...live]).toEqual(original)
+  } finally {
+    stop()
+  }
+  expect(live.size).toBe(0)
+})

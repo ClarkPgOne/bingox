@@ -117,16 +117,18 @@ const client = compile(
       stream.dispose()
     }
   }
-  state.replaceTwice = () => {
+  state.replaceTwice = async (fromError) => {
     const root = document.querySelector('main')
     root.replaceChildren()
     const model = signal('start')
     let calls = 0
     let field
+    let pending
     const stream = hydrateStream(root, {
+      ...(fromError ? { x() { throw Error('Waiting for data') } } : {}),
       a() {
         if (++calls <= 2) {
-          const host = root.firstElementChild
+          const host = root.lastElementChild
           const replacement = host.cloneNode()
           field = document.createElement('input')
           field.value = 'draft ' + calls
@@ -136,10 +138,16 @@ const client = compile(
         }
         return <input bind:value={model.value} />
       },
+    }, {
+      onError({ boundary, kind }) {
+        if (boundary === 'x' && kind === 'render') pending = stream.finish()
+      },
     })
     try {
-      root.innerHTML = '<div data-bingox-boundary="a"></div><!--bx:ready-->'
-      const pending = stream.finish()
+      root.innerHTML = (fromError ? '<div data-bingox-boundary="x"></div><!--bx:ready-->' : '') +
+        '<div data-bingox-boundary="a"></div><!--bx:ready-->'
+      if (fromError) await Promise.resolve()
+      else pending = stream.finish()
       const before = model.value
       field.value = 'edited'
       field.dispatchEvent(new Event('input', { bubbles: true }))
@@ -147,6 +155,45 @@ const client = compile(
     } finally {
       stream.dispose()
     }
+  }
+  state.lateField = (committed) => {
+    const root = document.querySelector('main')
+    root.innerHTML = '<div data-bingox-boundary="a"><section></section></div><!--bx:ready-->' +
+      '<div data-bingox-boundary="b"><section></section></div><!--bx:ready-->'
+    const place = root.lastElementChild.firstElementChild
+    const show = signal(false)
+    const a = signal('account A')
+    const b = signal('account B')
+    const editor = (model) => committed
+      ? <input name="record" bind:committed={model.value} />
+      : <input name="record" bind:value={model.value} />
+    let waiting = true
+    let field
+    const stream = hydrateStream(root, {
+      a: () => <section>{show.value && editor(a)}</section>,
+      b() {
+        if (waiting) throw Error('Waiting for data')
+        place.append(field)
+        return <section>{editor(b)}</section>
+      },
+    })
+    const pending = stream.finish()
+    show.value = true
+    flushSync()
+    field = root.querySelector('input')
+    field.select()
+    state.claimLateField = () => {
+      waiting = false
+      const active = stream.retry('b')
+      const current = place.querySelector('input')
+      current.select()
+      return [active, stream.finish(), current === field, a.value, b.value, current.value]
+    }
+    state.closeLateField = () => {
+      stream.dispose()
+      return [a.value, b.value]
+    }
+    return pending
   }
   state.retryMove = (committed) => {
     const root = document.querySelector('main')
@@ -379,13 +426,15 @@ export async function checkStreamBoundaries(browser) {
           : [['a'], true, true, true, 'draft', 'edited'],
       )
     }
-    assert.deepEqual(await page.evaluate(() => window.state.replaceTwice()), [
-      [],
-      3,
-      true,
-      'draft 2',
-      'edited',
-    ])
+    for (const fromError of [false, true]) {
+      assert.deepEqual(await page.evaluate((flag) => window.state.replaceTwice(flag), fromError), [
+        fromError ? ['x'] : [],
+        3,
+        true,
+        'draft 2',
+        'edited',
+      ])
+    }
     // Rename between the conditional render and its mutation delivery.
     const [markup] = await Array.fromAsync(
       renderToStream([streamBoundary('a', () => element('section', null, []))]),
@@ -398,6 +447,23 @@ export async function checkStreamBoundaries(browser) {
       assert.deepEqual(values, [['a'], 'account A', 'account B', 'account B', false])
     }
     for (const committed of [false, true]) {
+      assert.deepEqual(await page.evaluate((flag) => window.state.lateField(flag), committed), [
+        'b',
+      ])
+      await page.keyboard.type('private A')
+      assert.deepEqual(await page.evaluate(() => window.state.claimLateField()), [
+        true,
+        [],
+        false,
+        'private A',
+        'account B',
+        'account B',
+      ])
+      await page.keyboard.type('edited B')
+      assert.deepEqual(await page.evaluate(() => window.state.closeLateField()), [
+        'private A',
+        'edited B',
+      ])
       assert.deepEqual(await page.evaluate((flag) => window.state.renameInRetry(flag), committed), [
         false,
         ['a'],

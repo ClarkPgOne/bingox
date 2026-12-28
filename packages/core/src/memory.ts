@@ -8,6 +8,7 @@ import {
   type Child,
   type Signal,
 } from './index.js'
+import { Reaction, draftValue, withDefaults } from './mount-context.js'
 import { provide } from './components.js'
 
 type Lifetime = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`
@@ -30,6 +31,7 @@ interface DraftField {
   store(data: string, now: string | undefined): (() => void) | undefined
   accept(data: string): void
   discard(): void
+  project(values: Map<Signal<unknown>, unknown>): void
 }
 
 interface PendingSave {
@@ -47,11 +49,10 @@ function receipt(save: PendingSave) {
 interface DraftScope {
   fields: Set<DraftField>
   pending?: PendingSave
-  reader?: { defaults: boolean }
   discarding?: {
     fields: Set<DraftField>
     mounted: boolean
-    clears: Map<DraftField, () => void>
+    clears: Map<string, { observed: string; run(): void; removed?(): void }>
   }
 }
 
@@ -131,6 +132,7 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
   // event may be queued behind an older network response, so re-read the
   // slot before clearing it or writing on behalf of that response.
   let observed: string | null | undefined
+  let awaitingRemoval = false
   // Seeing a peer's bytes underneath a tab-local draft does not authorize
   // an acknowledgement or discard to overwrite those bytes.
   let unverified = false
@@ -146,6 +148,18 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
       let fallback = memory.get(key)
       const stored = read()
       observed = stored
+      // An earlier owner may have left during form.reset(). Its disk removal
+      // waits for the other fields, but the replacement must not load its draft.
+      const removal = settings.scope?.discarding?.clears.get(key)
+      if (stored != null && removal?.observed === stored) {
+        // A successful removal belongs to this tab. Follow it unless this
+        // owner has already written again inside the storage callback.
+        awaitingRemoval = true
+        removal.removed = () => {
+          if (awaitingRemoval) observed = null
+        }
+        return
+      }
       const now = Date.now()
       const expired = (item: Snapshot) =>
         (item.expires && item.expires <= now) ||
@@ -193,6 +207,8 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
     unverified = stored !== null
   }
   function save(data: string, conditional = false) {
+    awaitingRemoval = false
+    settings.scope?.discarding?.clears.delete(key)
     let unavailable = false
     if (conditional && target) {
       // A failed comparison is not evidence of a competing write. Retry
@@ -230,14 +246,25 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
   }
   // A storage failure must not revive a discarded draft in this tab.
   // Shadow only the old item. A different value from another tab wins.
-  function clear() {
+  function clear(defer = false) {
+    awaitingRemoval = false
+    const clears = settings.scope?.discarding?.clears
+    const removal = clears?.get(key)
+    clears?.delete(key)
     memory.delete(key)
     if (observed == null || unverified) return
+    if (clears && defer) {
+      // Retire the slot now. A replacement write or a later edit cancels
+      // this removal, even if it happens to serialize to the same bytes.
+      clears.set(key, { observed, run: () => update(() => clear()) })
+      return
+    }
     if (target) {
       try {
         if (target.getItem(key) !== observed) return
         target.removeItem(key)
         observed = null
+        removal?.removed?.()
         return
       } catch {
         // Keep the tombstone while access is blocked.
@@ -269,7 +296,7 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
   return {
     load,
     save: (data: string, conditional?: boolean) => update(() => save(data, conditional)),
-    clear: () => update(clear),
+    clear: (defer = false) => update(() => clear(defer)),
   }
 }
 
@@ -311,19 +338,21 @@ function serialize(value: unknown) {
   }
 }
 
-// A parent can keep a conditional child's reader longer than the child.
-// During implicit baseline inference that reader can only supply its original
-// default. Ordinary reads and the stored draft keep the last live value.
+// Read through the incoming owner after conditional branches have run. A
+// nested flush is a no-op when discard itself was called from an effect.
+class Rebase extends Reaction {
+  constructor(private apply: () => void) {
+    super(false)
+  }
+  protected execute() {
+    untrack(this.apply)
+  }
+}
+
 class DraftReader<T> implements Signal<T> {
-  released?: string
-  constructor(
-    private cell: Signal<T>,
-    private reader: { defaults: boolean },
-  ) {}
-  get value(): T {
-    return this.released !== undefined && this.reader.defaults
-      ? JSON.parse(this.released, snapshotValue)
-      : this.cell.value
+  constructor(private cell: Signal<T>) {}
+  get value() {
+    return draftValue(this.cell)
   }
   set value(value: T) {
     this.cell.value = value
@@ -354,8 +383,6 @@ function restore<T>(
   let revision = 0
   // Keep the original application value separate from a restored draft.
   let baseline = scope && saved !== undefined ? untrack(() => serialize(initial)) : last
-  const reader =
-    scope && !automatic ? new DraftReader(cell, (scope.reader ??= { defaults: false })) : undefined
   let member: DraftField | undefined
   if (scope) {
     const field: DraftField = {
@@ -384,18 +411,13 @@ function restore<T>(
         const restore = scope.fields.has(field) && field.read() !== baseline
         // A getter may have unmounted this field and released its slot.
         if (!scope.discarding?.fields.delete(field)) return
-        const ticket = ++revision
+        revision++
         last = baseline
         if (restore) cell.value = JSON.parse(baseline, snapshotValue)
-        // Storage may synchronously edit another field. Restore all live
-        // fields before the first removal, regardless of the form baseline.
-        const clears = scope.discarding.clears
-        if (!scope.fields.has(field)) slot.clear()
-        else
-          clears.set(field, () => {
-            clears.delete(field)
-            if (ticket === revision) slot.clear()
-          })
+        slot.clear(true)
+      },
+      project(values) {
+        if (baseline !== undefined) values.set(cell, JSON.parse(baseline, snapshotValue))
       },
     }
     if (scope.discarding) scope.discarding.mounted = true
@@ -403,14 +425,12 @@ function restore<T>(
     member = field
     onCleanup(() => {
       scope.fields.delete(field)
-      if (reader) reader.released = baseline
       // A new instance with the same key has its own baseline. Reject the
       // entire save before it can advance only the form or surviving fields.
       scope.pending?.cancel?.(field)
       // Clear before releasing the slot. Reset can mount a replacement with
       // the same key before control returns to the draft controller.
       if (scope.discarding?.fields.has(field)) field.discard()
-      scope.discarding?.clears.get(field)?.()
     })
   }
   function persist() {
@@ -436,7 +456,7 @@ function restore<T>(
   // In-memory snapshots are only consumed after unmount. Keep serialization
   // out of the per-input path, especially when the array feeds an aggregate.
   if (settings.storage !== 'memory') effect(persist)
-  return reader ?? cell
+  return scope && !automatic ? new DraftReader(cell) : cell
 }
 
 /** The compiler replaces a component-level let initializer with a scoped cell. */
@@ -597,19 +617,19 @@ export function useDraft<T>(form?: {
           const reconcile = form && formRebases.get(form)?.()
           for (const field of reset.fields) field.discard()
           if (reconcile) {
-            const reader = scope.reader
-            if (reader) reader.defaults = true
-            try {
-              reconcile()
-            } finally {
-              if (reader) reader.defaults = false
-            }
+            new Rebase(() => {
+              if (!active) return
+              const values = new Map<Signal<unknown>, unknown>()
+              for (const field of scope.fields) field.project(values)
+              withDefaults(values, reconcile)
+            }).invalidate()
+            flushSync()
           }
           // Third-party adapters also need their baseline before storage callbacks.
           if (form && !formTickets.has(form) && !reset.mounted) form.markSaved(form.snapshot())
         } finally {
           try {
-            reset.clears.forEach((clear) => clear())
+            reset.clears.forEach((clear) => clear.run())
           } finally {
             scope.discarding = undefined
           }

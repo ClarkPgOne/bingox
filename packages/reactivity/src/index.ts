@@ -23,6 +23,53 @@ type InternalFrame = Frame & {
 }
 let context: InternalFrame | undefined
 
+// Only the implicit form baseline read sees this view. Nested observers keep
+// tracking live values. No temporary signal writes, revisions or notifications.
+let defaults:
+  ((cell: ReadonlySignal<unknown>, compute?: () => unknown, frame?: Frame) => unknown) | undefined
+
+/** @internal Read the incoming fields without replacing their drafts. */
+export function withDefaults(values: Map<Signal<unknown>, unknown>, read: () => void) {
+  const previous = defaults
+  const cache = new Map<ReadonlySignal<unknown>, unknown>()
+  const reading = Symbol()
+  const scope = new Scope()
+  defaults = (cell, compute, frame) => {
+    if (!compute)
+      return values.has(cell) ? values.get(cell) : cell instanceof Cell ? cell.peek() : cell.value
+    // Use a private cache and lifetime. An inferred baseline must retain
+    // computed identity and providers without mutating the live graph.
+    if (cache.has(cell)) {
+      const value = cache.get(cell)
+      if (value === reading) throw Error('BingoX: circular computed')
+      return value
+    }
+    cache.set(cell, reading)
+    try {
+      const value = scope.setup(() => {
+        context = frame
+        return compute()
+      })
+      cache.set(cell, value)
+      return value
+    } catch (error) {
+      cache.delete(cell)
+      throw error
+    }
+  }
+  try {
+    read()
+  } finally {
+    defaults = previous
+    scope.stop()
+  }
+}
+
+/** @internal Deep and user-supplied signals can have their own accessors. */
+export function draftValue<T>(cell: Signal<T>): T {
+  return defaults && !active ? (defaults(cell) as T) : cell.value
+}
+
 /** @internal Shared by the optional component and server entries. */
 export function scopeContext(frame?: Frame | null): Frame | undefined {
   if (frame !== undefined && owner) context = frame ?? undefined
@@ -202,7 +249,7 @@ export class Cell<T> extends Dependency implements Signal<T> {
   }
   get value() {
     this.track()
-    return this.data
+    return defaults && !active ? (defaults(this) as T) : this.data
   }
   set value(next: T) {
     this.write(next)
@@ -228,9 +275,9 @@ export function signal<T>(initial: T, field?: unknown): Signal<T> {
 export abstract class Reaction<Result = unknown> extends Scope {
   /** @internal */
   declare firstDep?: Dependency
-  declare private secondDep?: Dependency
+  declare private second?: Dependency
   declare private rest?: Dependency[]
-  declare private context?: Frame
+  declare protected context?: Frame
   declare protected parent: Scope | undefined
   // Bindings owned only by their scope need no permanent reference back to it.
   constructor(attached = true, retainParent = true) {
@@ -244,16 +291,16 @@ export abstract class Reaction<Result = unknown> extends Scope {
   /** @internal Record a dependency after the source has accepted this reader. */
   link(dep: Dependency) {
     if (!this.firstDep) this.firstDep = dep
-    else if (!this.secondDep) this.secondDep = dep
+    else if (!this.second) this.second = dep
     else (this.rest ??= []).push(dep)
   }
   protected unlink() {
     this.firstDep?.remove(this)
     this.firstDep = undefined
-    const second = this.secondDep
+    const second = this.second
     if (!second) return
     second.remove(this)
-    this.secondDep = undefined
+    this.second = undefined
     const deps = this.rest
     // Reuse short arrays and release oversized buffers after a large read.
     if (deps) {
@@ -261,7 +308,7 @@ export abstract class Reaction<Result = unknown> extends Scope {
       while (deps.length) deps.pop()!.remove(this)
     }
   }
-  private reset() {
+  #reset() {
     if (this.firstDep) this.unlink()
     this.clear()
   }
@@ -271,7 +318,7 @@ export abstract class Reaction<Result = unknown> extends Scope {
     cancel(this)
     this.parent?.delete(this, true)
     this.context = this.parent = undefined
-    this.reset()
+    this.#reset()
   }
   // Reruns keep any new dependencies on failure so a later write can recover.
   protected track() {
@@ -286,7 +333,7 @@ export abstract class Reaction<Result = unknown> extends Scope {
       active = previous
       context = frame
       owner = parent
-      if (this.stopped) this.reset()
+      if (this.stopped) this.#reset()
     }
   }
   // Only scheduled reruns report to a boundary. A synchronous computed read
@@ -294,7 +341,7 @@ export abstract class Reaction<Result = unknown> extends Scope {
   run(synchronousRead?: boolean) {
     if (this.stopped) return
     try {
-      this.reset()
+      this.#reset()
       // An onCleanup callback may have disposed this observer while it was resetting.
       if (!this.stopped) this.track()
     } catch (error) {
@@ -381,7 +428,9 @@ class Computed<T> extends Reaction implements ReadonlySignal<T> {
     }
   }
   get value() {
+    // Projected inputs bypass the live computed cache in both directions.
     if (this.stopped) return untrack(this.#read)
+    if (defaults && !active) return defaults(this, this.#read, this.context) as T
     if (this.#dirty === null) throw new Error('BingoX: circular computed')
     this.#dep.track()
     if (this.#dirty) this.run(true)

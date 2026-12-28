@@ -1,5 +1,12 @@
 # Changelog
 
+## BingoX 1.8.0-rc.9 (local release candidate)
+
+- Preserve same-digit currency edits when focus moves during input. Keep new edits with the active record after a binding changes.
+- Separate conditional draft defaults by field and record. Preserve restored edits and changes made while clearing a sibling.
+- Preserve control ownership across stream retries after the last chunk. Finish processing sibling markers before releasing composition tracking.
+- Refresh validity when a hidden form without an ID joins a shadow root inside a fieldset.
+
 ## BingoX 1.8.0-rc.8 (local release candidate)
 
 - Preserve a pending edit when a separator moves focus before cancellation. Keep committed edits with the original record when the target misses `beforeinput`. Preserve native and currency edits across focus changes.

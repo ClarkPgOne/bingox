@@ -21,7 +21,7 @@ function Editor() {
 }
 window.startEditor=()=>mount(Editor,'#app')
 window.startNative=(kind,row)=>mount(()=>{
-  if(kind==='money') return <input bind:money={row.value.name} debounce={40} />
+  if(kind==='money') return <form><input name="price" bind:money={row.value.name} debounce={40} /></form>
   if(kind==='number') return <input type="number" bind:number={row.value.name} debounce={40} />
   return <input bind:value={row.value.name} debounce={250} />
 },'#app')
@@ -60,6 +60,7 @@ export async function checkOwnership(browser) {
     await checkOuterCapture(page)
     await checkCanceledKey(page)
     await checkNativeFocus(page)
+    await checkMoneyEdits(page)
 
     for (const kind of ['committed', 'delayed'])
       for (const swap of ['none', 'before', 'listener', 'refocus']) {
@@ -263,6 +264,7 @@ export async function checkOwnership(browser) {
       'shadow',
       'external',
       'late-fieldset',
+      'late-hidden-fieldset',
       'late-shadow',
       'late-contents',
       'late-zero',
@@ -297,6 +299,10 @@ export async function checkOwnership(browser) {
         const input = root.querySelector('input'),
           form = root.querySelector('form'),
           button = root.querySelector('button')
+        if (kind === 'late-hidden-fieldset') {
+          form.remove()
+          form.hidden = true
+        }
         if (kind === 'late-boxless-hidden') {
           const cancel = document.createElement('button')
           cancel.type = 'button'
@@ -362,7 +368,9 @@ export async function checkOwnership(browser) {
         })
         const frame = () => new Promise((r) => requestAnimationFrame(r))
         if (late) {
-          const tree = host.attachShadow({ mode: hidden ? 'closed' : 'open' })
+          const tree = host.attachShadow({
+            mode: hidden || kind === 'late-hidden-fieldset' ? 'closed' : 'open',
+          })
           if (hidden) {
             const style = document.createElement('style')
             style.textContent = 'form > [aria-hidden], [hidden] {display:none!important}'
@@ -395,6 +403,7 @@ export async function checkOwnership(browser) {
               ? form
               : root,
           )
+          if (kind === 'late-hidden-fieldset') root.querySelector('fieldset').append(form)
           await frame()
         }
         await frame()
@@ -697,6 +706,79 @@ async function checkNativeFocus(page) {
           : [[true, '1206'], 1206, '1206', true],
       )
     }
+  }
+}
+
+// Set up a composition with no trailing echo, then use native editing. Only
+// the browser can exercise trusted selection replay over a formatted amount.
+async function checkMoneyEdits(page) {
+  for (const mode of ['form', 'window', 'outer-blur', 'command', 'plain-command']) {
+    const command = mode.endsWith('command')
+    await page.evaluate(
+      async ([mode, command]) => {
+        const first = { name: mode === 'plain-command' ? 2345 : 1205 }
+        const second = { name: 3456 }
+        const row = window.testApi.signal(first)
+        const stop = window.startNative('money', row)
+        const field = document.querySelector('#app input')
+        const form = field.form
+        const wait = () => new Promise((resolve) => setTimeout(resolve, 80))
+        field.focus()
+        if (mode !== 'plain-command') {
+          field.dispatchEvent(new CompositionEvent('compositionstart'))
+          field.value = '23.45'
+          field.dispatchEvent(new InputEvent('input', { isComposing: true }))
+          field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+          await wait()
+        }
+        const captured = []
+        const submitted = []
+        form.addEventListener('submit', (event) => {
+          event.preventDefault()
+          submitted.push([row.value.name, new FormData(form).get('price')])
+        })
+        const capture = mode === 'outer-blur' ? window : form
+        capture.addEventListener(
+          'input',
+          (event) => {
+            captured.push([event.isTrusted, event.inputType, field.value])
+            if (!command) field.blur()
+          },
+          { capture: true, once: true },
+        )
+        const block = (event) => event.stopPropagation()
+        if (command) {
+          field.blur()
+          row.value = second
+          field.focus()
+          field.select()
+          document.execCommand('insertText', false, '56.78')
+        } else {
+          field.setSelectionRange(0, 1)
+          const outer = mode === 'form' ? form : window
+          outer.addEventListener('beforeinput', block, { capture: true, once: true })
+        }
+        window.readMoney = async () => {
+          await wait()
+          form.requestSubmit()
+          const result = [captured, first.name, second.name, field.validity.valid, submitted]
+          window.removeEventListener('beforeinput', block, true)
+          stop()
+          delete window.readMoney
+          return result
+        }
+      },
+      [mode, command],
+    )
+    if (!command) await page.keyboard.press('2')
+    const result = await page.evaluate(() => window.readMoney())
+    assert.deepEqual(
+      result,
+      command
+        ? [[[true, 'insertText', '56.78']], 2345, 5678, true, [[5678, '56.78']]]
+        : [[[true, 'insertText', '23.45']], 2345, 3456, true, [[2345, '$23.45']]],
+      'Money submission after ' + mode,
+    )
   }
 }
 

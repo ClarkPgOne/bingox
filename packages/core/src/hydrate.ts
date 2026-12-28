@@ -18,6 +18,7 @@ import {
   type Signal,
 } from './index.js'
 import { releaseMount } from './mount-context.js'
+import { inject, provide } from './components.js'
 import { boundaryAttribute, boundaryEnd, checkBoundaryId } from './boundary.js'
 import { claimPreedits, observePreedits, preedit } from './preedit.js'
 import { formElement } from './forms.js'
@@ -65,6 +66,21 @@ type Claims = {
   acceptField?: (field: Element) => boolean
 }
 let collecting: Claims | undefined
+
+// A live branch can create new fields long after stream observation stops.
+// Keep just the region ID and its weak ownership table in the render scope.
+const streamFields = Symbol()
+type StreamFields = { id: string; owners: WeakMap<Element, string> }
+
+function streamField(tag: string) {
+  if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') return
+  const owner = inject<StreamFields>(streamFields)
+  if (!owner) return
+  // Register before binding. A ref can move this field and retry a sibling.
+  const field = document.createElement(tag)
+  owner.owners.set(field, owner.id)
+  return field
+}
 
 const fieldKeys = ['id', 'name', 'type'] as const
 type Identity = Record<(typeof fieldKeys)[number], string>
@@ -219,7 +235,9 @@ class Position {
       return node
     }
     this.report?.({ kind: 'element', parent: this.parent, actual: node, expected: name })
-    const fresh = svg ? document.createElementNS(ns, name) : document.createElement(name)
+    const fresh = svg
+      ? document.createElementNS(ns, name)
+      : (streamField(name) ?? document.createElement(name))
     return this.parent.insertBefore(fresh, node)
   }
 }
@@ -350,20 +368,21 @@ export function element(
   children: unknown,
   svg = false,
 ): Element | Claim {
-  if (
-    !collecting &&
-    children !== null &&
-    props &&
-    ('bind:committed' in props ||
-      'bind:smart' in props ||
-      'bind:values' in props ||
-      (tag === 'select' && 'bind:value' in props))
-  )
-    return formElement(tag, props as Props, children as Child[])
-  if (!collecting)
+  if (!collecting) {
+    const target = svg ? tag : (streamField(tag) ?? tag)
+    if (
+      children !== null &&
+      props &&
+      ('bind:committed' in props ||
+        'bind:smart' in props ||
+        'bind:values' in props ||
+        (tag === 'select' && 'bind:value' in props))
+    )
+      return formElement(target, props as Props, children as Child[])
     return children === null
-      ? bind(tag, props as { value: Child }, null)
-      : bind(tag, props as Props | null, children as Child[], svg)
+      ? bind(target, props as { value: Child }, null)
+      : bind(target, props as Props | null, children as Child[], svg)
+  }
   return new Claim((pos) => {
     if (tag === 'tr') pos = pos.rows()
     else pos.finishRows()
@@ -795,7 +814,7 @@ export function hydrateStream(
   const controls = 'input, textarea, select'
   const edits = observePreedits(root, reportCleanup)
   let disposed = false
-  let finished = false
+  let phase: 'open' | 'finishing' | 'finished' = 'open'
   let pendingEdits: Set<string> | undefined
   const report = (
     id: string,
@@ -893,6 +912,7 @@ export function hydrateStream(
       let stop: (() => void) | undefined
       let abandoned = false
       const setup = () => {
+        provide(streamFields, { id, owners: fieldOwners })
         onCleanup(() => {
           if (region.stop === stop) region.stop = undefined
         })
@@ -1079,18 +1099,19 @@ export function hydrateStream(
     for (const [field, id] of candidates) fieldOwners.set(field, id)
   }
 
-  function collect(records: MutationRecord[], drain?: FinalDrain) {
+  function collect(records: MutationRecord[]) {
     // Release stale owners before claiming any replacements. A host can
     // move within this root or be replaced without changing its marker.
+    const stale = new Set<Node>()
     const markers = new Set<Node>()
     for (const record of records) {
       const { target } = record
       if (record.type === 'attributes') {
         if (target.parentNode !== root) continue
-        releaseStale(target)
+        stale.add(target)
         if (target.nextSibling) markers.add(target.nextSibling)
       } else if (target === root) {
-        for (const node of record.removedNodes) releaseStale(node)
+        for (const node of record.removedNodes) stale.add(node)
         // Removing a gap can complete an existing host without inserting anything.
         if (record.removedNodes.length && record.nextSibling) markers.add(record.nextSibling)
         for (const node of record.addedNodes) {
@@ -1099,7 +1120,15 @@ export function hydrateStream(
         }
       }
     }
-    for (const marker of markers) accept(marker, drain)
+    return { stale: stale.values(), markers: markers.values(), frame: scopeContext() }
+  }
+  // A callback may finish the stream in the middle of this delivery. Share
+  // both cursors so finish can consume the tail once, before disconnecting.
+  type Delivery = ReturnType<typeof collect>
+  let delivery: Delivery | undefined
+  function deliver(batch: Delivery, drain?: FinalDrain) {
+    for (const node of batch.stale) releaseStale(node)
+    for (const marker of batch.markers) accept(marker, drain)
   }
   const insertions = new MutationObserver(rememberInsertions)
   insertions.observe(root, {
@@ -1108,7 +1137,14 @@ export function hydrateStream(
     attributeFilter: [boundaryAttribute],
     attributeOldValue: true,
   })
-  const observer = new MutationObserver((records) => collect(records))
+  const observer = new MutationObserver((records) => {
+    delivery = collect(records)
+    try {
+      deliver(delivery)
+    } finally {
+      delivery = undefined
+    }
+  })
   observer.observe(root, { childList: true, subtree: true, attributeFilter: [boundaryAttribute] })
   streams.add(root)
   // Include incomplete sections. A view or diagnostic callback can rename
@@ -1120,36 +1156,53 @@ export function hydrateStream(
   }
   const nodes: NodeListOf<ChildNode> = Reflect.get(Node.prototype, 'childNodes', root)
   for (const node of Array.from(nodes)) accept(node)
+  function finish() {
+    if (phase === 'open') {
+      phase = 'finishing'
+      try {
+        // Even distinct hosts can be generated forever. Leave one final
+        // discovery pass without activation so the last host can be retried.
+        const drain: FinalDrain = { seen: new Map(), remaining: Math.max(1024, regions.size + 1) }
+        for (; drain.remaining >= 0 && !disposed; drain.remaining--) {
+          rememberInsertions(insertions.takeRecords())
+          if (delivery) {
+            deliver(delivery, drain)
+            delivery = undefined
+            continue
+          }
+          const pending = observer.takeRecords()
+          if (!pending.length) break
+          deliver(collect(pending), drain)
+        }
+      } finally {
+        disconnect(observer)
+        disconnect(insertions)
+        phase = 'finished'
+      }
+    }
+    const unresolved: string[] = []
+    for (const [id, region] of regions) {
+      if (region.host && !owned(id, region.host)) releaseRegion(id, region)
+      if (!region.stop) unresolved.push(id)
+    }
+    // No new regions can arrive after finish. Only failed, complete hosts
+    // can still carry a composition through a future retry.
+    if (phase === 'finished') {
+      pendingEdits = new Set(unresolved.filter((id) => regions.get(id)?.host))
+      if (!pendingEdits.size) edits.dispose()
+    }
+    return unresolved
+  }
   return {
     retry,
     finish() {
-      if (!finished) {
-        finished = true
-        try {
-          // Even distinct hosts can be generated forever. Leave one final
-          // discovery pass without activation so the last host can be retried.
-          const drain: FinalDrain = { seen: new Map(), remaining: Math.max(1024, regions.size + 1) }
-          for (; drain.remaining >= 0 && !disposed; drain.remaining--) {
-            rememberInsertions(insertions.takeRecords())
-            const pending = observer.takeRecords()
-            if (!pending.length) break
-            collect(pending, drain)
-          }
-        } finally {
-          disconnect(observer)
-          disconnect(insertions)
-        }
-      }
-      const unresolved: string[] = []
-      for (const [id, region] of regions) {
-        if (region.host && !owned(id, region.host)) releaseRegion(id, region)
-        if (!region.stop) unresolved.push(id)
-      }
-      // No new regions can arrive after finish. Only failed, complete hosts
-      // can still carry a composition through a future retry.
-      pendingEdits = new Set(unresolved.filter((id) => regions.get(id)?.host))
-      if (!pendingEdits.size) edits.dispose()
-      return unresolved
+      // Reentrant delivery must not inherit a failing sibling's providers.
+      if (!delivery) return finish()
+      const { frame } = delivery
+      return untrack(() => {
+        scopeContext(frame ?? null)
+        return finish()
+      })
     },
     dispose() {
       if (disposed) return

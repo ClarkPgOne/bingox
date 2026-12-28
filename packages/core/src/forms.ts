@@ -53,7 +53,7 @@ class AccessorEffect extends Reaction {
 // capture reaches the field. Replacing its value at that point aborts the
 // native insertion in WebKit. Wait for the real input, then apply just the
 // inserted text to the replacement at the original selection.
-function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: () => void) {
+function textEdits(node: TextInput, prepare: (event?: InputEvent) => void, clear: () => void) {
   let root: Node | undefined
   let handled: string | undefined
   let dispatch: Event | undefined
@@ -91,7 +91,7 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
     // rebind the control, without rendering over the first composing edit.
     if (event.type === 'input') {
       dispatch = event
-      prepare(true)
+      prepare(input)
       return
     }
     if (!event.isTrusted || input.inputType !== 'insertText' || input.isComposing) return
@@ -124,7 +124,7 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
     // even without beforeinput. Preserve unseen text and its original owner
     // until the target handles it or the stopped-event deadline expires.
     const unseen = !prepared && !dispatch && handled !== undefined && node.value !== handled
-    if (unseen) prepare(true)
+    if (unseen) prepare()
     if (unseen || dispatch?.eventPhase || (prepared && !prepared.defaultPrevented))
       timer ??= setTimeout(settle)
     else settle()
@@ -138,7 +138,7 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
     prepared = event
     timer ??= setTimeout(settle)
     const { selectionStart, selectionEnd, value } = node
-    prepare(false)
+    prepare(event as InputEvent)
     if (selectionStart !== null && value !== node.value)
       node.setSelectionRange(
         selectionStart,
@@ -182,10 +182,15 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   let displayed: typeof before
   const render = textEdits(
     node,
-    (edited) => {
-      if (composing || (edited && before)) return
-      if (!edited) untrack(sync)
-      before = displayed
+    (event) => {
+      if (composing || (before && event?.type !== 'beforeinput')) return
+      if (event?.type === 'beforeinput') untrack(sync)
+      // A new implicit session can start on a selected record before its
+      // first render. Capture that record without replacing the preedit.
+      before =
+        completion && event?.type === 'input' && event.isComposing
+          ? { owner: capture(), generation: revision && untrack(revision) }
+          : displayed
     },
     () => (before = undefined),
   )
@@ -884,10 +889,9 @@ function watchFields(
       }
     }
     resize.observe(node)
-    // Wrappers and descendants may all be boxless or hidden. Keep a
-    // single target through child replacement until the form is attached.
-    if (!attribute(node, 'id')) releaseAttachment()
-    else if (!attachment || attachment.parentNode !== node) {
+    // An outer fieldset also affects anonymous forms. Keep one connection
+    // target even if neither the form nor any descendant has a layout box.
+    if (!attachment || attachment.parentNode !== node) {
       attachment ??= connectionTarget(doc, reattach)
       attachment.setAttribute('aria-hidden', 'true')
       attachment.style.cssText =
@@ -1089,16 +1093,21 @@ export function smartInput(
     let submitOwner: HTMLFormElement | null = null
     let composing: 'explicit' | 'implicit' | undefined
     let blurred = false
+    let formattedOnBlur: string | undefined
     let completion: Completion | undefined
     let editing = node.ownerDocument.activeElement === node
     let previous = untrack(current)
     let before: typeof previous | undefined
     const render = textEdits(
       node,
-      (edited) => {
-        if (composing || (edited && (before || completion?.echo === node.value))) return
-        if (!edited) untrack(sync)
-        before = previous
+      (event) => {
+        if (composing || (before && event?.type !== 'beforeinput')) return
+        // Blur alone can see a completed preedit. An actual input may
+        // replace a digit with itself, so keep its raw text through blur.
+        if (!event && completion?.echo === node.value) return
+        if (event?.type === 'beforeinput') untrack(sync)
+        before =
+          completion && event?.type === 'input' && event.isComposing ? untrack(current) : previous
       },
       () => {
         before = undefined
@@ -1117,6 +1126,7 @@ export function smartInput(
     }
     function display(value: unknown) {
       const text = editing && codec.edit ? codec.edit(value) : codec.format(value)
+      formattedOnBlur = undefined
       render(text)
       rejected = undefined
       if (typeof value === 'number') valid(value)
@@ -1266,6 +1276,8 @@ export function smartInput(
     listen(node, 'compositionstart', () => start('explicit'))
     listen(node, 'compositionend', finish)
     function receive(event: Event) {
+      const formatted = formattedOnBlur
+      formattedOnBlur = undefined
       if (completion && trailingInput(completion, node, event as InputEvent)) {
         before = undefined
         const last = completion
@@ -1283,6 +1295,12 @@ export function smartInput(
         return
       }
       completion = undefined
+      // An outer listener can blur before root capture sees a same-text
+      // edit. The target then sees our own formatted output.
+      if (formatted !== undefined && !before && !composing && node.value === formatted) {
+        sync()
+        return
+      }
       if (before) previous = before
       before = undefined
       if (composing === 'implicit') finish()
@@ -1306,9 +1324,10 @@ export function smartInput(
       if (completion) completion.refocused = true
       blurred = false
       if (codec.edit && !before && !pending && !composing && !rejected) {
-        // A browser can select the whole formatted string before firing focus.
-        // Replacing it must not turn the next keystroke into an append.
-        display(current().value)
+        // The first edit after refocus may arrive without beforeinput.
+        // Keep the displayed amount and its owner in sync immediately.
+        if (!untrack(sync)) display(previous.value)
+        // Preserve whole-field replacement when focus removes formatting.
         node.select()
       }
     })
@@ -1328,6 +1347,7 @@ export function smartInput(
       if (pending) flush()
       if (!node.validity.customError) {
         display(current().value)
+        if (codec.edit) formattedOnBlur = node.value
         // A trailing input can follow compositionend and a synchronous blur.
         // The displayed currency is now formatted, no longer the raw edit.
         if (completion && !completion.stale) completion.echo = node.value
