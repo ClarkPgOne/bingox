@@ -1,5 +1,13 @@
 # Changelog
 
+## BingoX 1.8.0-rc.7 (local release candidate)
+
+- Preserve accepted form values when discarding drafts. Reconcile conditional fields after resets triggered inside an effect.
+- Keep edits on their original record when an outer capture handler moves focus. Retain deletions in delayed bindings.
+- Isolate retries between stream regions, preserve a successor's fallback on disposal and check for new boundaries during final hydration.
+- Refresh linked controls when an initially isolated form joins a shadow root without a layout box.
+- Preserve synchronous navigation types when adding metadata to a loader in separate steps.
+
 ## BingoX 1.8.0-rc.6 (local release candidate)
 
 - Preserve the original owner through input capture, blur and focus transfer. Release listeners when a focused input moves between the document and a shadow root.

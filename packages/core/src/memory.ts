@@ -1,4 +1,4 @@
-import { draftContext, formSaves, formTickets } from './draft-context.js'
+import { draftContext, formRebases, formSaves, formTickets } from './draft-context.js'
 import {
   effect,
   flushSync,
@@ -47,7 +47,11 @@ function receipt(save: PendingSave) {
 interface DraftScope {
   fields: Set<DraftField>
   pending?: PendingSave
-  discarding?: { fields: Set<DraftField>; mounted: boolean }
+  discarding?: {
+    fields: Set<DraftField>
+    mounted: boolean
+    clears?: Map<DraftField, () => void>
+  }
 }
 
 interface Settings {
@@ -358,10 +362,18 @@ function restore<T>(
         const restore = scope.fields.has(field) && field.read() !== baseline
         // A getter may have unmounted this field and released its slot.
         if (!scope.discarding?.fields.delete(field)) return
-        revision++
+        const ticket = ++revision
         last = baseline
         if (restore) cell.value = JSON.parse(baseline, snapshotValue)
-        slot.clear()
+        // Storage may synchronously edit this form. Finish correcting the
+        // initial baseline first, then clear only slots we still own.
+        const clears = scope.discarding.clears
+        if (!clears || !scope.fields.has(field)) slot.clear()
+        else
+          clears.set(field, () => {
+            clears.delete(field)
+            if (ticket === revision) slot.clear()
+          })
       },
     }
     if (scope.discarding) scope.discarding.mounted = true
@@ -375,6 +387,7 @@ function restore<T>(
       // Clear before releasing the slot. Reset can mount a replacement with
       // the same key before control returns to the draft controller.
       if (scope.discarding?.fields.has(field)) field.discard()
+      scope.discarding?.clears?.get(field)?.()
     })
   }
   function persist() {
@@ -550,19 +563,27 @@ export function useDraft<T>(form?: {
       untrack(() => {
         // Reset flushes bindings synchronously. Suppress transient writes
         // only for the original fields, even if it mounts new ones.
-        const reset = { fields: new Set(scope.fields), mounted: false }
+        const reset: NonNullable<DraftScope['discarding']> = {
+          fields: new Set(scope.fields),
+          mounted: false,
+        }
         scope.discarding = reset
         try {
           form?.reset()
+          const reconcile = form && formRebases.get(form)?.()
+          if (reconcile) reset.clears = new Map()
           for (const field of reset.fields) field.discard()
+          reconcile?.()
         } finally {
-          scope.discarding = undefined
+          try {
+            reset.clears?.forEach((clear) => clear())
+          } finally {
+            scope.discarding = undefined
+          }
         }
         if (form) {
-          // A form initialized from restored values needs its clean snapshot
-          // after discard. A newly mounted owner can bring a separate draft
-          // back into view. Keep the accepted snapshot in that case.
-          if (!reset.mounted) form.markSaved(form.snapshot())
+          // Third-party form adapters have no private baseline to reconcile.
+          if (!formTickets.has(form) && !reset.mounted) form.markSaved(form.snapshot())
           flushSync()
         }
       })

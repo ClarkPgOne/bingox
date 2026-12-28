@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { flushSync, onCleanup, signal } from 'bingox'
+import { flushSync, mount, onCleanup, signal } from 'bingox'
 import { element as h, hydrateStream, type StreamHydration } from 'bingox/hydrate'
 import {
   defer,
@@ -844,6 +844,219 @@ describe('progressive hydration', () => {
         }
       },
     )
+  })
+
+  it.each(['view', 'mismatch', 'error'])(
+    'owns a sibling retried synchronously from a %s independently',
+    (cause) => {
+      const root = document.createElement('main')
+      root.innerHTML =
+        '<div data-bingox-boundary="a"><span>old</span></div><!--bx:ready-->' +
+        '<div data-bingox-boundary="b"><input></div><!--bx:ready-->'
+      const field = root.querySelector('input')!
+      field.value = 'draft'
+      const note = signal('model')
+      const cleanup = vi.fn()
+      let waiting = true
+      let retried = false
+      function activate() {
+        retried = stream.retry('b')
+      }
+      const stream: StreamHydration = hydrateStream(
+        root,
+        {
+          a() {
+            if (waiting || cause === 'error') throw Error('unavailable')
+            if (cause === 'view') activate()
+            return h('span', null, ['new'])
+          },
+          b() {
+            if (waiting) throw Error('loading')
+            onCleanup(cleanup)
+            return h('input', { 'bind:value': note }, [])
+          },
+        },
+        {
+          onMismatch() {
+            if (cause === 'mismatch') activate()
+          },
+          onError(context) {
+            if (!waiting && cause === 'error' && context.boundary === 'a') activate()
+          },
+        },
+      )
+      waiting = false
+      expect(stream.retry('a')).toBe(cause !== 'error')
+      expect(retried).toBe(true)
+      root.firstElementChild!.remove()
+      expect(stream.finish()).toEqual(['a'])
+      expect(stream.retry('b')).toBe(true)
+      expect(cleanup).not.toHaveBeenCalled()
+      expect(root.querySelector('input')).toBe(field)
+      expect(note.value).toBe('draft')
+      field.value = 'edited'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      expect(note.value).toBe('edited')
+      stream.dispose()
+      expect(cleanup).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(['view', 'mismatch'])(
+    'keeps a focused fallback installed after disposal from a %s',
+    (cause) => {
+      const root = document.createElement('main')
+      document.body.append(root)
+      root.innerHTML = '<div data-bingox-boundary="a"><b>old</b></div><!--bx:ready-->'
+      const host = root.firstElementChild!
+      const fallback = document.createElement('input')
+      fallback.value = 'local text'
+      const cleanup = vi.fn()
+      let waiting = true
+      function replace() {
+        stream.dispose()
+        host.replaceChildren(fallback)
+        fallback.focus()
+      }
+      const stream: StreamHydration = hydrateStream(
+        root,
+        {
+          a() {
+            if (waiting) throw Error('loading')
+            onCleanup(cleanup)
+            if (cause === 'view') replace()
+            return h('span', null, ['new'])
+          },
+        },
+        { onMismatch: replace },
+      )
+      try {
+        waiting = false
+        expect(stream.retry('a')).toBe(false)
+        expect(cleanup).toHaveBeenCalledOnce()
+        expect(host.firstChild).toBe(fallback)
+        expect(document.activeElement).toBe(fallback)
+        expect(fallback.value).toBe('local text')
+      } finally {
+        stream.dispose()
+        root.remove()
+      }
+    },
+  )
+
+  it.each(['view', 'mismatch', 'error', 'ref'])(
+    'finishes a successor delivered by the final %s in the same turn',
+    (cause) => {
+      const root = document.createElement('main')
+      const field = document.createElement('input')
+      field.value = 'draft'
+      const note = signal('model')
+      function rename() {
+        const host = root.firstElementChild!
+        host.setAttribute('data-bingox-boundary', 'b')
+        host.replaceChildren(field)
+      }
+      const stream = hydrateStream(
+        root,
+        {
+          a() {
+            if (cause === 'view') rename()
+            return h('span', cause === 'ref' ? { ref: () => rename } : null, ['new'])
+          },
+          b: () => h('input', { 'bind:committed': note }, []),
+        },
+        {
+          onMismatch() {
+            if (cause === 'mismatch') rename()
+          },
+          onError(context) {
+            if (cause === 'error' && context.kind === 'mismatch') rename()
+          },
+        },
+      )
+      root.innerHTML = '<div data-bingox-boundary="a"><span>old</span></div><!--bx:ready-->'
+      expect(stream.finish()).toEqual(['a'])
+      expect(stream.retry('b')).toBe(true)
+      expect(root.querySelector('input')).toBe(field)
+      expect(note.value).toBe('draft')
+      field.value = 'edited'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      expect(note.value).toBe('edited')
+      stream.dispose()
+    },
+  )
+
+  it('keeps the replacement controller registered after a reentrant disposal', () => {
+    const root = document.createElement('main')
+    const note = signal('model')
+    let replacement: StreamHydration | undefined
+    const stream: StreamHydration = hydrateStream(root, {
+      a() {
+        stream.dispose()
+        replacement = hydrateStream(root, {
+          a: () => h('input', { 'bind:value': note }, []),
+        })
+        return 'old'
+      },
+    })
+    root.innerHTML = '<div data-bingox-boundary="a"><input></div><!--bx:ready-->'
+    const field = root.querySelector('input')!
+    stream.finish()
+    field.value = 'edited'
+    field.dispatchEvent(new Event('input'))
+    expect(note.value).toBe('edited')
+    replacement!.dispose()
+    expect(root.querySelector('input')).toBeNull()
+    field.value = 'ignored'
+    field.dispatchEvent(new Event('input'))
+    expect(note.value).toBe('edited')
+  })
+
+  it('invalidates a disposed mount instead of reporting a dead activation', () => {
+    const root = document.createElement('main')
+    root.innerHTML = '<div data-bingox-boundary="a">old</div><!--bx:ready-->'
+    const view = vi.fn(() => 'old')
+    const stream = hydrateStream(root, { a: view })
+    const stop = mount(() => 'new', root.firstElementChild!)
+    expect(stream.finish()).toEqual(['a'])
+    expect(stream.retry('a')).toBe(true)
+    expect(view).toHaveBeenCalledTimes(2)
+    expect(root.textContent).toBe('old')
+    stop()
+    stream.dispose()
+  })
+
+  it('drains a same-ID replacement on the last marker', () => {
+    const root = document.createElement('main')
+    const successor = document.createElement('div')
+    successor.setAttribute('data-bingox-boundary', 'a')
+    const stream = hydrateStream(root, {
+      a() {
+        if (root.firstElementChild !== successor) root.firstElementChild!.replaceWith(successor)
+        return 'new'
+      },
+    })
+    root.innerHTML = '<div data-bingox-boundary="a"></div><!--bx:ready-->'
+    expect(stream.finish()).toEqual([])
+    expect(successor.textContent).toBe('new')
+    stream.dispose()
+  })
+
+  it('bounds cyclic ID changes during finalization and leaves no active host', () => {
+    const root = document.createElement('main')
+    let calls = 0
+    function rename(id: string) {
+      if (++calls < 10) root.firstElementChild!.setAttribute('data-bingox-boundary', id)
+      return 'stale'
+    }
+    const stream = hydrateStream(root, { a: () => rename('b'), b: () => rename('a') })
+    root.innerHTML = '<div data-bingox-boundary="a"></div><!--bx:ready-->'
+    expect(stream.finish()).toEqual(['a', 'b'])
+    expect(calls).toBeGreaterThan(1)
+    expect(calls).toBeLessThan(10)
+    expect(stream.retry('a')).toBe(false)
+    expect(stream.retry('b')).toBe(false)
+    stream.dispose()
   })
 
   it('drains a late host before an existing marker exactly once at finish', () => {

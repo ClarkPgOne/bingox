@@ -1,4 +1,4 @@
-import { formTickets, revokeFormSave } from './draft-context.js'
+import { formRebases, formTickets, revokeFormSave } from './draft-context.js'
 import { preedit } from './preedit.js'
 import { Reaction } from './mount-context.js'
 import {
@@ -56,10 +56,11 @@ class AccessorEffect extends Reaction {
 function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: () => void) {
   let root: Node | undefined
   let dispatch: Event | undefined
+  let prepared: Event | undefined
   let insertion: { start: number; end: number; value?: string } | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   function settle(event?: Event) {
-    dispatch = undefined
+    dispatch = prepared = undefined
     const edit = insertion
     insertion = undefined
     if (timer !== undefined) clearTimeout(timer)
@@ -81,7 +82,7 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
     const input = event as InputEvent
     if (event.target !== node) return
     // An ancestor may have stopped the preceding input before the field.
-    if (dispatch && !dispatch.eventPhase) settle()
+    if ((dispatch && !dispatch.eventPhase) || prepared?.defaultPrevented) settle()
     // Some keyboards omit beforeinput. Capture before an ancestor can
     // rebind the control, without rendering over the first composing edit.
     if (event.type === 'input') {
@@ -115,9 +116,12 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
   if (node.matches(':focus')) focus()
   listen(node, 'blur', () => {
     release()
-    // Moving focus during input capture must not discard the original
-    // receiver. The target listener will settle the in-flight edit.
-    if (!dispatch?.eventPhase) settle()
+    // An outer capture listener can blur the field before input even
+    // reaches its root. Keep the beforeinput receiver until the target
+    // handles the edit, with a deadline for stopped or canceled events.
+    if (dispatch?.eventPhase || (prepared && !prepared.defaultPrevented)) {
+      timer ??= setTimeout(settle)
+    } else settle()
   })
   onCleanup(() => {
     release()
@@ -125,6 +129,8 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
   })
   listen(node, 'beforeinput', (event) => {
     if (event.defaultPrevented) return
+    prepared = event
+    timer ??= setTimeout(settle)
     const { selectionStart, selectionEnd, value } = node
     prepare(false)
     if (selectionStart !== null && value !== node.value)
@@ -777,6 +783,11 @@ function watchFields(
   let root: FormRoot | undefined
   let detached: Node | undefined
   let resize: ResizeObserver | undefined
+  let attachment: HTMLSpanElement | undefined
+  function releaseAttachment() {
+    attachment?.remove()
+    attachment = undefined
+  }
   const observer = new window.MutationObserver((records) => {
     // A child can be the only box that signals a later shadow attachment.
     // Observe replacements and release removed descendants while detached.
@@ -825,6 +836,20 @@ function watchFields(
       }
     }
     resize.observe(node)
+    // A lone, empty form can later acquire external controls entirely inside
+    // an unobserved shadow tree. With display:contents there is no box whose
+    // size can change. Supply one until the first attachment, without polling.
+    if (
+      detached === node &&
+      attribute(node, 'id') &&
+      !window.Element.prototype.querySelector.call(node, '*')
+    ) {
+      attachment ??= doc.createElement('span')
+      attachment.setAttribute('aria-hidden', 'true')
+      attachment.style.cssText =
+        'position:fixed;top:0;left:0;width:1px;height:1px;visibility:hidden;pointer-events:none'
+      window.Node.prototype.appendChild.call(node, attachment)
+    }
     // Any number of display:contents wrappers may surround the first box.
     for (const child of window.Element.prototype.querySelectorAll.call(
       node,
@@ -863,6 +888,7 @@ function watchFields(
       resize?.disconnect()
       resize = undefined
       detached = container
+      if (!container) releaseAttachment()
       if (container) {
         if (container !== node) observer.observe(container, options)
         if (window.ResizeObserver) {
@@ -916,6 +942,7 @@ function watchFields(
   onCleanup(() => {
     resize?.disconnect()
     observer.disconnect()
+    releaseAttachment()
     membership.delete(node)
     unregister()
   })
@@ -1029,7 +1056,10 @@ export function smartInput(
         if (!edited) untrack(sync)
         before = edited && completion ? untrack(current) : previous
       },
-      () => (before = undefined),
+      () => {
+        before = undefined
+        if (blurred && !composing) finishBlur()
+      },
     )
     function cancel() {
       if (timer !== undefined) clearTimeout(timer)
@@ -1191,7 +1221,7 @@ export function smartInput(
     }
     listen(node, 'compositionstart', () => start('explicit'))
     listen(node, 'compositionend', finish)
-    listen(node, 'input', (event) => {
+    function receive(event: Event) {
       if (completion && trailingInput(completion, node, event as InputEvent)) {
         before = undefined
         const last = completion
@@ -1212,7 +1242,11 @@ export function smartInput(
       if (before) previous = before
       before = undefined
       if (composing === 'implicit') finish()
-      else if (!composing) input()
+      else if (!composing) input(blurred)
+    }
+    listen(node, 'input', (event) => {
+      receive(event)
+      if (blurred && !composing && !disposed) finishBlur()
     })
     listen(node, 'focus', () => {
       editing = true
@@ -1236,10 +1270,13 @@ export function smartInput(
     })
     listen(node, 'blur', () => {
       editing = false
-      if (composing) {
-        blurred = true
-        return
-      }
+      // Input capture may move focus after a native deletion. Read the
+      // edited text at the target before formatting the blurred field.
+      if (composing || before) blurred = true
+      else finishBlur()
+    })
+    function finishBlur() {
+      blurred = false
       if (pending) flush()
       if (!node.validity.customError) {
         display(current().value)
@@ -1247,7 +1284,7 @@ export function smartInput(
         // The displayed currency is now formatted, no longer the raw edit.
         if (completion && !completion.stale) completion.echo = node.value
       }
-    })
+    }
     edits.set(node, {
       get pending() {
         return !!pending
@@ -1504,12 +1541,43 @@ export function createForm<
       if (!ticket) throw new TypeError('BingoX: markSaved expects a snapshot from this form')
       if (ticket <= accepted) return
       accepted = ticket
+      formRebases.delete(state)
       revokeFormSave(state)
       dirtyKey = undefined
       savedKeys = Object.keys(values) as Field<T>[]
       baseline.value = { ...values }
     },
     reset,
+  }
+  if (initial === undefined) {
+    formRebases.set(state, () => {
+      const ticket = accepted
+      const before = { ...read() }
+      return () => {
+        // A conditional child may have already mounted during reset, or a
+        // running effect may still be waiting for it. Only values changed by
+        // discarding the original fields can correct the implicit defaults.
+        const after = { ...read() }
+        if (accepted !== ticket) return
+        const saved = baseline.value
+        const same = (key: Field<T>, values: T) =>
+          Object.hasOwn(values, key) === Object.hasOwn(before, key) &&
+          Object.is(before[key], values[key])
+        let next: T | undefined
+        for (const key of Object.keys({ ...before, ...after }) as Field<T>[]) {
+          if (same(key, after) || !same(key, saved)) continue
+          next ??= { ...saved }
+          const property = Object.getOwnPropertyDescriptor(after, key)
+          if (property) Object.defineProperty(next, key, property)
+          else delete next[key]
+        }
+        if (next) {
+          dirtyKey = undefined
+          savedKeys = Object.keys(next) as Field<T>[]
+          baseline.value = next
+        }
+      }
+    })
   }
   formTickets.set(state, (snapshot) => (tickets.get(snapshot) ?? 0) > accepted)
   return state

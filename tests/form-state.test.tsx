@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { computed, effect, mount, nextTick, signal } from 'bingox'
+import { computed, createRoot, effect, mount, nextTick, signal } from 'bingox'
 import { createForm, type FormState } from 'bingox/forms'
 import { reactive } from '@bingox/store'
 
@@ -1727,3 +1727,62 @@ it('tracks layout targets that change before shadow attachment and releases them
     vi.unstubAllGlobals()
   }
 })
+
+it.each([false, true])(
+  'releases the temporary box of an isolated linked form (attached: %s)',
+  async (attached) => {
+    const observed = new Set<Element>()
+    let signalLayout!: () => void
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          signalLayout = callback
+        }
+        observe(target: Element) {
+          observed.add(target)
+        }
+        disconnect() {
+          observed.clear()
+        }
+      },
+    )
+    const form = document.createElement('form')
+    form.id = 'account'
+    form.style.display = 'contents'
+    const { state } = basic()
+    let valid = false
+    const stop = createRoot((dispose) => {
+      state.ref(form)
+      effect(() => {
+        valid = state.valid
+      })
+      return dispose
+    })
+    try {
+      await nextTick()
+      const target = form.querySelector('[aria-hidden=true]')!
+      expect(observed.has(target)).toBe(true)
+      expect(form.elements.length).toBe(0)
+      if (attached) {
+        const tree = document.createElement('div').attachShadow({ mode: 'closed' })
+        const other = document.createElement('input')
+        other.setAttribute('form', form.id)
+        tree.append(other, form)
+        signalLayout()
+        expect(valid).toBe(true)
+        expect(target.parentNode).toBe(null)
+        other.required = true
+        await nextTick()
+        expect(valid).toBe(false)
+      }
+      stop()
+      signalLayout()
+      expect(form.childNodes.length).toBe(0)
+      expect(observed.size).toBe(0)
+    } finally {
+      stop()
+      vi.unstubAllGlobals()
+    }
+  },
+)

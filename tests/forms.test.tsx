@@ -563,6 +563,157 @@ it.each(['blur', 'focus-next', 'refocus'])(
   },
 )
 
+it.each(['committed', 'accessor', 'delayed'])(
+  'retains the %s receiver when an outer capture listener moves focus across a shadow boundary',
+  async (kind) => {
+    const outer = document.body.appendChild(document.createElement('div'))
+    const host = outer.attachShadow({ mode: 'closed' }).appendChild(document.createElement('div'))
+    const next = document.body.appendChild(document.createElement('button'))
+    const first = { name: 'old' }
+    const second = { name: 'other' }
+    const row = signal(first)
+    const stop = mount(() => {
+      if (kind === 'committed') return <input bind:committed={row.value.name} />
+      if (kind === 'delayed') return <input bind:value={row.value.name} debounce={30} />
+      return formElement(
+        'input',
+        {
+          'bind:committed': [() => row.value.name, (value) => (row.value.name = String(value))],
+        },
+        [],
+      )
+    }, host)
+    try {
+      const field = host.querySelector('input')!
+      for (const composing of [false, true]) {
+        row.value = first
+        await nextTick()
+        field.focus()
+        outer.addEventListener(
+          'input',
+          () => {
+            row.value = second
+            next.focus()
+          },
+          { capture: true, once: true },
+        )
+        const edit = {
+          bubbles: true,
+          composed: true,
+          inputType: composing ? 'insertCompositionText' : 'insertText',
+          isComposing: composing,
+          data: 'X',
+        }
+        field.dispatchEvent(new InputEvent('beforeinput', edit))
+        field.setRangeText('X', 0, 1)
+        field.dispatchEvent(new InputEvent('input', edit))
+        if (composing) field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: false }))
+        await nextTick()
+        expect(document.activeElement).toBe(next)
+        expect([first.name, second.name, field.value]).toEqual(['old', 'other', 'other'])
+      }
+    } finally {
+      stop()
+      outer.remove()
+      next.remove()
+    }
+  },
+)
+
+it.each(['deleteContentBackward', 'deleteContentForward'])(
+  'flushes the current %s edit on capture blur even with a pending draft',
+  (inputType) => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const row = signal({ name: 'old' })
+    const stop = mount(() => <input bind:value={row.value.name} debounce={200} />, host)
+    try {
+      const field = host.querySelector('input')!
+      field.focus()
+      field.value = 'older'
+      field.dispatchEvent(new InputEvent('input'))
+      expect(row.value.name).toBe('old')
+      host.addEventListener('input', () => field.blur(), { capture: true, once: true })
+      const edit = { bubbles: true, inputType }
+      field.dispatchEvent(new InputEvent('beforeinput', edit))
+      field.setRangeText('', 0, 1)
+      field.dispatchEvent(new InputEvent('input', edit))
+      expect([row.value.name, field.value]).toEqual(['lder', 'lder'])
+    } finally {
+      stop()
+      host.remove()
+    }
+  },
+)
+
+it('expires a stopped edit and releases its deferred blur without another input', () => {
+  vi.useFakeTimers()
+  const host = document.body.appendChild(document.createElement('div'))
+  const row = signal({ name: 'old' })
+  const stop = mount(() => <input bind:value={row.value.name} debounce={200} />, host)
+  try {
+    const field = host.querySelector('input')!
+    field.focus()
+    field.value = 'word'
+    field.dispatchEvent(new InputEvent('input'))
+    host.addEventListener(
+      'input',
+      (event) => {
+        field.blur()
+        event.stopPropagation()
+      },
+      { capture: true, once: true },
+    )
+    const edit = { bubbles: true, inputType: 'deleteContentForward' }
+    field.dispatchEvent(new InputEvent('beforeinput', edit))
+    field.setRangeText('', 0, 1)
+    field.dispatchEvent(new InputEvent('input', edit))
+    vi.advanceTimersByTime(1)
+    expect([row.value.name, field.value]).toEqual(['old', 'old'])
+    field.focus()
+    field.value = 'next'
+    field.dispatchEvent(new InputEvent('input'))
+    field.blur()
+    expect(row.value.name).toBe('next')
+  } finally {
+    stop()
+    host.remove()
+    vi.useRealTimers()
+  }
+})
+
+it('discards a late-canceled beforeinput before an edit without beforeinput and clears its deadline on disposal', async () => {
+  vi.useFakeTimers()
+  const host = document.body.appendChild(document.createElement('div'))
+  const row = signal({ name: 'old' })
+  const stop = mount(() => <input bind:committed={row.value.name} />, host)
+  try {
+    const field = host.querySelector('input')!
+    field.focus()
+    const event = () =>
+      new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        inputType: 'deleteContentForward',
+      })
+    host.addEventListener('beforeinput', (edit) => edit.preventDefault(), { once: true })
+    expect(field.dispatchEvent(event())).toBe(false)
+    row.value = { name: 'other' }
+    await nextTick()
+    field.value = 'fresh'
+    field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    expect(row.value.name).toBe('fresh')
+    // Drain selection notifications from the previous edit.
+    vi.runOnlyPendingTimers()
+    field.dispatchEvent(event())
+  } finally {
+    stop()
+    host.remove()
+    const remaining = vi.getTimerCount()
+    vi.useRealTimers()
+    expect(remaining).toBe(0)
+  }
+})
+
 it('releases both roots when focus follows an input across a shadow boundary without blur', () => {
   const host = document.createElement('div')
   const shadow = host.attachShadow({ mode: 'open' })

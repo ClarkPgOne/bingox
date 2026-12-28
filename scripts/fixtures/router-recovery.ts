@@ -188,5 +188,15 @@ export function checkConditionalOverloads() {
     return ctx ? 1 : 0
   }
   const sync: boolean = createRouter({ '/': route(page, local) }).navigate('/')
-  return { early, child, sync }
+  const first = Object.assign((ctx: RouteLoadContext) => ctx.query.size, { key: 'page' })
+  const decorated = Object.assign(first, { priority: true })
+  const directSync: boolean = createRouter({ '/': route(page, decorated) }).navigate('/')
+  const nestedSync: boolean = createRouter({
+    '/': layout(page, { item: page }, decorated),
+  }).navigate('/item')
+  const remote = Object.assign(Object.assign(lookup, { key: 'query' }), { priority: true })
+  const waiting = createRouter({ '/': route(page, remote) })
+  // @ts-expect-error Metadata must not hide the asynchronous context overload.
+  const unsafe: boolean = waiting.navigate('/?remote')
+  return { early, child, sync, directSync, nestedSync, unsafe }
 }

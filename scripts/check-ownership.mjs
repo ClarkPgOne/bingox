@@ -52,6 +52,7 @@ export async function checkOwnership(browser) {
     await page.goto('https://example.test/home')
     await page.addScriptTag({ content: js })
     await checkShadowLifetime(page)
+    await checkOuterCapture(page)
 
     for (const kind of ['committed', 'delayed'])
       for (const swap of ['none', 'before', 'listener', 'refocus']) {
@@ -266,6 +267,8 @@ export async function checkOwnership(browser) {
       'late-boxless-sibling',
       'late-boxless-linked-late',
       'late-boxless-wrapper',
+      'late-boxless-after-frame',
+      'late-boxless-split',
     ]) {
       const validity = await page.evaluate(async (kind) => {
         const { createForm, createRoot, effect } = window.testApi
@@ -310,6 +313,12 @@ export async function checkOwnership(browser) {
             root.append(box)
           }
         }
+        const isolated = kind === 'late-boxless-after-frame' || kind === 'late-boxless-split'
+        if (isolated) {
+          button.setAttribute('form', form.id)
+          button.remove()
+          form.remove()
+        }
         if (kind.startsWith('late-boxless')) root.style.display = 'contents'
         if (kind === 'late-contents' || kind.startsWith('late-boxless'))
           form.style.display = 'contents'
@@ -344,7 +353,15 @@ export async function checkOwnership(browser) {
             root.append(button)
             await frame()
           }
-          tree.append(root)
+          if (isolated) {
+            await frame()
+            await frame()
+            if (kind === 'late-boxless-split') tree.append(button)
+            else root.append(form, button)
+            await frame()
+            await frame()
+          }
+          tree.append(kind === 'late-boxless-split' ? form : root)
           await frame()
         }
         await frame()
@@ -466,6 +483,74 @@ export async function checkOwnership(browser) {
     assert.deepEqual(errors, [])
   } finally {
     await ctx.close()
+  }
+}
+
+// An earlier capture listener can run before the root's input handler.
+// Exercise the actual keyboard action, including non-inserting edits.
+async function checkOuterCapture(page) {
+  for (const kind of ['committed', 'delayed']) {
+    for (const layout of ['shadow', 'window', 'document', 'same-row']) {
+      for (const key of ['Shift+KeyX', 'Backspace', 'Delete']) {
+        await page.evaluate(
+          ([kind, layout]) => {
+            const dispose = window.startEditor()
+            const { row, second } = window.editor
+            const first = { name: 'old' }
+            second.name = 'other'
+            row.value = first
+            window.testApi.flushSync()
+            const field = document.querySelector('#' + kind)
+            const next = document.body.appendChild(document.createElement('button'))
+            const panel = document.body.appendChild(document.createElement('section'))
+            if (layout === 'shadow') panel.attachShadow({ mode: 'closed' }).append(field)
+            const outer =
+              layout === 'shadow'
+                ? panel
+                : layout === 'window'
+                  ? window
+                  : layout === 'document'
+                    ? document
+                    : field.parentNode
+            let captured
+            const capture = (event) => {
+              captured = [event.isTrusted, event.composed, field.value]
+              if (layout !== 'same-row') row.value = second
+              next.focus()
+            }
+            outer.addEventListener('input', capture, { capture: true, once: true })
+            field.focus()
+            field.setSelectionRange(0, 1)
+            window.readOuterEdit = async () => {
+              await window.testApi.nextTick()
+              const result = [
+                captured,
+                document.activeElement === next,
+                first.name,
+                second.name,
+                field.value,
+              ]
+              outer.removeEventListener('input', capture, true)
+              dispose()
+              next.remove()
+              panel.remove()
+              delete window.readOuterEdit
+              return result
+            }
+          },
+          [kind, layout],
+        )
+        await page.keyboard.press(key)
+        const result = await page.evaluate(() => window.readOuterEdit())
+        const text = key === 'Shift+KeyX' ? 'Xld' : 'ld'
+        const same = layout === 'same-row'
+        assert.deepEqual(
+          result,
+          [[true, true, text], true, same ? text : 'old', 'other', same ? text : 'other'],
+          [kind, layout, key].join(' '),
+        )
+      }
+    }
   }
 }
 

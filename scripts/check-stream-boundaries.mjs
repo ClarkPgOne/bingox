@@ -53,6 +53,54 @@ const client = compile(
       root.remove()
     }
   }
+  state.transfer = (mode) => {
+    const root = document.querySelector('main')
+    const start = '<div data-bingox-boundary="a"><span>old</span></div><!--bx:ready-->'
+    const markup = '<div data-bingox-boundary="b"><input></div><!--bx:ready-->'
+    const model = signal('start')
+    const sibling = mode === 'sibling'
+    const fallback = mode === 'fallback'
+    root.innerHTML = sibling ? start + markup : ''
+    const field = sibling ? root.querySelector('input') : document.createElement('input')
+    field.value = 'draft'
+    let waiting = sibling
+    const stream = hydrateStream(root, {
+      a() {
+        if (sibling) throw Error('loading a')
+        return <span>new</span>
+      },
+      b() {
+        if (waiting) throw Error('loading b')
+        return <input bind:committed={model.value} />
+      },
+    }, {
+      onError(context) {
+        if (sibling && !waiting && context.boundary === 'a') stream.retry('b')
+      },
+      onMismatch() {
+        const host = root.firstElementChild
+        if (fallback) stream.dispose()
+        else host.setAttribute('data-bingox-boundary', 'b')
+        host.replaceChildren(field)
+        field.focus()
+      },
+    })
+    try {
+      if (sibling) {
+        waiting = false
+        field.focus()
+        stream.retry('a')
+      } else root.innerHTML = start
+      const pending = stream.finish()
+      const active = stream.retry('b')
+      const before = model.value
+      field.value = 'edited'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      return [pending, active, field.isConnected, document.activeElement === field, before, model.value]
+    } finally {
+      stream.dispose()
+    }
+  }
   state.retryMove = (committed) => {
     const root = document.querySelector('main')
     root.innerHTML = '<div data-bingox-boundary="a"><input name="record"></div>' +
@@ -276,6 +324,14 @@ export async function checkStreamBoundaries(browser) {
     await button.click()
     assert.equal(await button.textContent(), '2')
     await page.evaluate(() => window.state.stream.dispose())
+    for (const mode of ['sibling', 'fallback', 'finish']) {
+      assert.deepEqual(
+        await page.evaluate((name) => window.state.transfer(name), mode),
+        mode === 'fallback'
+          ? [[], false, true, true, 'start', 'start']
+          : [['a'], true, true, true, 'draft', 'edited'],
+      )
+    }
     // Rename between the conditional render and its mutation delivery.
     const [markup] = await Array.fromAsync(
       renderToStream([streamBoundary('a', () => element('section', null, []))]),

@@ -12,6 +12,10 @@ export const draftContext = scopeContext as (frame?: DraftFrame | null) => Draft
 // Keep the relationship private and avoid retaining released form owners.
 export const formTickets = new WeakMap<object, (snapshot: object) => boolean>()
 
+// Only a form initialized from its reader can accidentally adopt restored
+// draft values as defaults. Reconcile its model around the field resets.
+export const formRebases = new WeakMap<object, () => () => void>()
+
 // Reset, disposal and accepting a newer snapshot also release an outstanding
 // save, even when the transport keeps its acknowledgement indefinitely.
 export const formSaves = new WeakMap<object, Set<() => void>>()

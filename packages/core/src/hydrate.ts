@@ -702,6 +702,7 @@ function hydrateView(
   options: HydrationOptions,
   acceptField?: Claims['acceptField'],
   checkOwner?: () => void,
+  abandon?: () => void,
 ) {
   return mount(() => {
     const previous = collecting
@@ -735,10 +736,15 @@ function hydrateView(
       checkOwner?.()
       position.finish()
       for (const commit of claims.commit) commit()
+      checkOwner?.()
       return host
     } catch (error) {
-      // Return the mount handle to the stream for normal subscription cleanup.
-      if (error === staleClaim) return host
+      // Stop setup before mount can register this stale root over a successor.
+      if (error === staleClaim) {
+        collecting = previous
+        abandon?.()
+        return host
+      }
       for (const row of claims.inserted) remove(row)
       reportRenderError(options.onError, { phase: 'hydrate', kind: 'render', target: host, error })
       throw error
@@ -853,7 +859,7 @@ export function hydrateStream(
       // mutation delivery. Leave marker discovery on its own schedule.
       rememberInsertions(insertions.takeRecords())
       const checkOwner = () => {
-        if (disposed || !owned(id, host)) throw staleClaim
+        if (disposed || region.host !== host || !owned(id, host)) throw staleClaim
       }
       // Never adopt a different boundary's draft, even when the field
       // names match. A replacement control has its own DOM identity.
@@ -876,25 +882,39 @@ export function hydrateStream(
         }
         return !owner || owner === id
       }
-      const stop = claimPreedits(edits.fields, () =>
-        hydrateView(
-          region.view,
-          host,
-          {
-            ...options,
-            onError(context) {
-              if (context.kind !== 'mismatch') reported = true
-              reportRenderError(options.onError, { ...context, boundary: id })
-            },
-          },
-          acceptField,
-          checkOwner,
-        ),
-      )
-      if (disposed || !owned(id, host)) {
-        cleanup(id, host, stop)
-        return false
+      // A view or diagnostic can retry a sibling synchronously. Its mount
+      // belongs to this controller, never to the initiating view's scope.
+      const view = region.view
+      let stop: (() => void) | undefined
+      let abandoned = false
+      const setup = () => {
+        onCleanup(() => {
+          if (region.stop === stop) region.stop = undefined
+        })
+        checkOwner()
+        return view()
       }
+      const diagnostics: HydrationOptions = {
+        ...options,
+        onError(context) {
+          if (context.kind !== 'mismatch') reported = true
+          reportRenderError(options.onError, { ...context, boundary: id })
+        },
+      }
+      stop = createRoot((cancel) => {
+        function abandon() {
+          abandoned = true
+          try {
+            cancel()
+          } catch (error) {
+            report(id, 'cleanup', error, host)
+          }
+        }
+        return claimPreedits(edits.fields, () =>
+          hydrateView(setup, host, diagnostics, acceptField, checkOwner, abandon),
+        )
+      }, true)
+      if (abandoned) return false
       region.stop = stop
       if (pendingEdits?.delete(id) && !pendingEdits.size) edits.dispose()
       return true
@@ -1079,12 +1099,17 @@ export function hydrateStream(
     finish() {
       if (!finished) {
         finished = true
-        const pending = observer.takeRecords()
-        disconnect(observer)
         try {
-          rememberInsertions(insertions.takeRecords())
-          collect(pending)
+          // Final activation may hand a completed marker to a successor.
+          // Bound the drain even when callbacks keep renaming the same host.
+          for (let remaining = regions.size; remaining >= 0 && !disposed; remaining--) {
+            rememberInsertions(insertions.takeRecords())
+            const pending = observer.takeRecords()
+            if (!pending.length) break
+            collect(pending)
+          }
         } finally {
+          disconnect(observer)
           disconnect(insertions)
         }
       }

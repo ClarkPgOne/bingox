@@ -316,17 +316,25 @@ type HasThen<Value> = Value extends unknown
     : false
   : never
 
+// Each Object.assign can add another intersection member. Rebuild individual
+// keys as well as a single property bag without widening any call signature.
+type MetadataParts<Load, Key extends keyof Load = keyof Load> = (
+  Key extends unknown ? (part: Pick<Load, Key>) => void : never
+) extends (part: infer Parts) => void
+  ? Parts
+  : never
+
+type EqualShape<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+
 // Ordinary assignability loses overloads. A no-argument function returning
 // a number also satisfies a context signature returning number | Promise<number>.
 // Compare the entire call shape, retaining properties attached to the function.
-type SameCalls<Load, Calls> =
-  (<T>() => T extends Load ? 1 : 2) extends <T>() => T extends (
-    keyof Load extends never ? Calls : Calls & Pick<Load, keyof Load>
-  )
-    ? 1
-    : 2
+type SameCalls<Load, Calls> = keyof Load extends never
+  ? EqualShape<Load, Calls>
+  : EqualShape<Load, Calls & Pick<Load, keyof Load>> extends true
     ? true
-    : false
+    : EqualShape<Load, Calls & MetadataParts<Load>>
 
 type LoaderResult<Load extends RouteLoader> =
   SameCalls<Load, (...args: Parameters<Load>) => ReturnType<Load>> extends true
