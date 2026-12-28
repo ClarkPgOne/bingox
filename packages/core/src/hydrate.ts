@@ -813,6 +813,7 @@ type Region = {
 
 type FinalDrain = {
   seen: Map<Region, WeakSet<Element>>
+  blocked?: Map<Region, Set<Node>>
   remaining: number
 }
 
@@ -840,7 +841,10 @@ export function hydrateStream(
   const edits = observePreedits(root, reportCleanup)
   let disposed = false
   let phase: 'open' | 'finishing' | 'finished' = 'open'
+  let paused: FinalDrain | undefined
   let pendingEdits: Set<string> | undefined
+  let trackingFields = true
+  let failedDisconnects: MutationObserver[] | undefined
   const report = (
     id: string,
     kind: 'render' | 'cleanup',
@@ -867,8 +871,17 @@ export function hydrateStream(
     try {
       observer.disconnect()
     } catch (error) {
+      // Stop accepting deliveries now, but retry a failed detach on disposal.
+      if (!disposed) (failedDisconnects ??= []).push(observer)
       reportCleanup(error)
     }
+  }
+
+  function stopFieldTracking() {
+    if (!trackingFields) return
+    trackingFields = false
+    disconnect(insertions)
+    edits.dispose()
   }
 
   function cleanup(id: string, host: Element, stop: () => void) {
@@ -967,7 +980,7 @@ export function hydrateStream(
       }, true)
       if (abandoned) return false
       region.stop = stop
-      if (pendingEdits?.delete(id) && !pendingEdits.size) edits.dispose()
+      if (pendingEdits?.delete(id) && !pendingEdits.size) stopFieldTracking()
       return true
     } catch (error) {
       // A failed view stays local. Its siblings can still activate in this batch.
@@ -981,6 +994,9 @@ export function hydrateStream(
         rememberInsertions(insertions.takeRecords())
         rememberFields(host, id)
       }
+      // An error handler may have finished while replacing its own host.
+      // Wait for rollback, then resume the same bounded drain synchronously.
+      if (paused?.blocked?.has(region) && !disposed) finish(paused)
     }
   }
 
@@ -1017,6 +1033,14 @@ export function hydrateStream(
       }
     }
     if (drain) {
+      if (region.busy && drain.remaining > 0) {
+        // Preserve marker order and duplicate-host diagnostics across rollback.
+        const blocked = (drain.blocked ??= new Map())
+        const markers = blocked.get(region)
+        if (markers) markers.add(marker)
+        else blocked.set(region, new Set([marker]))
+        return
+      }
       // A new host for the same ID is progress. Returning to the same
       // host and ID during this drain would repeat a cyclic handoff.
       const seen = drain.seen.get(region)
@@ -1026,7 +1050,7 @@ export function hydrateStream(
     }
     region.host = host
     owners.set(host, id)
-    if (drain?.remaining !== 0) retry(id)
+    if (!drain || drain.remaining > 0) retry(id)
   }
   function releaseStale(node: Node) {
     const id = owners.get(node)
@@ -1042,7 +1066,7 @@ export function hydrateStream(
   }
 
   function rememberInsertions(records: MutationRecord[]) {
-    if (!records.length) return
+    if (!trackingFields || !records.length) return
     // Walk the batch backwards. A node may have left the stream by delivery,
     // or arrived from a static sibling without any previous boundary ID.
     const parents = new Map<Element, Element | null>()
@@ -1164,6 +1188,7 @@ export function hydrateStream(
     attributeOldValue: true,
   })
   const observer = new MutationObserver((records) => {
+    if (disposed || phase !== 'open') return
     delivery = collect(records)
     try {
       deliver(delivery)
@@ -1182,13 +1207,31 @@ export function hydrateStream(
   }
   const nodes: NodeListOf<ChildNode> = Reflect.get(Node.prototype, 'childNodes', root)
   for (const node of Array.from(nodes)) accept(node)
-  function finish() {
-    if (phase === 'open') {
+  function finish(resume?: FinalDrain) {
+    // A retry can finish before the observer has delivered any records.
+    return untrack(() => {
+      scopeContext(frame)
+      return finalize(resume)
+    })
+  }
+  function finalize(resume?: FinalDrain) {
+    if (phase === 'open' || resume) {
       phase = 'finishing'
+      paused = undefined
+      // Even distinct hosts can be generated forever. Leave one final
+      // discovery pass without activation so the last host can be retried.
+      const drain: FinalDrain = resume ?? {
+        seen: new Map(),
+        remaining: Math.max(1024, regions.size + 1),
+      }
       try {
-        // Even distinct hosts can be generated forever. Leave one final
-        // discovery pass without activation so the last host can be retried.
-        const drain: FinalDrain = { seen: new Map(), remaining: Math.max(1024, regions.size + 1) }
+        if (resume?.blocked) {
+          const blocked = resume.blocked
+          resume.blocked = undefined
+          // Revalidate the live host and marker after the old view's cleanup.
+          for (const markers of blocked.values())
+            for (const marker of markers) accept(marker, drain)
+        }
         for (; drain.remaining >= 0 && !disposed; drain.remaining--) {
           rememberInsertions(insertions.takeRecords())
           if (delivery) {
@@ -1201,9 +1244,11 @@ export function hydrateStream(
           deliver(collect(pending), drain)
         }
       } finally {
-        disconnect(observer)
-        disconnect(insertions)
-        phase = 'finished'
+        if (drain.blocked && !disposed) paused = drain
+        else {
+          phase = 'finished'
+          if (!disposed) disconnect(observer)
+        }
       }
     }
     const unresolved: string[] = []
@@ -1211,34 +1256,31 @@ export function hydrateStream(
       if (region.host && !owned(id, region.host)) releaseRegion(id, region)
       if (!region.stop) unresolved.push(id)
     }
-    // No new regions can arrive after finish. Only failed, complete hosts
-    // can still carry a composition through a future retry.
-    if (phase === 'finished') {
+    // Marker discovery is over. While a complete host can still retry,
+    // remember the first region of DOM children created outside render scope
+    // (including event handlers and fragments) alongside active compositions.
+    if (phase === 'finished' && trackingFields) {
       pendingEdits = new Set(unresolved.filter((id) => regions.get(id)?.host))
-      if (!pendingEdits.size) edits.dispose()
+      if (!pendingEdits.size) stopFieldTracking()
     }
     return unresolved
   }
   return {
     retry,
-    finish() {
-      // A retry can finish before the observer has delivered any records.
-      return untrack(() => {
-        scopeContext(frame)
-        return finish()
-      })
-    },
+    finish: () => finish(),
     dispose() {
       if (disposed) return
       disposed = true
       try {
-        disconnect(insertions)
-        disconnect(observer)
-        edits.dispose()
+        if (phase !== 'finished') disconnect(observer)
+        stopFieldTracking()
+        failedDisconnects?.forEach(disconnect)
         for (const [id, region] of regions) releaseRegion(id, region)
       } finally {
         regions.clear()
         frame = null
+        paused = undefined
+        failedDisconnects = undefined
         pendingEdits = undefined
         streams.delete(root)
       }

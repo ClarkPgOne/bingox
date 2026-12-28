@@ -1476,6 +1476,53 @@ for (const storage of ['local', 'session'] as const) {
   )
 
   it.each(
+    ['before', 'after'].flatMap((when) =>
+      ['empty', 'peer', 'same bytes'].map((slot) => ({ when, slot })),
+    ),
+  )(
+    'checks the queued ' + storage + ' acknowledgement across remounts $when removal ($slot)',
+    ({ when, slot }) => {
+      const editor = shippingEditor(storage, 'acknowledge-while-removing')
+      try {
+        const key = disk.key(0)!
+        const old = disk.getItem(key)!
+        const peer =
+          slot === 'same bytes' ? old : JSON.stringify({ data: '"other tab"', expires: 0 })
+        const remove = Storage.prototype.removeItem
+        let accepted: boolean | undefined
+        vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(function (
+          this: Storage,
+          key,
+        ) {
+          if (when === 'after') remove.call(this, key)
+          editor.show(true)
+          editor.edit('sent')
+          flushSync()
+          const acknowledge = editor.draft.beginSave()
+          editor.edit('newer')
+          flushSync()
+          accepted = acknowledge()
+          editor.show(false)
+          editor.show(true)
+          if (when === 'before') remove.call(this, key)
+          // A peer may write even identical bytes after the physical deletion.
+          if (slot !== 'empty') disk.setItem(key, peer)
+        })
+        editor.draft.discard()
+        expect(accepted).toBe(true)
+        expect(editor.snapshot().address).toBe('newer')
+        const expected = slot === 'empty' ? 'newer' : slot === 'peer' ? 'other tab' : 'unsaved'
+        expect(JSON.parse(disk.getItem(key)!).data).toBe(JSON.stringify(expected))
+        editor.show(false)
+        editor.show(true)
+        expect(editor.snapshot().address).toBe(expected)
+      } finally {
+        editor.stop()
+      }
+    },
+  )
+
+  it.each(
     ['after', 'cleanup'].flatMap((when) =>
       (['signal', 'remembered', 'reactive', 'proxy-with-restore'] as const).map((kind) => ({
         when,

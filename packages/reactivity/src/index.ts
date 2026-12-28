@@ -339,7 +339,8 @@ export abstract class Reaction<Result = unknown> extends Scope {
   // Bindings owned only by their scope need no permanent reference back to it.
   constructor(attached = true, retainParent = true) {
     super()
-    this.context = context
+    // Context-free list rows do not need a frame slot on every observer.
+    if (context) this.context = context
     if (attached) {
       if (retainParent) this.parent = owner
       owner?.add(this)

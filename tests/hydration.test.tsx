@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { effect, mount, nextTick, onCleanup, For, signal } from 'bingox'
+import { effect, flushSync, mount, nextTick, onCleanup, For, signal, type Child } from 'bingox'
 import {
   hydrate,
   hydrateStream,
@@ -321,6 +321,79 @@ it('checks duplicate keys and handles projected rows, empty lists and insertion'
   expect(host.textContent).toBe('0c')
   dispose()
 })
+
+it.each(['event', 'factory', 'native', 'wrapped', 'fragment', 'late parent'])(
+  'keeps a DOM child inserted after finish in its first stream region (%s)',
+  async (mode) => {
+    const host = hostWith(
+      '<div data-bingox-boundary="a"><section><button>Add</button></section></div><!--bx:ready-->' +
+        '<div data-bingox-boundary="b"></div><!--bx:ready-->',
+    )
+    const child = signal<Child>(null)
+    const visible = signal(false)
+    const model = signal('account B')
+    let waiting = true
+    const stream = hydrateStream(host, {
+      a: () => (
+        <section>
+          <button
+            onClick={() => {
+              if (mode === 'factory') child.value = () => <textarea name="note" />
+              else if (mode === 'event' || mode === 'late parent')
+                child.value = <textarea name="note" />
+              else {
+                const field = document.createElement('textarea')
+                field.name = 'note'
+                if (mode === 'native') child.value = field
+                else {
+                  const container =
+                    mode === 'fragment'
+                      ? document.createDocumentFragment()
+                      : document.createElement('form')
+                  container.append(field)
+                  child.value = container
+                }
+              }
+            }}
+          >
+            Add
+          </button>
+          {mode === 'late parent' ? visible.value && <div>{child.value}</div> : child.value}
+        </section>
+      ),
+      b() {
+        if (waiting) throw Error('Waiting for B')
+        return <textarea name="note" bind:value={model.value} />
+      },
+    })
+    try {
+      expect(stream.finish()).toEqual(['b'])
+      visible.value = true
+      flushSync()
+      host.querySelector('button')!.click()
+      flushSync()
+      const field = host.firstElementChild!.querySelector('textarea')!
+      field.value = 'private A'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      // Exercise both delivered mutations and a move immediately followed by retry.
+      if (mode === 'wrapped' || mode === 'native') await nextTick()
+      const destination = host.lastElementChild!
+      destination.append(field)
+      waiting = false
+      expect(stream.retry('b')).toBe(true)
+      const fresh = destination.querySelector('textarea')!
+      expect(fresh).not.toBe(field)
+      expect(model.value).toBe('account B')
+      expect(fresh.value).toBe('account B')
+      fresh.value = 'edited B'
+      fresh.dispatchEvent(new Event('input', { bubbles: true }))
+      expect(model.value).toBe('edited B')
+      expect(stream.finish()).toEqual([])
+    } finally {
+      stream.dispose()
+    }
+  },
+)
 
 it('keeps projected textarea rows in their original stream region after finish', async () => {
   const host = hostWith(

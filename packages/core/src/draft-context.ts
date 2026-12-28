@@ -15,7 +15,13 @@ export const formTickets = new WeakMap<object, (snapshot: object) => boolean>()
 // Only a form initialized from its reader can accidentally adopt restored
 // draft values as defaults. Reconcile its model around the field resets.
 type ReadOriginal = <T>(read: () => T) => T
-export const formRebases = new WeakMap<object, () => (original: ReadOriginal) => void>()
+// A raw accessor has no draft reader. Only an unambiguous matching key
+// with the exact old and restored values can identify its form property.
+export type AdapterResets = Map<string, { previous: unknown; value: unknown } | undefined>
+export const formRebases = new WeakMap<
+  object,
+  () => (original: ReadOriginal | AdapterResets) => void
+>()
 
 // Reset, disposal and accepting a newer snapshot also release an outstanding
 // save, even when the transport keeps its acknowledgement indefinitely.

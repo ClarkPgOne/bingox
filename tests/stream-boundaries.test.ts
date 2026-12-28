@@ -1436,6 +1436,185 @@ describe('progressive hydration', () => {
     }
   })
 
+  it.each(['observer', 'manual', 'outer'])(
+    'activates a same-ID replacement after the failed view rolls back (%s)',
+    async (trigger) => {
+      const root = document.createElement('main')
+      const html = '<div data-bingox-boundary="a">old</div><!--bx:ready-->'
+      if (trigger === 'manual') root.innerHTML = html
+      const account = createContext('guest')
+      const events: string[] = []
+      let pending: string[] | undefined
+      let stream: StreamHydration | undefined
+      stream = hydrateStream(
+        root,
+        {
+          a() {
+            if (!stream) throw Error('Wait for manual retry')
+            if (root.firstElementChild!.textContent === 'old') {
+              account.provide('private')
+              onCleanup(() => events.push('rollback'))
+              throw Error('Replace this host')
+            }
+            events.push(account.use())
+            return 'ready'
+          },
+        },
+        {
+          onError({ kind, target }) {
+            if (!stream || kind !== 'render') return
+            target!.replaceWith(target!.cloneNode())
+            pending = stream.finish()
+            events.push(account.use())
+          },
+        },
+      )
+      try {
+        if (trigger === 'manual') stream.retry('a')
+        else root.innerHTML = html
+        if (trigger === 'outer') expect(stream.finish()).toEqual([])
+        if (trigger === 'observer') await Promise.resolve()
+        expect(pending).toEqual(['a'])
+        expect(root.textContent).toBe('ready')
+        expect(stream.finish()).toEqual([])
+        expect(stream.retry('a')).toBe(true)
+        expect(events).toEqual(['private', 'rollback', 'guest'])
+      } finally {
+        stream.dispose()
+      }
+    },
+  )
+
+  it('keeps the first replacement when a failed host is replaced by duplicate IDs', async () => {
+    const root = document.createElement('main')
+    const errors: unknown[] = []
+    const stream = hydrateStream(
+      root,
+      {
+        a() {
+          if (root.firstElementChild!.textContent === 'old') throw Error('Replace this host')
+          return 'ready'
+        },
+      },
+      {
+        onError({ kind, target, error }) {
+          if (kind !== 'render') return
+          if (target!.textContent === 'old') {
+            root.replaceChildren(
+              target!.cloneNode(),
+              document.createComment('bx:ready'),
+              target!.cloneNode(),
+              document.createComment('bx:ready'),
+            )
+            stream.finish()
+          } else errors.push(error)
+        },
+      },
+    )
+    try {
+      root.innerHTML = '<div data-bingox-boundary="a">old</div><!--bx:ready-->'
+      await Promise.resolve()
+      expect(stream.finish()).toEqual([])
+      expect(root.firstElementChild!.textContent).toBe('ready')
+      expect(root.lastElementChild!.textContent).toBe('')
+      expect(errors).toEqual([Error('BingoX: duplicate stream boundary a')])
+    } finally {
+      stream.dispose()
+    }
+  })
+
+  it('rechecks the replacement marker after rollback removes it', async () => {
+    const root = document.createElement('main')
+    const view = vi.fn(() => {
+      const marker = root.lastChild!
+      onCleanup(() => marker.remove())
+      throw Error('Replace this host')
+    })
+    const stream = hydrateStream(
+      root,
+      { a: view },
+      {
+        onError({ kind, target }) {
+          if (kind !== 'render') return
+          target!.replaceWith(target!.cloneNode())
+          stream.finish()
+        },
+      },
+    )
+    try {
+      root.innerHTML = '<div data-bingox-boundary="a"></div><!--bx:ready-->'
+      await Promise.resolve()
+      expect(stream.finish()).toEqual(['a'])
+      expect(view).toHaveBeenCalledOnce()
+      expect(stream.retry('a')).toBe(false)
+    } finally {
+      stream.dispose()
+    }
+  })
+
+  it('bounds repeated same-ID handoffs when the first failed host starts the drain', async () => {
+    const root = document.createElement('main')
+    const first = document.createElement('div')
+    first.setAttribute('data-bingox-boundary', 'a')
+    const second = first.cloneNode()
+    let calls = 0
+    const stream = hydrateStream(
+      root,
+      {
+        a() {
+          if (++calls < 10) throw Error('Replace this host')
+          return 'unexpected'
+        },
+      },
+      {
+        onError({ kind, target }) {
+          if (kind !== 'render') return
+          target!.replaceWith(target === first ? second : first)
+          stream.finish()
+        },
+      },
+    )
+    try {
+      root.append(first, document.createComment('bx:ready'))
+      await Promise.resolve()
+      expect(stream.finish()).toEqual(['a'])
+      expect(calls).toBeGreaterThan(1)
+      expect(calls).toBeLessThan(10)
+    } finally {
+      stream.dispose()
+    }
+  })
+
+  it('stops discovering markers at finish and removes field tracking after the last retry', async () => {
+    const root = document.createElement('main')
+    root.innerHTML = '<div data-bingox-boundary="a"></div><!--bx:ready-->'
+    let waiting = true
+    const late = vi.fn(() => 'late')
+    const stream = hydrateStream(root, {
+      a() {
+        if (waiting) throw Error('Waiting')
+        return 'ready'
+      },
+      late,
+    })
+    const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+    try {
+      expect(stream.finish()).toEqual(['a', 'late'])
+      expect(disconnect).toHaveBeenCalledOnce()
+      root.insertAdjacentHTML('beforeend', '<div data-bingox-boundary="late"></div><!--bx:ready-->')
+      await Promise.resolve()
+      waiting = false
+      expect(stream.retry('a')).toBe(true)
+      expect(disconnect).toHaveBeenCalledTimes(2)
+      expect(stream.finish()).toEqual(['late'])
+      expect(late).not.toHaveBeenCalled()
+      expect(disconnect).toHaveBeenCalledTimes(2)
+    } finally {
+      disconnect.mockRestore()
+      stream.dispose()
+    }
+  })
+
   it('drains a same-ID replacement on the last marker', () => {
     const root = document.createElement('main')
     const successor = document.createElement('div')
@@ -1568,6 +1747,48 @@ describe('progressive hydration', () => {
     expect((errors[0]!.error as AggregateError).errors[0]).toBe(failure)
     expect(stream.retry('editor')).toBe(false)
   })
+
+  it.each(['marker', 'field'])(
+    'ignores late markers and retries a failed %s disconnect on disposal',
+    async (mode) => {
+      const root = document.createElement('main')
+      const late = vi.fn(() => 'active')
+      const onError = vi.fn()
+      const stream = hydrateStream(root, { late }, { onError })
+      const failure = Error('Disconnect failed')
+      const original = MutationObserver.prototype.disconnect
+      const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+      if (mode === 'field') disconnect.mockImplementationOnce(original)
+      disconnect.mockImplementationOnce(() => {
+        throw failure
+      })
+      try {
+        expect(stream.finish()).toEqual(['late'])
+        expect(disconnect).toHaveBeenCalledTimes(2)
+        const failed = disconnect.mock.contexts[mode === 'field' ? 1 : 0]
+        root.innerHTML = '<div data-bingox-boundary="late">fallback</div><!--bx:ready-->'
+        await Promise.resolve()
+        expect(late).not.toHaveBeenCalled()
+        expect(root.textContent).toBe('fallback')
+        expect(stream.finish()).toEqual(['late'])
+        stream.dispose()
+        stream.dispose()
+        expect(disconnect).toHaveBeenCalledTimes(3)
+        expect(disconnect.mock.contexts[2]).toBe(failed)
+        expect(onError).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            phase: 'hydrate',
+            kind: 'cleanup',
+            target: root,
+            error: failure,
+          }),
+        )
+      } finally {
+        disconnect.mockRestore()
+        stream.dispose()
+      }
+    },
+  )
 
   it.each(['preedit', 'observer'])(
     'releases subscriptions and the root even if %s cleanup fails',

@@ -10,6 +10,7 @@ import {
   onCleanup,
   untrack,
   type Child,
+  type Dependency,
   type Signal,
 } from './index.js'
 
@@ -38,46 +39,63 @@ function listen(node: Element, event: string, callback: EventListener) {
 
 class InputEffect extends Reaction {
   revision = 0
+  dispatch?: Event
+  view?: Window | null
+  captureRevision = 0
   private deferred?: ReturnType<typeof setTimeout>
   constructor(
-    protected override execute: () => void,
+    private sync: () => void,
     private node: TextInput,
     private completed: () => Completion | undefined,
   ) {
     super()
   }
+  protected override execute() {
+    this.sync()
+    this.watchSelectors()
+  }
+  // A computed unlinks its inputs on the first selection. Until the render,
+  // listen to those inputs too, so an earlier capture handler's second switch
+  // cannot hide behind the already invalidated selector. Normal reaction
+  // cleanup drops these links on the next run or disposal.
+  watchSelectors() {
+    if (!this.view || this.stopped || !this.completed()) return
+    this.follow(this.firstDep)
+    this.follow(this.second)
+    // Tracking a nested selector can extend this list. Links are unique.
+    if (this.rest) for (const dep of this.rest) this.follow(dep)
+  }
+  private follow(dep?: Dependency) {
+    const selector = dep?.computed
+    if (!selector) return
+    selector.firstDep?.track(this)
+    selector.second?.track(this)
+    if (selector.rest) for (const source of selector.rest) source.track(this)
+  }
   override invalidate() {
     // Older getter/setter pairs expose no receiver. Count invalidations so
     // an equal-valued switch is visible before the next flush.
     this.revision++
-    // A window listener can run before any of our capture listeners. Only
-    // a switch while the completed text was still intact can precede an edit.
-    const last = this.completed()
-    if (last) last.selected = this.node.value === last.echo
+    // A pre-existing window listener may run before our capture listener.
+    // When available, the current event identifies a switch inside capture.
+    if (!this.dispatch?.eventPhase && this.view) {
+      const event = this.view.event as InputEvent | undefined
+      if (
+        event?.eventPhase === 1 &&
+        event.target === this.node &&
+        event.type === 'input' &&
+        event.isComposing
+      )
+        this.dispatch = event
+    }
+    if (this.dispatch?.eventPhase === 1 && !edits.get(this.node)?.composing) this.captureRevision++
     super.invalidate()
   }
-  restart(event?: InputEvent) {
-    const last = this.completed()
-    return (
-      this.slot &&
-      last?.selected &&
-      event?.type === 'input' &&
-      event.isComposing &&
-      this.node.value !== last.echo
-    )
-  }
   override run(synchronousRead?: boolean) {
-    const last = this.completed()
-    // Native input can flush between capture listeners. Rendering over an
-    // unseen edit cancels the IME, turning its commit into a new keystroke.
-    // Give the target the rest of this dispatch, even if propagation stops.
-    if (
-      !synchronousRead &&
-      last?.selected === false &&
-      !last.stale &&
-      !last.refocused &&
-      this.node.matches(':focus')
-    ) {
+    // During trusted input a flush between capture listeners can cancel the
+    // IME and turn its commit into an ordinary keystroke on the next record.
+    // Defer only during this dispatch, even if propagation stops early.
+    if (!synchronousRead && this.dispatch?.eventPhase === 1) {
       this.deferred ??= setTimeout(() => {
         this.deferred = undefined
         super.run()
@@ -96,7 +114,12 @@ class InputEffect extends Reaction {
 // capture reaches the field. Replacing its value at that point aborts the
 // native insertion in WebKit. Wait for the real input, then apply just the
 // inserted text to the replacement at the original selection.
-function textEdits(node: TextInput, prepare: (event?: InputEvent) => void, clear: () => void) {
+function textEdits(
+  node: TextInput,
+  observer: InputEffect,
+  prepare: (event?: InputEvent, selected?: boolean) => void,
+  clear: () => void,
+) {
   let root: Node | undefined
   let handled: string | undefined
   let dispatch: Event | undefined
@@ -104,7 +127,7 @@ function textEdits(node: TextInput, prepare: (event?: InputEvent) => void, clear
   let insertion: { start: number; end: number; value?: string } | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   function settle(event?: Event) {
-    dispatch = prepared = undefined
+    observer.dispatch = dispatch = prepared = undefined
     const edit = insertion
     insertion = undefined
     if (timer !== undefined) clearTimeout(timer)
@@ -133,8 +156,16 @@ function textEdits(node: TextInput, prepare: (event?: InputEvent) => void, clear
     // Some keyboards omit beforeinput. Capture before an ancestor can
     // rebind the control, without rendering over the first composing edit.
     if (event.type === 'input') {
+      if (dispatch === event) return
       dispatch = event
-      prepare(input)
+      // Snapshot a pending selection before capture can invalidate a computed
+      // selector again. A delivered beforeinput already owns this edit.
+      const selected = !!observer.slot && observer.dispatch !== event
+      if (input.isComposing) {
+        observer.dispatch = event
+        timer ??= setTimeout(settle)
+      }
+      prepare(input, selected)
       return
     }
     if (!event.isTrusted || input.inputType !== 'insertText' || input.isComposing) return
@@ -145,16 +176,24 @@ function textEdits(node: TextInput, prepare: (event?: InputEvent) => void, clear
     // A canceled beforeinput has no corresponding input.
     timer = setTimeout(settle)
   }
+  function earlyInput(event: Event) {
+    if ((event as InputEvent).isComposing) capture(event)
+  }
   function focus() {
     // A focused control can change trees without an intervening blur.
     const next = node.getRootNode()
     if (root === next) return
     release()
     root = next
+    observer.view = node.ownerDocument.defaultView
+    observer.watchSelectors()
+    observer.view?.addEventListener('input', earlyInput, true)
     root.addEventListener('beforeinput', capture, true)
     root.addEventListener('input', capture, true)
   }
   function release() {
+    observer.view?.removeEventListener('input', earlyInput, true)
+    observer.view = null
     root?.removeEventListener('beforeinput', capture, true)
     root?.removeEventListener('input', capture, true)
     root = undefined
@@ -204,7 +243,13 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   const target = Array.isArray(binding) && (binding as [...typeof binding, (() => Target)?])[2]
   const opaque = !target && Array.isArray(binding)
   const observer = new InputEffect(sync, node, () => completion)
-  const revision = opaque ? () => observer.revision : queryRevision.get(binding)
+  // A stable receiver may itself forward to a reactive selector. Include
+  // invalidations during capture without rejecting later same-field edits.
+  const revision = opaque
+    ? () => observer.revision
+    : target
+      ? () => observer.captureRevision
+      : queryRevision.get(binding)
   function captureRevision() {
     // A pending branch change can replace the getter's dependencies. Track the
     // new branch now, without flushing unrelated jobs or replacing a preedit.
@@ -225,12 +270,14 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   let displayed: typeof before
   const render = textEdits(
     node,
-    (event) => {
+    observer,
+    (event, selected) => {
       if (composing || (before && event?.type !== 'beforeinput')) return
       if (event?.type === 'beforeinput') untrack(sync)
-      before = observer.restart(event)
-        ? { owner: capture(), generation: revision && untrack(revision) }
-        : displayed
+      before =
+        completion && selected && event?.isComposing
+          ? { owner: capture(), generation: revision && untrack(revision) }
+          : displayed
     },
     () => (before = undefined),
   )
@@ -262,7 +309,10 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   function finish(data?: string) {
     // A compositionend listener can switch records before the keyboard's
     // trailing input. The next implicit composition starts a fresh session.
-    if (composing) completion = { echo: node.value, data }
+    if (composing) {
+      completion = { echo: node.value, data }
+      observer.watchSelectors()
+    }
     composing = undefined
     const next = owner && target ? untrack(target) : undefined
     if (
@@ -511,7 +561,6 @@ type Completion = {
   repeated?: { echo: string; data?: string }
   stale?: boolean
   refocused?: boolean
-  selected?: boolean
 }
 function repeatEnd(last: Completion, echo: string, data?: string) {
   // A blur can produce a second end with the converted text. Either end
@@ -1141,13 +1190,14 @@ export function smartInput(
     const observer = new InputEffect(sync, node, () => completion)
     const render = textEdits(
       node,
-      (event) => {
+      observer,
+      (event, selected) => {
         if (composing || (before && event?.type !== 'beforeinput')) return
         // Blur alone can see a completed preedit. An actual input may
         // replace a digit with itself, so keep its raw text through blur.
         if (!event && completion?.echo === node.value) return
         if (event?.type === 'beforeinput') untrack(sync)
-        before = observer.restart(event) ? untrack(current) : previous
+        before = completion && selected && event?.isComposing ? untrack(current) : previous
       },
       () => {
         before = undefined
@@ -1306,6 +1356,7 @@ export function smartInput(
       // Keep the completed edit through a sync triggered by a compositionend
       // listener. A changed receiver, property or query revision invalidates it.
       completion = { echo: node.value, data }
+      observer.watchSelectors()
       if (!input(blurred)) completion.stale = true
       if (blurred && !node.validity.customError) {
         display(current().value)
@@ -1659,7 +1710,27 @@ export function createForm<
     formRebases.set(state, () => {
       const ticket = accepted
       const before = { ...read() }
+      let direct: T | undefined
       return (original) => {
+        if (typeof original !== 'function') {
+          // A setter can synchronously edit siblings. Only keep the named
+          // accessor's own transition when a form reads its raw value.
+          const current = { ...read() }
+          for (const [name, reset] of original) {
+            const key = name as Field<T>
+            if (
+              reset &&
+              Object.hasOwn(before, key) &&
+              Object.hasOwn(current, key) &&
+              Object.is(before[key], reset.previous) &&
+              Object.is(current[key], reset.value)
+            ) {
+              direct ??= {} as T
+              Object.defineProperty(direct, key, Object.getOwnPropertyDescriptor(current, key)!)
+            }
+          }
+          return
+        }
         // A conditional child may have already mounted during reset, or a
         // running effect may still be waiting for it. Only values changed by
         // discarding the original fields can correct the implicit defaults.
@@ -1671,14 +1742,19 @@ export function createForm<
           Object.is(before[key], values[key])
         let next: T | undefined
         let current: T | undefined
-        for (const key of Object.keys({ ...before, ...after }) as Field<T>[]) {
-          if (same(key, after) || !same(key, saved)) continue
-          // A store proxy or a plain property may change outside the cells
-          // captured at reset. Replay the old inputs before adopting a change.
-          current ??= original(() => ({ ...read() }))
-          if (!same(key, current) || accepted !== ticket) continue
+        for (const key of Object.keys({ ...before, ...direct, ...after }) as Field<T>[]) {
+          if (!same(key, saved)) continue
+          const source = direct && Object.hasOwn(direct, key) ? direct : after
+          if (source === after) {
+            if (same(key, after)) continue
+            // A store proxy or a plain property may change outside the cells
+            // captured at reset. Replay the old inputs before adopting a change.
+            current ??= original(() => ({ ...read() }))
+            if (accepted !== ticket) return
+            if (!same(key, current)) continue
+          }
           next ??= { ...saved }
-          const property = Object.getOwnPropertyDescriptor(after, key)
+          const property = Object.getOwnPropertyDescriptor(source, key)
           if (property) Object.defineProperty(next, key, property)
           else delete next[key]
         }

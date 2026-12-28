@@ -21,6 +21,8 @@ function Editor() {
 }
 window.startEditor=()=>mount(Editor,'#app')
 window.startNative=(kind,row)=>mount(()=>{
+  if(kind==='committed') return <input bind:committed={row.value.name} />
+  if(kind==='delayed') return <input bind:value={row.value.name} debounce={40} />
   if(kind==='money') return <form><input name="price" bind:money={row.value.name} debounce={40} /></form>
   if(kind==='number') return <input type="number" bind:number={row.value.name} debounce={40} />
   return <input bind:value={row.value.name} debounce={250} />
@@ -61,7 +63,7 @@ export async function checkOwnership(browser) {
     await checkCanceledKey(page)
     await checkNativeFocus(page)
     await checkMoneyEdits(page)
-    if (browser.browserType().name() === 'chromium') await checkImplicitMoney(page)
+    if (browser.browserType().name() === 'chromium') await checkImplicitRestart(page)
 
     for (const kind of ['committed', 'delayed'])
       for (const swap of ['none', 'before', 'listener', 'refocus']) {
@@ -785,7 +787,7 @@ async function checkMoneyEdits(page) {
 
 // The first visible event of the second composition is a trusted partial
 // edit. Native dispatch can flush a reactive switch between capture listeners.
-async function checkImplicitMoney(page) {
+async function checkImplicitRestart(page) {
   const session = await page.context().newCDPSession(page)
   async function compose(text) {
     await session.send('Input.imeSetComposition', {
@@ -797,19 +799,30 @@ async function checkImplicitMoney(page) {
     await page.waitForTimeout(80)
   }
   try {
-    for (const reactive of [false, true]) {
-      for (const capture of ['window', 'document']) {
+    for (const kind of ['committed', 'delayed', 'money']) {
+      const money = kind === 'money'
+      const modes = ['baseline', 'refocus', 'same digit', 'intermediate']
+      if (money) modes.push('plain window', 'plain document', 'document')
+      for (const mode of modes) {
         await page.evaluate(
-          ([reactive, capture]) => {
-            const first = { name: 1205 }
-            const second = { name: 9900 }
-            const row = reactive ? window.testApi.signal(first) : { value: first }
-            const stop = window.startNative('money', row)
+          ([kind, money, mode]) => {
+            const first = { name: money ? 1205 : 'first' }
+            const second = { name: money ? 9900 : 'other' }
+            const row = mode.startsWith('plain') ? { value: first } : window.testApi.signal(first)
+            const stop = window.startNative(kind, row)
             const field = document.querySelector('#app input')
-            const outer = capture === 'window' ? window : document
+            const outer = mode.endsWith('document') ? document : window
             const options = { capture: true, once: true }
             let seen
-            window.armMoney = () => {
+            window.armRestart = async () => {
+              if (mode === 'refocus') {
+                field.blur()
+                field.focus()
+              }
+              if (mode === 'intermediate') {
+                row.value = { name: money ? 3456 : '34.56' }
+                await window.testApi.nextTick()
+              }
               for (const type of ['compositionstart', 'beforeinput'])
                 window.addEventListener(type, (event) => event.stopPropagation(), options)
               outer.addEventListener(
@@ -823,24 +836,28 @@ async function checkImplicitMoney(page) {
               field.setSelectionRange(4, 5)
               return first.name
             }
-            window.readMoney = () => {
-              const result = [seen, first.name, second.name, field.value]
+            window.readRestart = () => {
+              const result = [seen, first.name, second.name, field.value, field.validity.valid]
               stop()
-              delete window.armMoney
-              delete window.readMoney
+              delete window.armRestart
+              delete window.readRestart
               return result
             }
             field.focus()
+            field.select()
           },
-          [reactive, capture],
+          [kind, money, mode],
         )
         await compose('23.45')
-        assert.equal(await page.evaluate(() => window.armMoney()), 2345)
-        await compose('6')
+        const first = money ? 2345 : '23.45'
+        assert.equal(await page.evaluate(() => window.armRestart()), first)
+        const digit = mode === 'same digit' ? '5' : '6'
+        await compose(digit)
+        const edit = (mode === 'intermediate' ? '34.5' : '23.4') + digit
         assert.deepEqual(
-          await page.evaluate(() => window.readMoney()),
-          [[true, true, '23.46'], 2345, 9900, '99.00'],
-          'Implicit money edit in ' + capture + ' capture, reactive=' + reactive,
+          await page.evaluate(() => window.readRestart()),
+          [[true, true, edit], first, money ? 9900 : 'other', money ? '99.00' : 'other', true],
+          'Implicit ' + kind + ' restart, ' + mode,
         )
       }
     }
@@ -858,7 +875,7 @@ async function checkShadowLifetime(page) {
     const main = document.querySelector('#app')
     function counts() {
       const result = []
-      for (const root of [document, shadow]) {
+      for (const root of [window, document, shadow]) {
         for (const type of ['beforeinput', 'input']) {
           // Each binding tests the event target before handling the edit.
           // Count callbacks without retaining the registered functions.

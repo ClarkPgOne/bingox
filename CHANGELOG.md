@@ -1,5 +1,12 @@
 # Changelog
 
+## BingoX 1.8.0-rc.11 (local release candidate)
+
+- Apply successive model writes after composition and keep edits with the displayed record when selection or focus changes during input.
+- Restore draft baselines for custom cells, preserve newer acknowledgements during storage removal and avoid recomputing unrelated defaults.
+- Keep late controls with their original stream region after `finish()`. Retry a replacement host when a busy activation returns.
+- Avoid allocating an unused context slot on list observers. Keep the active-reader shortcut for large forms.
+
 ## BingoX 1.8.0-rc.10 (local release candidate)
 
 - Keep late composition edits with the displayed record across window capture and focus changes.

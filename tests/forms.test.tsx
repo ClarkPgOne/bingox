@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { compile } from '@bingox/compiler'
-import { computed, effect, flushSync, mount, nextTick, signal } from 'bingox'
+import { computed, createDependency, effect, flushSync, mount, nextTick, signal } from 'bingox'
 import { formElement } from 'bingox/forms'
 import { element as claim, hydrate } from 'bingox/hydrate'
 import { element, renderToString } from 'bingox/server'
@@ -746,6 +746,178 @@ it.each(['committed', 'accessor', 'delayed', 'money'])(
     }
   },
 )
+
+it.each(['committed', 'signal', 'delayed', 'money', 'record money'])(
+  'submits the latest %s model after successive renders following composition',
+  async (kind) => {
+    vi.useFakeTimers()
+    const form = document.body.appendChild(document.createElement('form'))
+    const row = signal({ text: 'first', cents: 1205 })
+    const text = signal('first')
+    const price = signal(1205)
+    const money = kind.includes('money')
+    const stop = mount(() => {
+      if (kind === 'committed') return <input name="field" bind:committed={row.value.text} />
+      if (kind === 'delayed') return <input name="field" bind:value={text.value} debounce={30} />
+      if (kind === 'money') return <input name="field" bind:money={price.value} debounce={30} />
+      if (kind === 'record money')
+        return <input name="field" bind:money={row.value.cents} debounce={30} />
+      return <input name="field" bind:committed={text.value} />
+    }, form)
+    try {
+      const field = form.querySelector('input')!
+      const submitted: FormDataEntryValue[] = []
+      form.onsubmit = (event) => {
+        event.preventDefault()
+        submitted.push(new FormData(form).get('field')!)
+      }
+      field.focus()
+      field.dispatchEvent(new CompositionEvent('compositionstart'))
+      field.value = '23.45'
+      field.dispatchEvent(new InputEvent('input', { isComposing: true }))
+      field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+      vi.advanceTimersByTime(50)
+      for (const [name, cents] of [
+        ['middle', 9900],
+        ['third', 3567],
+      ] as const) {
+        row.value = { text: name, cents }
+        text.value = name
+        price.value = cents
+        await nextTick()
+        flushSync()
+        form.requestSubmit()
+      }
+      expect(submitted).toEqual(money ? ['99.00', '35.67'] : ['middle', 'third'])
+    } finally {
+      stop()
+      form.remove()
+      vi.useRealTimers()
+    }
+  },
+)
+
+it.each(['committed', 'accessor', 'forwarded', 'delayed', 'money'])(
+  'distinguishes a prior %s selection from a switch during capture, even through a computed row',
+  async (kind) => {
+    vi.useFakeTimers()
+    try {
+      for (const mode of [
+        'changed',
+        'matching',
+        'intervening',
+        'capture',
+        'computed capture',
+        'early capture',
+      ]) {
+        const host = document.body.appendChild(document.createElement('div'))
+        const first = { text: 'first', cents: 1205 }
+        const middle = { text: 'middle', cents: 9900 }
+        const third = { text: 'third', cents: 3567 }
+        const selection = signal(first)
+        const during = mode.endsWith('capture')
+        const money = kind === 'money'
+        const switchRow = () => (selection.value = third)
+        if (mode === 'early capture')
+          window.addEventListener('input', switchRow, { capture: true, once: true })
+        const stop = mount(() => {
+          const row = during && mode !== 'capture' ? computed(() => selection.value) : selection
+          const via = {
+            get text() {
+              return row.value.text
+            },
+            set text(next: string) {
+              row.value.text = next
+            },
+          }
+          if (money) return <input bind:money={row.value.cents} debounce={30} />
+          if (kind === 'committed') return <input bind:committed={row.value.text} />
+          if (kind === 'forwarded') return <input bind:committed={via.text} />
+          if (kind === 'delayed') return <input bind:value={row.value.text} debounce={30} />
+          return formElement(
+            'input',
+            {
+              'bind:committed': [() => row.value.text, (value) => (row.value.text = String(value))],
+            },
+            [],
+          )
+        }, host)
+        try {
+          const field = host.querySelector('input')!
+          field.focus()
+          field.dispatchEvent(new CompositionEvent('compositionstart'))
+          field.value = '23.45'
+          field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+          vi.advanceTimersByTime(50)
+          if (mode === 'intervening') {
+            selection.value = middle
+            await nextTick()
+          }
+          selection.value = during ? middle : third
+          if (during && mode !== 'early capture')
+            window.addEventListener('input', switchRow, { capture: true, once: true })
+          const edit = { inputType: 'insertCompositionText', bubbles: true }
+          field.value = mode === 'matching' ? '23.45' : '23.46'
+          field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: true }))
+          field.value = '23.47'
+          field.dispatchEvent(new InputEvent('input', edit))
+          vi.advanceTimersByTime(50)
+          await nextTick()
+          expect(middle).toEqual({ text: 'middle', cents: 9900 })
+          expect(money ? first.cents : first.text).toBe(money ? 2345 : '23.45')
+          expect(money ? third.cents : third.text).toBe(
+            money ? (during ? 3567 : 2347) : during ? 'third' : '23.47',
+          )
+          expect(field.value).toBe(during ? (money ? '35.67' : 'third') : '23.47')
+        } finally {
+          window.removeEventListener('input', switchRow, true)
+          stop()
+          host.remove()
+        }
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  },
+)
+
+it('releases nested computed inputs when a focused editor changes branches or unmounts', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const sources = [createDependency(), createDependency()]
+  const records = [{ name: 'first' }, { name: 'second' }]
+  const index = signal(0)
+  const reads = vi.fn()
+  const stop = mount(() => {
+    const branch = computed(() => {
+      const active = index.value
+      sources[active].track()
+      reads()
+      return records[active]
+    })
+    const row = computed(() => branch.value)
+    return <input bind:committed={row.value.name} />
+  }, host)
+  try {
+    const field = host.querySelector('input')!
+    field.focus()
+    field.dispatchEvent(new CompositionEvent('compositionstart'))
+    field.value = 'edited'
+    field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+    index.value = 1
+    expect(reads).toHaveBeenCalledTimes(1)
+    await nextTick()
+    expect(field.value).toBe('second')
+    expect(sources[0].empty).toBe(true)
+    expect(sources[1].empty).toBe(false)
+    sources[0].notify()
+    await nextTick()
+    expect(reads).toHaveBeenCalledTimes(2)
+  } finally {
+    stop()
+    host.remove()
+  }
+  expect(sources.every((source) => source.empty)).toBe(true)
+})
 
 it('checks the displayed owner even if an edit without beforeinput leaves the same text', () => {
   const host = document.body.appendChild(document.createElement('div'))

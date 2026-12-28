@@ -52,8 +52,10 @@ export function cancel(job: Job) {
 export function reportErrors(errors: [unknown, ...unknown[]], aggregate?: boolean): never
 export function reportErrors(errors: unknown[], aggregate?: boolean): void
 export function reportErrors(errors: unknown[], aggregate?: boolean) {
-  if (!aggregate && errors.length === 1) throw errors[0]
-  if (errors.length) throw new AggregateError(errors, 'BingoX: batch failed')
+  if (errors.length)
+    throw errors.length === 1 && !aggregate
+      ? errors[0]
+      : new AggregateError(errors, 'BingoX: batch failed')
 }
 function flush() {
   if (initialSize) return

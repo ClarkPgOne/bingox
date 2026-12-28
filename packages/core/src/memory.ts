@@ -1,4 +1,10 @@
-import { draftContext, formRebases, formSaves, formTickets } from './draft-context.js'
+import {
+  draftContext,
+  formRebases,
+  formSaves,
+  formTickets,
+  type AdapterResets,
+} from './draft-context.js'
 import {
   effect,
   flushSync,
@@ -51,7 +57,7 @@ interface Removal {
   run(): void
   enqueue?(action: () => void): void
   pending?: string
-  changed?(stored: string | null | undefined, unverified: boolean): void
+  followers?: ((stored: string | null | undefined, unverified: boolean) => void)[]
 }
 
 interface DraftScope {
@@ -59,7 +65,7 @@ interface DraftScope {
   pending?: PendingSave
   discarding?: {
     fields: Set<DraftField>
-    restored?: boolean
+    restored?: Map<Signal<unknown>, { name: string; previous: string; value: unknown }>
     mounted: boolean
     clears: Map<string, Removal>
   }
@@ -167,11 +173,13 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
         // A replacement may itself have been remounted before its queued
         // write reached disk. Follow the bytes written by this tab only.
         awaitingRemoval = true
-        removal.changed = (stored, shadowed) => {
+        // A queued acknowledgement still needs the deletion result even
+        // after another mount takes over the same slot.
+        ;(removal.followers ??= []).push((stored, shadowed) => {
           if (!awaitingRemoval) return
           observed = stored
           unverified = shadowed
-        }
+        })
         return removal.pending
       }
       const now = Date.now()
@@ -284,7 +292,7 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
         if (target.getItem(key) !== observed) return
         target.removeItem(key)
         observed = null
-        removal?.changed?.(null, false)
+        removal?.followers?.forEach((follow) => follow(null, false))
         return
       }
     } catch {
@@ -323,7 +331,7 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
     removal.pending = data
     const write = () => {
       action()
-      removal.changed?.(observed, unverified)
+      removal.followers?.forEach((follow) => follow(observed, unverified))
     }
     removal.enqueue(removal.enqueue === update ? write : () => update(write))
   }
@@ -442,19 +450,27 @@ function restore<T>(
       },
       discard() {
         if (baseline === undefined) return
-        const restore = scope.fields.has(field) && field.read() !== baseline
+        const mounted = scope.fields.has(field)
+        const previous = mounted ? field.read() : undefined
         // A getter may have unmounted this field and released its slot.
         if (!scope.discarding?.fields.delete(field)) return
         revision++
         last = baseline
-        if (restore) {
-          scope.discarding.restored = true
-          cell.value = JSON.parse(baseline, snapshotValue)
+        if (mounted && previous !== baseline) {
+          // An accessor backed by a dependency or proxy may have no signal
+          // to replay. Preserve its prior bytes before invoking the setter.
+          const restored = (scope.discarding.restored ??= new Map())
+          const value = JSON.parse(baseline, snapshotValue)
+          if (previous !== undefined) restored.set(cell, { name, previous, value })
+          cell.value = value
         }
         slot.clear(true)
       },
       project(values) {
-        if (baseline !== undefined) values.set(cell, JSON.parse(baseline, snapshotValue))
+        // Preserve live object identity and cached computed values when
+        // this owner already holds the default.
+        if (baseline !== undefined && field.read() !== baseline)
+          values.set(cell, JSON.parse(baseline, snapshotValue))
       },
     }
     if (scope.discarding) scope.discarding.mounted = true
@@ -659,11 +675,23 @@ export function useDraft<T>(form?: {
           // When reset already restored every field, no incoming defaults can
           // supersede the accepted form. Avoid sampling later plain edits.
           if (reconcile && (reset.restored || reset.mounted)) {
-            // A remembered adapter may have reset an underlying plain signal.
-            // Freeze those values now, before cleanup or a nested flush allows
-            // a newer edit. Incoming field owners still supply their defaults.
-            const incoming = new Map<Signal<unknown>, unknown>()
-            for (const cell of values.keys()) incoming.set(cell, cell.value)
+            // Keep ordinary inputs frozen, including sibling edits made by
+            // a setter. Only the restored fields change in the incoming view.
+            const incoming = new Map(values)
+            const original = new Map<Signal<unknown>, unknown>()
+            const adapters: AdapterResets = new Map()
+            reset.restored?.forEach(({ name, previous, value }, cell) => {
+              incoming.set(cell, value)
+              if (values.has(cell)) {
+                original.set(cell, values.get(cell))
+              } else {
+                const prior: unknown = JSON.parse(previous, snapshotValue)
+                values.set(cell, prior)
+                original.set(cell, prior)
+                adapters.set(name, adapters.has(name) ? undefined : { previous: prior, value })
+              }
+            })
+            if (adapters.size) withDefaults(original, () => reconcile(adapters))
             new Rebase(() => {
               if (!active) return
               for (const field of scope.fields) field.project(incoming)
