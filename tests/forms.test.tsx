@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { compile } from '@bingox/compiler'
-import { computed, effect, mount, nextTick, signal } from 'bingox'
+import { computed, effect, flushSync, mount, nextTick, signal } from 'bingox'
 import { formElement } from 'bingox/forms'
 import { element as claim, hydrate } from 'bingox/hydrate'
 import { element, renderToString } from 'bingox/server'
@@ -678,6 +678,67 @@ it.each(['committed', 'accessor', 'delayed'])(
             stop()
             host.remove()
           }
+        }
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  },
+)
+
+it.each(['committed', 'accessor', 'delayed', 'money'])(
+  'keeps a partial %s restart with its displayed owner through window and document capture',
+  async (kind) => {
+    vi.useFakeTimers()
+    try {
+      for (const target of [window, document]) {
+        const host = document.body.appendChild(document.createElement('div'))
+        const first = { name: 'abc', cents: 1205 }
+        const second = { name: 'untouched', cents: 9900 }
+        const row = signal(first)
+        const stop = mount(() => {
+          if (kind === 'money') return <input bind:money={row.value.cents} debounce={30} />
+          if (kind === 'committed') return <input bind:committed={row.value.name} />
+          if (kind === 'delayed') return <input bind:value={row.value.name} debounce={30} />
+          return formElement(
+            'input',
+            { 'bind:committed': [() => row.value.name, (v) => (row.value.name = String(v))] },
+            [],
+          )
+        }, host)
+        const field = host.querySelector('input')!
+        const switchRow = () => {
+          row.value = second
+          // Native event delivery can flush between listeners.
+          if (target === document) flushSync()
+        }
+        try {
+          // Register before focus so even the earliest binding listener may run second.
+          target.addEventListener('input', switchRow, { capture: true, once: true })
+          field.focus()
+          field.dispatchEvent(new CompositionEvent('compositionstart'))
+          field.value = kind === 'money' ? '23.45' : 'abcd'
+          field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+          vi.advanceTimersByTime(50)
+          await nextTick()
+          const data = kind === 'money' ? '6' : 'e'
+          const edit = { inputType: 'insertCompositionText', data, bubbles: true, composed: true }
+          field.setRangeText(data, 4, field.value.length)
+          field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: true }))
+          await nextTick()
+          expect(field.value).toBe(kind === 'money' ? '23.46' : 'abcde')
+          field.dispatchEvent(new InputEvent('input', edit))
+          vi.advanceTimersByTime(50)
+          await nextTick()
+          expect(first).toEqual(
+            kind === 'money' ? { name: 'abc', cents: 2345 } : { name: 'abcd', cents: 1205 },
+          )
+          expect(second).toEqual({ name: 'untouched', cents: 9900 })
+          expect(field.value).toBe(kind === 'money' ? '99.00' : 'untouched')
+        } finally {
+          target.removeEventListener('input', switchRow, true)
+          stop()
+          host.remove()
         }
       }
     } finally {

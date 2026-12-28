@@ -26,17 +26,56 @@ let context: InternalFrame | undefined
 // Only the implicit form baseline read sees this view. Nested observers keep
 // tracking live values. No temporary signal writes, revisions or notifications.
 let defaults:
-  ((cell: ReadonlySignal<unknown>, compute?: () => unknown, frame?: Frame) => unknown) | undefined
+  | ((
+      cell: ReadonlySignal<unknown>,
+      compute?: () => unknown,
+      frame?: Frame,
+      dirty?: boolean | null,
+    ) => unknown)
+  | undefined
 
 /** @internal Read the incoming fields without replacing their drafts. */
-export function withDefaults(values: Map<Signal<unknown>, unknown>, read: () => void) {
+export function withDefaults<T>(
+  values: Map<Signal<unknown>, unknown>,
+  read: () => T,
+  capture = false,
+): T {
   const previous = defaults
   const cache = new Map<ReadonlySignal<unknown>, unknown>()
   const reading = Symbol()
   const scope = new Scope()
-  defaults = (cell, compute, frame) => {
-    if (!compute)
+  // Walk the existing inputs, never the subscribers. Preserve unrelated live
+  // caches, including dependencies deliberately sampled with untrack().
+  const seen = new Map<Computed<unknown>, boolean>()
+  function changes(dep?: Dependency): boolean {
+    if (dep instanceof Cell) {
+      if (capture) values.set(dep, dep.peek())
+      return values.has(dep) && !Object.is(values.get(dep), dep.peek())
+    }
+    if (dep instanceof AdapterDependency) return values.has(dep.adapter)
+    return dep?.computed ? affected(dep.computed) : false
+  }
+  function affected(node: Computed<unknown>): boolean {
+    if (seen.has(node)) return seen.get(node)!
+    seen.set(node, true)
+    const changed = changes(node.firstDep) || changes(node.second) || !!node.rest?.some(changes)
+    seen.set(node, changed)
+    return changed
+  }
+  defaults = (cell, compute, frame, dirty) => {
+    if (!compute) {
+      if (capture && cell instanceof Cell) values.set(cell, cell.peek())
       return values.has(cell) ? values.get(cell) : cell instanceof Cell ? cell.peek() : cell.value
+    }
+    if (dirty === false && cell instanceof Computed && !affected(cell)) {
+      const current = defaults
+      defaults = undefined
+      try {
+        return cell.value
+      } finally {
+        defaults = current
+      }
+    }
     // Use a private cache and lifetime. An inferred baseline must retain
     // computed identity and providers without mutating the live graph.
     if (cache.has(cell)) {
@@ -58,16 +97,11 @@ export function withDefaults(values: Map<Signal<unknown>, unknown>, read: () => 
     }
   }
   try {
-    read()
+    return read()
   } finally {
     defaults = previous
     scope.stop()
   }
-}
-
-/** @internal Deep and user-supplied signals can have their own accessors. */
-export function draftValue<T>(cell: Signal<T>): T {
-  return defaults && !active ? (defaults(cell) as T) : cell.value
 }
 
 /** @internal Shared by the optional component and server entries. */
@@ -194,6 +228,8 @@ export function createDependency(): { track(): void; notify(): void; readonly em
 
 /** Low-level subscription slot shared by signals and the optional store. */
 export class Dependency {
+  /** @internal Follow computed inputs only during a draft projection. */
+  declare computed?: Computed<unknown>
   get empty() {
     return !this.first
   }
@@ -236,6 +272,25 @@ export class Dependency {
   }
 }
 
+// Wrapped accessors need an identity in the graph even when they expose only
+// their underlying signal's dependencies. The adapter still owns notifications.
+class AdapterDependency extends Dependency {
+  constructor(readonly adapter: Signal<unknown>) {
+    super()
+  }
+}
+const adapters = new WeakMap<Signal<unknown>, AdapterDependency>()
+
+/** @internal Deep and user-supplied signals can have their own accessors. */
+export function draftValue<T>(cell: Signal<T>): T {
+  if (active instanceof Computed && !(cell instanceof Cell)) {
+    let dep = adapters.get(cell)
+    if (!dep) adapters.set(cell, (dep = new AdapterDependency(cell)))
+    dep.track()
+  }
+  return !active && defaults ? (defaults(cell) as T) : cell.value
+}
+
 export class Cell<T> extends Dependency implements Signal<T> {
   peek() {
     return this.data
@@ -249,7 +304,7 @@ export class Cell<T> extends Dependency implements Signal<T> {
   }
   get value() {
     this.track()
-    return defaults && !active ? (defaults(this) as T) : this.data
+    return !active && defaults ? (defaults(this) as T) : this.data
   }
   set value(next: T) {
     this.write(next)
@@ -275,14 +330,16 @@ export function signal<T>(initial: T, field?: unknown): Signal<T> {
 export abstract class Reaction<Result = unknown> extends Scope {
   /** @internal */
   declare firstDep?: Dependency
-  declare private second?: Dependency
-  declare private rest?: Dependency[]
+  /** @internal */
+  declare second?: Dependency
+  /** @internal */
+  declare rest?: Dependency[]
   declare protected context?: Frame
   declare protected parent: Scope | undefined
   // Bindings owned only by their scope need no permanent reference back to it.
   constructor(attached = true, retainParent = true) {
     super()
-    if (context) this.context = context
+    this.context = context
     if (attached) {
       if (retainParent) this.parent = owner
       owner?.add(this)
@@ -296,11 +353,8 @@ export abstract class Reaction<Result = unknown> extends Scope {
   }
   protected unlink() {
     this.firstDep?.remove(this)
-    this.firstDep = undefined
-    const second = this.second
-    if (!second) return
-    second.remove(this)
-    this.second = undefined
+    this.second?.remove(this)
+    this.second = this.firstDep = undefined
     const deps = this.rest
     // Reuse short arrays and release oversized buffers after a large read.
     if (deps) {
@@ -317,14 +371,14 @@ export abstract class Reaction<Result = unknown> extends Scope {
     this.stopped = true
     cancel(this)
     this.parent?.delete(this, true)
-    this.context = this.parent = undefined
+    this.parent = this.context = undefined
     this.#reset()
   }
   // Reruns keep any new dependencies on failure so a later write can recover.
   protected track() {
-    const previous = active,
-      frame = context,
-      parent = owner
+    const parent = owner,
+      previous = active,
+      frame = context
     context = this.context
     owner = active = this
     try {
@@ -398,16 +452,17 @@ class Computed<T> extends Reaction implements ReadonlySignal<T> {
   readonly #read: () => T
   constructor(read: () => T) {
     super()
+    this.#dep.computed = this
     this.#read = read
   }
   override stop() {
-    this.#cached = undefined as T
+    this.#cached = (this.#dep.computed = undefined) as T
     super.stop()
   }
   override invalidate() {
     // A failed read is dirty but remains linked for a future retry. A pending
     // invalidation has already unlinked its inputs. Ignore in-flight writes.
-    if (!this.firstDep || this.#dirty === null) return
+    if (this.#dirty === null || !this.firstDep) return
     this.#dirty = true
     this.#cached = undefined as T
     // Retain cleanup callbacks until reevaluation, but release obsolete inputs now.
@@ -428,9 +483,9 @@ class Computed<T> extends Reaction implements ReadonlySignal<T> {
     }
   }
   get value() {
-    // Projected inputs bypass the live computed cache in both directions.
+    // The optional draft projection decides whether this cache remains valid.
     if (this.stopped) return untrack(this.#read)
-    if (defaults && !active) return defaults(this, this.#read, this.context) as T
+    if (!active && defaults) return defaults(this, this.#read, this.context, this.#dirty) as T
     if (this.#dirty === null) throw new Error('BingoX: circular computed')
     this.#dep.track()
     if (this.#dirty) this.run(true)

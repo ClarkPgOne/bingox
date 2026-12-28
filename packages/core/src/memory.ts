@@ -46,13 +46,22 @@ function receipt(save: PendingSave) {
   return () => save.accept?.() ?? false
 }
 
+interface Removal {
+  observed: string
+  run(): void
+  enqueue?(action: () => void): void
+  pending?: string
+  changed?(stored: string | null | undefined, unverified: boolean): void
+}
+
 interface DraftScope {
   fields: Set<DraftField>
   pending?: PendingSave
   discarding?: {
     fields: Set<DraftField>
+    restored?: boolean
     mounted: boolean
-    clears: Map<string, { observed: string; run(): void; removed?(): void }>
+    clears: Map<string, Removal>
   }
 }
 
@@ -151,14 +160,19 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
       // An earlier owner may have left during form.reset(). Its disk removal
       // waits for the other fields, but the replacement must not load its draft.
       const removal = settings.scope?.discarding?.clears.get(key)
-      if (stored != null && removal?.observed === stored) {
-        // A successful removal belongs to this tab. Follow it unless this
-        // owner has already written again inside the storage callback.
+      if (
+        removal &&
+        (removal.observed === stored || (stored == null && removal.pending !== undefined))
+      ) {
+        // A replacement may itself have been remounted before its queued
+        // write reached disk. Follow the bytes written by this tab only.
         awaitingRemoval = true
-        removal.removed = () => {
-          if (awaitingRemoval) observed = null
+        removal.changed = (stored, shadowed) => {
+          if (!awaitingRemoval) return
+          observed = stored
+          unverified = shadowed
         }
-        return
+        return removal.pending
       }
       const now = Date.now()
       const expired = (item: Snapshot) =>
@@ -250,25 +264,33 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
     awaitingRemoval = false
     const clears = settings.scope?.discarding?.clears
     const removal = clears?.get(key)
-    clears?.delete(key)
     memory.delete(key)
-    if (observed == null || unverified) return
+    if (observed == null || unverified) {
+      clears?.delete(key)
+      return
+    }
     if (clears && defer) {
       // Retire the slot now. A replacement write or a later edit cancels
       // this removal, even if it happens to serialize to the same bytes.
       clears.set(key, { observed, run: () => update(() => clear()) })
       return
     }
-    if (target) {
-      try {
+    // An adapter can remount this key before calling native removeItem.
+    // Keep masking the discarded bytes and serialize replacement writes
+    // behind that call, even though the new owner has its own slot.
+    if (removal) removal.enqueue = update
+    try {
+      if (target) {
         if (target.getItem(key) !== observed) return
         target.removeItem(key)
         observed = null
-        removal?.removed?.()
+        removal?.changed?.(null, false)
         return
-      } catch {
-        // Keep the tombstone while access is blocked.
       }
+    } catch {
+      // Keep the tombstone while access is blocked.
+    } finally {
+      if (removal && clears?.get(key) === removal) clears.delete(key)
     }
     memory.set(key, { data: '', expires: 0, previous: observed, cleared: true })
     if (memory.size > 1024) memory.delete(memory.keys().next().value!)
@@ -293,10 +315,22 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
       pending = undefined
     }
   }
+  function schedule(action: () => void, data?: string) {
+    const removal = settings.scope?.discarding?.clears.get(key)
+    if (!removal?.enqueue) return update(action)
+    // Make the newest edit available to another mount while the adapter
+    // still owns the physical slot. Publish its observed bytes on completion.
+    removal.pending = data
+    const write = () => {
+      action()
+      removal.changed?.(observed, unverified)
+    }
+    removal.enqueue(removal.enqueue === update ? write : () => update(write))
+  }
   return {
     load,
-    save: (data: string, conditional?: boolean) => update(() => save(data, conditional)),
-    clear: (defer = false) => update(() => clear(defer)),
+    save: (data: string, conditional?: boolean) => schedule(() => save(data, conditional), data),
+    clear: (defer = false) => schedule(() => clear(defer)),
   }
 }
 
@@ -413,7 +447,10 @@ function restore<T>(
         if (!scope.discarding?.fields.delete(field)) return
         revision++
         last = baseline
-        if (restore) cell.value = JSON.parse(baseline, snapshotValue)
+        if (restore) {
+          scope.discarding.restored = true
+          cell.value = JSON.parse(baseline, snapshotValue)
+        }
         slot.clear(true)
       },
       project(values) {
@@ -614,14 +651,23 @@ export function useDraft<T>(form?: {
         scope.discarding = reset
         try {
           form?.reset()
-          const reconcile = form && formRebases.get(form)?.()
+          // Capture the cells read by the form while its original owners are known.
+          const capture = form && formRebases.get(form)
+          const values = new Map<Signal<unknown>, unknown>()
+          const reconcile = capture && withDefaults(values, capture, true)
           for (const field of reset.fields) field.discard()
-          if (reconcile) {
+          // When reset already restored every field, no incoming defaults can
+          // supersede the accepted form. Avoid sampling later plain edits.
+          if (reconcile && (reset.restored || reset.mounted)) {
+            // A remembered adapter may have reset an underlying plain signal.
+            // Freeze those values now, before cleanup or a nested flush allows
+            // a newer edit. Incoming field owners still supply their defaults.
+            const incoming = new Map<Signal<unknown>, unknown>()
+            for (const cell of values.keys()) incoming.set(cell, cell.value)
             new Rebase(() => {
               if (!active) return
-              const values = new Map<Signal<unknown>, unknown>()
-              for (const field of scope.fields) field.project(values)
-              withDefaults(values, reconcile)
+              for (const field of scope.fields) field.project(incoming)
+              withDefaults(incoming, () => reconcile((read) => withDefaults(values, read)))
             }).invalidate()
             flushSync()
           }

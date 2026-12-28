@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createContext } from 'bingox/components'
-import { flushSync, mount, onCleanup, signal } from 'bingox'
+import { createRoot, flushSync, mount, onCleanup, signal } from 'bingox'
 import { element as h, hydrateStream, type StreamHydration } from 'bingox/hydrate'
 import {
   defer,
@@ -18,40 +18,137 @@ async function render(...sections: StreamSection[]) {
 }
 
 describe('ordered stream boundaries', () => {
-  it('isolates sibling context when a render error finishes the current delivery', async () => {
+  it.each(['observer', 'manual retry'])(
+    'isolates sibling context when an error handler finishes during %s',
+    async (mode) => {
+      const root = document.createElement('main')
+      const account = createContext('guest')
+      const version = signal(0)
+      const x = '<div data-bingox-boundary="x"></div><!--bx:ready-->'
+      if (mode === 'manual retry') root.innerHTML = x
+      let pending: string[] | undefined
+      let restored: string | undefined
+      let captured: string | undefined
+      let stream: StreamHydration | undefined
+      stream = hydrateStream(
+        root,
+        {
+          x() {
+            account.provide('private X')
+            throw Error('Waiting for X')
+          },
+          a() {
+            captured = account.use()
+            return h('input', { value: () => account.use() + ' ' + version.value }, [])
+          },
+        },
+        {
+          onError({ boundary, kind }) {
+            if (!stream || boundary !== 'x' || kind !== 'render') return
+            pending = stream.finish()
+            restored = account.use()
+          },
+        },
+      )
+      try {
+        root.insertAdjacentHTML(
+          'beforeend',
+          (mode === 'observer' ? x : '') +
+            '<div data-bingox-boundary="a"><input></div><!--bx:ready-->',
+        )
+        if (mode === 'manual retry') expect(stream.retry('x')).toBe(false)
+        await Promise.resolve()
+        expect(pending).toEqual(['x'])
+        expect(restored).toBe('private X')
+        expect(captured).toBe('guest')
+        const input = root.querySelector('input')!
+        expect(input.value).toBe('guest 0')
+        version.value++
+        flushSync()
+        expect(input.value).toBe('guest 1')
+      } finally {
+        stream.dispose()
+      }
+    },
+  )
+
+  it('keeps the stream provider for observer activation and direct sibling retries', async () => {
     const root = document.createElement('main')
     const account = createContext('guest')
-    let pending: string[] | undefined
-    let restored: string | undefined
-    const stream = hydrateStream(
-      root,
-      {
-        x() {
-          account.provide('private X')
-          throw Error('Waiting for X')
+    let waiting = true
+    const { stream, stop } = createRoot((stop) => {
+      account.provide('shared')
+      const stream: StreamHydration = hydrateStream(root, {
+        a() {
+          if (waiting) throw Error('Waiting for A')
+          account.provide('private A')
+          stream.retry('b')
+          return account.use()
         },
-        a: () => h('input', { value: account.use() }, []),
-      },
-      {
-        onError({ boundary, kind }) {
-          if (boundary !== 'x' || kind !== 'render') return
-          pending = stream.finish()
-          restored = account.use()
+        b() {
+          if (waiting) throw Error('Waiting for B')
+          return account.use()
         },
-      },
-    )
+        c: () => account.use(),
+      })
+      return { stream, stop }
+    })
     try {
-      root.innerHTML =
-        '<div data-bingox-boundary="x"></div><!--bx:ready-->' +
-        '<div data-bingox-boundary="a"><input></div><!--bx:ready-->'
+      root.innerHTML = ['a', 'b', 'c']
+        .map((id) => '<div data-bingox-boundary="' + id + '"></div><!--bx:ready-->')
+        .join('')
       await Promise.resolve()
-      expect(pending).toEqual(['x'])
-      expect(root.querySelector('input')!.value).toBe('guest')
-      expect(restored).toBe('private X')
+      expect(root.lastElementChild!.textContent).toBe('shared')
+      waiting = false
+      expect(stream.retry('a')).toBe(true)
+      expect(Array.from(root.children, (host) => host.textContent)).toEqual([
+        'private A',
+        'shared',
+        'shared',
+      ])
+      expect(stream.finish()).toEqual([])
     } finally {
       stream.dispose()
+      stop()
     }
   })
+
+  it.each(['observer', 'synchronous finish'])(
+    'reports a provisional snapshot inside a nested finish during %s',
+    async (mode) => {
+      const root = document.createElement('main')
+      const snapshots: Record<string, string[]> = {}
+      const ready = vi.fn(() => h('span', null, ['ready']))
+      function waiting() {
+        throw Error('Still loading')
+      }
+      const stream = hydrateStream(
+        root,
+        { x: waiting, y: waiting, z: ready },
+        {
+          onError({ boundary, kind }) {
+            if (boundary && kind === 'render') snapshots[boundary] = stream.finish()
+          },
+        },
+      )
+      try {
+        root.innerHTML = ['x', 'y', 'z']
+          .map((id) => '<div data-bingox-boundary="' + id + '"></div><!--bx:ready-->')
+          .join('')
+        if (mode === 'synchronous finish') expect(stream.finish()).toEqual(['x', 'y'])
+        await Promise.resolve()
+        const interim = ['x', 'y', 'z']
+        // In observer mode X starts the drain and returns after Y and Z have run.
+        expect(snapshots.y).toEqual(interim)
+        expect(snapshots.x).toEqual(mode === 'observer' ? ['x', 'y'] : interim)
+        expect(stream.finish()).toEqual(['x', 'y'])
+        expect(root.textContent).toBe('ready')
+        expect(ready).toHaveBeenCalledOnce()
+      } finally {
+        stream.dispose()
+      }
+    },
+  )
 
   it('leaves plain chunks intact and starts a named loader only on pull', async () => {
     const load = vi.fn(async () => '</div><!--bx:ready--><script>')

@@ -14,7 +14,8 @@ export const formTickets = new WeakMap<object, (snapshot: object) => boolean>()
 
 // Only a form initialized from its reader can accidentally adopt restored
 // draft values as defaults. Reconcile its model around the field resets.
-export const formRebases = new WeakMap<object, () => () => void>()
+type ReadOriginal = <T>(read: () => T) => T
+export const formRebases = new WeakMap<object, () => (original: ReadOriginal) => void>()
 
 // Reset, disposal and accepting a newer snapshot also release an outstanding
 // save, even when the transport keeps its acknowledgement indefinitely.

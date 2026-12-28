@@ -72,9 +72,12 @@ let collecting: Claims | undefined
 const streamFields = Symbol()
 type StreamFields = { id: string; owners: WeakMap<Element, string> }
 
-function streamField(tag: string) {
-  if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') return
-  const owner = inject<StreamFields>(streamFields)
+function streamOwner(tag: string) {
+  if (tag === 'input' || tag === 'textarea' || tag === 'select')
+    return inject<StreamFields>(streamFields)
+}
+
+function streamField(tag: string, owner = streamOwner(tag)) {
   if (!owner) return
   // Register before binding. A ref can move this field and retry a sibling.
   const field = document.createElement(tag)
@@ -683,7 +686,23 @@ export function listBlock(
   attrs: Record<string, string | boolean> | null = null,
   indexed = false,
 ): unknown {
-  if (!collecting) return buildList(props, tag, attrs, indexed)
+  if (!collecting) {
+    const owner = tag && streamOwner(tag)
+    if (!owner) return buildList(props, tag, attrs, indexed)
+    // Projected rows normally create their own DOM. Use an ordinary row for
+    // stream controls so even later insertions are registered before binding.
+    const read = props.children as TextRow
+    return buildList({
+      get each() {
+        return props.each
+      },
+      get by() {
+        return props.by
+      },
+      children: (item: () => unknown, index: () => number) =>
+        bind(streamField(tag, owner)!, attrs, [() => read(item(), index())]),
+    })
+  }
   const read = props.children
   return new Claim((pos) =>
     rowsAt(
@@ -776,7 +795,10 @@ function hydrateView(
 export interface StreamHydration {
   /** Retry a failed complete region. A region already active is left alone. */
   retry(id: string): boolean
-  /** Drain pending markers, stop observing and return unresolved IDs in registration order. */
+  /**
+   * Drain pending markers, stop observing and return unresolved IDs in registration order.
+   * A nested call during the drain returns a provisional snapshot without restarting it.
+   */
   finish(): string[]
   /** Stop observing and release all successfully activated regions. */
   dispose(): void
@@ -809,6 +831,9 @@ export function hydrateStream(
     if (typeof view !== 'function') throw new TypeError('BingoX: expected a stream view for ' + id)
     regions.set(id, { view })
   }
+  // Initial claims, observer deliveries and synchronous retries share the
+  // controller's providers. A sibling may be activated from a private scope.
+  let frame = scopeContext() ?? null
   const owners = new WeakMap<Node, string>()
   const fieldOwners = new WeakMap<Element, string>()
   const controls = 'input, textarea, select'
@@ -927,6 +952,7 @@ export function hydrateStream(
         },
       }
       stop = createRoot((cancel) => {
+        scopeContext(frame)
         function abandon() {
           abandoned = true
           try {
@@ -1120,7 +1146,7 @@ export function hydrateStream(
         }
       }
     }
-    return { stale: stale.values(), markers: markers.values(), frame: scopeContext() }
+    return { stale: stale.values(), markers: markers.values() }
   }
   // A callback may finish the stream in the middle of this delivery. Share
   // both cursors so finish can consume the tail once, before disconnecting.
@@ -1196,11 +1222,9 @@ export function hydrateStream(
   return {
     retry,
     finish() {
-      // Reentrant delivery must not inherit a failing sibling's providers.
-      if (!delivery) return finish()
-      const { frame } = delivery
+      // A retry can finish before the observer has delivered any records.
       return untrack(() => {
-        scopeContext(frame ?? null)
+        scopeContext(frame)
         return finish()
       })
     },
@@ -1214,6 +1238,7 @@ export function hydrateStream(
         for (const [id, region] of regions) releaseRegion(id, region)
       } finally {
         regions.clear()
+        frame = null
         pendingEdits = undefined
         streams.delete(root)
       }

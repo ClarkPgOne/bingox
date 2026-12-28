@@ -1,6 +1,11 @@
 import { expect, it, vi } from 'vitest'
 import { effect, mount, nextTick, onCleanup, For, signal } from 'bingox'
-import { hydrate, element as hydrateElement, type HydrationMismatch } from 'bingox/hydrate'
+import {
+  hydrate,
+  hydrateStream,
+  element as hydrateElement,
+  type HydrationMismatch,
+} from 'bingox/hydrate'
 import { element, listBlock, renderToString } from 'bingox/server'
 import { compile } from '@bingox/compiler'
 import bingo from '@bingox/vite-plugin'
@@ -315,6 +320,67 @@ it('checks duplicate keys and handles projected rows, empty lists and insertion'
   await nextTick()
   expect(host.textContent).toBe('0c')
   dispose()
+})
+
+it('keeps projected textarea rows in their original stream region after finish', async () => {
+  const host = hostWith(
+    '<div data-bingox-boundary="a"></div><!--bx:ready-->' +
+      '<div data-bingox-boundary="b"></div><!--bx:ready-->',
+  )
+  const visible = signal(false)
+  const rows = signal([{ id: 1, note: 'first' }])
+  const model = signal('account B')
+  let waiting = true
+  const stream = hydrateStream(host, {
+    a: () => (
+      <>
+        {visible.value && (
+          <section>
+            <For each={rows.value} by={(row) => row.id}>
+              {(row) => <textarea name="note">{row().note}</textarea>}
+            </For>
+          </section>
+        )}
+      </>
+    ),
+    b() {
+      if (waiting) throw Error('Waiting for B')
+      return <textarea name="note" bind:value={model.value} />
+    },
+  })
+  try {
+    expect(stream.finish()).toEqual(['b'])
+    visible.value = true
+    await nextTick()
+    // Static attributes and a single text expression select the projected list path.
+    const original = host.querySelector('textarea')!
+    expect(original.value).toBe('first')
+    rows.value = [
+      { id: 2, note: 'second' },
+      { id: 1, note: 'updated' },
+    ]
+    await nextTick()
+    const [field, retained] = host.querySelectorAll('textarea')
+    expect(retained).toBe(original)
+    expect(retained.value).toBe('updated')
+    expect(field.value).toBe('second')
+    field.value = 'private A'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    const destination = host.lastElementChild!
+    destination.append(field)
+    waiting = false
+    expect(stream.retry('b')).toBe(true)
+    const current = destination.querySelector('textarea')!
+    expect(current).not.toBe(field)
+    expect(model.value).toBe('account B')
+    expect(current.value).toBe('account B')
+    current.value = 'edited B'
+    current.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(model.value).toBe('edited B')
+    expect(stream.finish()).toEqual([])
+  } finally {
+    stream.dispose()
+  }
 })
 
 it('uses normal DOM creation for a non-hydrated mount in the same module', async () => {

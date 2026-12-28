@@ -1,5 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { computed, createRoot, effect, flushSync, mount, nextTick, onCleanup, signal } from 'bingox'
+import { reactive } from '@bingox/store'
+import {
+  computed,
+  createRoot,
+  effect,
+  flushSync,
+  mount,
+  nextTick,
+  onCleanup,
+  signal,
+  untrack,
+} from 'bingox'
 import { inject, provide } from 'bingox/components'
 import { createForm } from 'bingox/forms'
 import { Remember, remember, useDraft, type DraftController } from 'bingox/memory'
@@ -276,8 +287,8 @@ for (const storage of ['memory', 'session', 'local'] as const) {
     },
   )
   it.each(
-    ['declared', 'auto', 'signal', 'adapter'].flatMap((source) =>
-      [false, true].map((scheduled) => ({ source, scheduled })),
+    ['declared', 'auto', 'signal', 'adapter', 'computed adapter', 'computed object'].flatMap(
+      (source) => [false, true].map((scheduled) => ({ source, scheduled })),
     ),
   )(
     'ignores a released ' +
@@ -322,11 +333,13 @@ for (const storage of ['memory', 'session', 'local'] as const) {
             'address',
           )
           const postal = source === 'signal' ? raw : reader
-          readZip = () => postal.value.trim()
+          const trim = () => postal.value.trim()
+          const trimmed = source === 'computed adapter' ? computed(trim) : undefined
+          readZip = trimmed ? () => trimmed.value : trim
           writeZip = (value) => {
             postal.value = value
           }
-          effect(() => observed.push(postal.value.trim()))
+          effect(() => observed.push(readZip()))
           return <input name="zip" bind:value={postal.value} />
         }
         function Declared() {
@@ -337,7 +350,25 @@ for (const storage of ['memory', 'session', 'local'] as const) {
           }
           return <input name="zip" bind:value={postal} />
         }
-        const Extra = source === 'declared' ? Declared : source === 'auto' ? Automatic : Manual
+        function Address() {
+          let address = remember({ postal: '' }, { key: 'address' })
+          const trimmed = computed(() => address.postal.trim())
+          readZip = () => trimmed.value
+          writeZip = (value) => {
+            address.postal = value
+          }
+          // Warm the live cache before the parent infers the incoming default.
+          effect(() => observed.push(trimmed.value))
+          return <input name="zip" bind:value={address.postal} />
+        }
+        const Extra =
+          source === 'declared'
+            ? Declared
+            : source === 'auto'
+              ? Automatic
+              : source === 'computed object'
+                ? Address
+                : Manual
         function Editor() {
           let ship = remember(true, { key: 'shipping' })
           remember.cell(note, 'note')
@@ -404,7 +435,7 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         expect(current.form.dirty).toBe(true)
         expect(current.form.edited).toEqual(['zip'])
         if (source !== 'declared') expect(current.observed).toEqual(['unaccepted'])
-        if (source === 'adapter') expect(current.assignments).toEqual([' unaccepted '])
+        if (source.endsWith('adapter')) expect(current.assignments).toEqual([' unaccepted '])
         current.form.reset()
         expect(current.form.snapshot()).toEqual({ ship: true, note: 'unaccepted', zip: '' })
         expect(current.form.dirty).toBe(false)
@@ -608,6 +639,73 @@ for (const storage of ['memory', 'session', 'local'] as const) {
   )
 }
 
+it('rebases an incoming field without accepting a later edit to an ordinary computed sibling', () => {
+  const start = () => {
+    const requested = signal(false)
+    const body = signal('base')
+    let hide!: () => void
+    let read = () => ''
+    let write: (value: string) => void = () => {}
+    let form!: ReturnType<typeof createForm<{ ship: boolean; address: string; title: string }>>
+    function Address() {
+      let address = remember('Home')
+      read = () => address
+      write = (value) => {
+        address = value
+      }
+      return <input name="address" bind:value={address} />
+    }
+    function Editor() {
+      let ship = remember(true)
+      hide = () => {
+        ship = false
+      }
+      const title = computed(() => body.value.toUpperCase())
+      form = createForm(
+        () => ({ ship, address: ship ? read() : '', title: title.value }),
+        (saved) => {
+          if (ship) write(saved.address)
+          ship = saved.ship
+          body.value = saved.title.toLowerCase()
+        },
+      )
+      const draft = useDraft(form)
+      effect(() => {
+        if (requested.value) {
+          draft.discard()
+          body.value = 'newer'
+        }
+      })
+      return <form ref={form.ref}>{ship ? <Address /> : null}</form>
+    }
+    const stop = mount(
+      () => (
+        <Remember id="computed-sibling">
+          <Editor />
+        </Remember>
+      ),
+      document.body,
+    )
+    return { stop, form, requested, hide }
+  }
+  const seed = start()
+  seed.hide()
+  seed.stop()
+  const editor = start()
+  try {
+    expect(editor.form.snapshot().ship).toBe(false)
+    editor.requested.value = true
+    flushSync()
+    expect(editor.form.snapshot()).toEqual({ ship: true, address: 'Home', title: 'NEWER' })
+    expect(editor.form.edited).toEqual(['title'])
+    editor.form.reset()
+    expect(editor.form.snapshot()).toEqual({ ship: true, address: 'Home', title: 'BASE' })
+    expect(editor.form.dirty).toBe(false)
+  } finally {
+    editor.stop()
+  }
+})
+
 it('preserves a peer update to a slot released during discard', () => {
   const editor = shippingEditor('local', 'peer-shipping')
   try {
@@ -731,6 +829,58 @@ it('discards restored fields even if the form was initialized from the draft', a
   done()
   expect(sessionStorage.length).toBe(0)
 })
+it('infers the restored default when a form reads the signal behind an adapter', () => {
+  const start = () => {
+    const note = signal('base')
+    let form!: ReturnType<typeof createForm<{ note: string }>>
+    let draft!: DraftController
+    function Editor() {
+      remember.cell(
+        {
+          get value() {
+            return note.value
+          },
+          set value(next) {
+            note.value = next
+          },
+        },
+        'note',
+      )
+      form = createForm(
+        () => ({ note: note.value }),
+        (saved) => {
+          note.value = saved.note
+        },
+      )
+      draft = useDraft(form)
+      return null
+    }
+    const stop = mount(
+      () => (
+        <Remember id="discard-adapter">
+          <Editor />
+        </Remember>
+      ),
+      document.body,
+    )
+    return { stop, form, draft, note }
+  }
+  const seed = start()
+  seed.note.value = 'draft'
+  seed.stop()
+  const editor = start()
+  try {
+    expect(editor.note.value).toBe('draft')
+    editor.draft.discard()
+    expect(editor.note.value).toBe('base')
+    expect(editor.form.dirty).toBe(false)
+    editor.form.reset()
+    expect(editor.note.value).toBe('base')
+  } finally {
+    editor.stop()
+  }
+})
+
 it('restores the original set of implicit model keys when discarding a draft', () => {
   const start = () => {
     let draft!: DraftController
@@ -1270,6 +1420,137 @@ it.each(['capture', 'acknowledgement'] as const)(
 
 for (const storage of ['local', 'session'] as const) {
   const disk = storage === 'local' ? localStorage : sessionStorage
+  it.each(['before', 'after'])(
+    'masks the released ' + storage + ' draft when reopened %s physical removal',
+    (when) => {
+      const editor = shippingEditor(storage, 'reopen-while-removing')
+      try {
+        const remove = Storage.prototype.removeItem
+        vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(function (
+          this: Storage,
+          key,
+        ) {
+          if (when === 'before') editor.show(true)
+          remove.call(this, key)
+          if (when === 'after') editor.show(true)
+        })
+        editor.draft.discard()
+        expect(disk.length).toBe(0)
+        expect(editor.snapshot()).toEqual({ ship: true, address: '' })
+        expect(document.querySelector('input')!.value).toBe('')
+      } finally {
+        editor.stop()
+      }
+    },
+  )
+
+  it.each(['before', 'after'])(
+    'keeps a new ' + storage + ' edit across repeated remounts %s physical removal',
+    (when) => {
+      const editor = shippingEditor(storage, 'edit-while-removing')
+      try {
+        const remove = Storage.prototype.removeItem
+        vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(function (
+          this: Storage,
+          key,
+        ) {
+          if (when === 'after') remove.call(this, key)
+          editor.show(true)
+          editor.edit('newer')
+          flushSync()
+          editor.show(false)
+          editor.show(true)
+          if (when === 'before') remove.call(this, key)
+        })
+        editor.draft.discard()
+        expect(editor.snapshot().address).toBe('newer')
+        expect(document.querySelector('input')!.value).toBe('newer')
+        expect(JSON.parse(disk.getItem(disk.key(0)!)!).data).toBe('"newer"')
+        // The last owner must know which bytes the queued write persisted.
+        expect(editor.draft.beginSave()()).toBe(true)
+        expect(disk.length).toBe(0)
+      } finally {
+        editor.stop()
+      }
+    },
+  )
+
+  it.each(
+    ['after', 'cleanup'].flatMap((when) =>
+      (['signal', 'remembered', 'reactive', 'proxy-with-restore'] as const).map((kind) => ({
+        when,
+        kind,
+      })),
+    ),
+  )(
+    'keeps a later ' + storage + ' edit dirty during an effect ($when, $kind)',
+    ({ when, kind }) => {
+      const requested = signal(false)
+      const subject = signal('base')
+      const body =
+        kind === 'reactive' || kind === 'proxy-with-restore'
+          ? reactive({ value: 'base' })
+          : signal('base')
+      let form!: ReturnType<typeof createForm<{ subject: string; body: string }>>
+      function Editor() {
+        remember.cell(subject, 'subject')
+        if (kind === 'remembered') remember.cell(body, 'body')
+        form = createForm(
+          () => ({ subject: subject.value, body: body.value }),
+          (saved) => {
+            if (kind !== 'proxy-with-restore') subject.value = saved.subject
+            body.value = saved.body
+          },
+        )
+        const draft = useDraft(form)
+        effect(() => {
+          if (requested.value) {
+            draft.discard()
+            if (when === 'after') body.value = 'newer'
+          }
+        })
+        return (
+          <form ref={form.ref}>
+            <input name="body" bind:value={body.value} />
+          </form>
+        )
+      }
+      const stop = mount(
+        () => (
+          <Remember id="later-edit" storage={storage}>
+            <Editor />
+          </Remember>
+        ),
+        document.body,
+      )
+      try {
+        subject.value = 'discard-me'
+        flushSync()
+        if (when === 'cleanup') {
+          const remove = Storage.prototype.removeItem
+          vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(function (
+            this: Storage,
+            key,
+          ) {
+            remove.call(this, key)
+            const input = document.querySelector('input')!
+            input.value = 'newer'
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+          })
+        }
+        requested.value = true
+        flushSync()
+        expect(form.snapshot()).toEqual({ subject: 'base', body: 'newer' })
+        expect(form.edited).toEqual(['body'])
+        expect(form.dirty).toBe(true)
+        form.reset()
+        expect(form.snapshot().body).toBe('base')
+      } finally {
+        stop()
+      }
+    },
+  )
+
   it.each(['removed', 'blocked', 'replaced'])(
     'checks the new ' + storage + ' owner after deferred removal (%s)',
     (outcome) => {
@@ -1918,3 +2199,54 @@ it('keeps computed context, identity and cleanup isolated during implicit discar
   }
   expect(live.size).toBe(0)
 })
+
+it.each([false, true])(
+  'keeps the unrelated computed cache on discard (direct restore: %s)',
+  (direct) => {
+    const locale = signal('en')
+    const user = signal('Alex')
+    let draft!: DraftController
+    let form!: ReturnType<typeof createForm<{ title: string; note: string }>>
+    const note = signal('')
+    function Editor() {
+      remember.cell(note, 'note')
+      const first = computed(() => user.value + '-' + untrack(() => locale.value))
+      const title = computed(() => first.value)
+      form = createForm(
+        () => ({ title: title.value, note: note.value }),
+        (saved) => {
+          if (direct) note.value = saved.note
+        },
+      )
+      draft = useDraft(form)
+      return (
+        <form ref={form.ref}>
+          <input name="note" bind:value={note.value} />
+        </form>
+      )
+    }
+    const stop = mount(
+      () => (
+        <Remember id="draft" storage="session">
+          <Editor />
+        </Remember>
+      ),
+      document.body,
+    )
+    try {
+      expect(form.snapshot().title).toBe('Alex-en')
+      locale.value = 'fr'
+      flushSync()
+      expect(form.snapshot().title).toBe('Alex-en')
+      expect(form.dirty).toBe(false)
+      note.value = 'discard-me'
+      flushSync()
+      draft.discard()
+      expect(form.snapshot()).toEqual({ title: 'Alex-en', note: '' })
+      expect(form.edited).toEqual([])
+      expect(form.dirty).toBe(false)
+    } finally {
+      stop()
+    }
+  },
+)

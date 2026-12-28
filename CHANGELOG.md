@@ -1,5 +1,12 @@
 # Changelog
 
+## BingoX 1.8.0-rc.10 (local release candidate)
+
+- Keep late composition edits with the displayed record across window capture and focus changes.
+- Preserve later edits to ordinary fields during discard. Keep unrelated computed values cached and prevent a synchronous remount from restoring deleted storage.
+- Keep projected list controls with their original stream region. Restore the controller context across manual retries and document the provisional result of a nested `finish()`.
+- Check for an active observer before consulting draft defaults on repeated signal reads.
+
 ## BingoX 1.8.0-rc.9 (local release candidate)
 
 - Preserve same-digit currency edits when focus moves during input. Keep new edits with the active record after a binding changes.

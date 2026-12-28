@@ -36,16 +36,59 @@ function listen(node: Element, event: string, callback: EventListener) {
   node.addEventListener(event, callback, true)
 }
 
-// Older getter/setter pairs expose no receiver. Count invalidations on the
-// binding itself so an equal-valued switch is visible before the next flush.
-class AccessorEffect extends Reaction {
+class InputEffect extends Reaction {
   revision = 0
-  constructor(protected override execute: () => void) {
+  private deferred?: ReturnType<typeof setTimeout>
+  constructor(
+    protected override execute: () => void,
+    private node: TextInput,
+    private completed: () => Completion | undefined,
+  ) {
     super()
   }
   override invalidate() {
+    // Older getter/setter pairs expose no receiver. Count invalidations so
+    // an equal-valued switch is visible before the next flush.
     this.revision++
+    // A window listener can run before any of our capture listeners. Only
+    // a switch while the completed text was still intact can precede an edit.
+    const last = this.completed()
+    if (last) last.selected = this.node.value === last.echo
     super.invalidate()
+  }
+  restart(event?: InputEvent) {
+    const last = this.completed()
+    return (
+      this.slot &&
+      last?.selected &&
+      event?.type === 'input' &&
+      event.isComposing &&
+      this.node.value !== last.echo
+    )
+  }
+  override run(synchronousRead?: boolean) {
+    const last = this.completed()
+    // Native input can flush between capture listeners. Rendering over an
+    // unseen edit cancels the IME, turning its commit into a new keystroke.
+    // Give the target the rest of this dispatch, even if propagation stops.
+    if (
+      !synchronousRead &&
+      last?.selected === false &&
+      !last.stale &&
+      !last.refocused &&
+      this.node.matches(':focus')
+    ) {
+      this.deferred ??= setTimeout(() => {
+        this.deferred = undefined
+        super.run()
+      })
+      return
+    }
+    super.run(synchronousRead)
+  }
+  override stop() {
+    if (this.deferred !== undefined) clearTimeout(this.deferred)
+    super.stop()
   }
 }
 
@@ -160,12 +203,12 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   // Signals and older hand-written pairs continue to use their own accessor.
   const target = Array.isArray(binding) && (binding as [...typeof binding, (() => Target)?])[2]
   const opaque = !target && Array.isArray(binding)
-  const observer = opaque ? new AccessorEffect(sync) : undefined
-  const revision = observer ? () => observer.revision : queryRevision.get(binding)
+  const observer = new InputEffect(sync, node, () => completion)
+  const revision = opaque ? () => observer.revision : queryRevision.get(binding)
   function captureRevision() {
     // A pending branch change can replace the getter's dependencies. Track the
     // new branch now, without flushing unrelated jobs or replacing a preedit.
-    if (observer?.slot) observer.run(true)
+    if (opaque && observer.slot) observer.run(true)
     return revision ? untrack(revision) : undefined
   }
   // A keyboard may omit the trailing input. Do not retain the previous record
@@ -185,12 +228,9 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     (event) => {
       if (composing || (before && event?.type !== 'beforeinput')) return
       if (event?.type === 'beforeinput') untrack(sync)
-      // A new implicit session can start on a selected record before its
-      // first render. Capture that record without replacing the preedit.
-      before =
-        completion && event?.type === 'input' && event.isComposing
-          ? { owner: capture(), generation: revision && untrack(revision) }
-          : displayed
+      before = observer.restart(event)
+        ? { owner: capture(), generation: revision && untrack(revision) }
+        : displayed
     },
     () => (before = undefined),
   )
@@ -199,7 +239,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   }
   function commit() {
     if (read(binding) !== node.value) write(binding, node.value)
-    if (displayed && observer) displayed.generation = observer.revision
+    if (displayed && opaque) displayed.generation = observer.revision
     notify(node)
   }
   function start(mode: 'implicit' | 'explicit') {
@@ -214,7 +254,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     } else {
       owner = before.owner
       generation = before.generation
-      if (observer?.slot) observer.run(true)
+      if (opaque && observer.slot) observer.run(true)
     }
     before = undefined
     notify(node)
@@ -243,7 +283,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       commit()
       // The setter itself may have invalidated a reactive accessor. Arm the
       // conversion check before the user's compositionend handler can run.
-      if (observer && completion) generation = captureRevision()
+      if (opaque && completion) generation = captureRevision()
     }
   }
   function reset() {
@@ -319,8 +359,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       render(value)
     }
   }
-  if (observer) observer.start()
-  else effect(sync)
+  observer.start()
 }
 
 function values(binding: Binding) {
@@ -472,6 +511,7 @@ type Completion = {
   repeated?: { echo: string; data?: string }
   stale?: boolean
   refocused?: boolean
+  selected?: boolean
 }
 function repeatEnd(last: Completion, echo: string, data?: string) {
   // A blur can produce a second end with the converted text. Either end
@@ -1098,6 +1138,7 @@ export function smartInput(
     let editing = node.ownerDocument.activeElement === node
     let previous = untrack(current)
     let before: typeof previous | undefined
+    const observer = new InputEffect(sync, node, () => completion)
     const render = textEdits(
       node,
       (event) => {
@@ -1106,8 +1147,7 @@ export function smartInput(
         // replace a digit with itself, so keep its raw text through blur.
         if (!event && completion?.echo === node.value) return
         if (event?.type === 'beforeinput') untrack(sync)
-        before =
-          completion && event?.type === 'input' && event.isComposing ? untrack(current) : previous
+        before = observer.restart(event) ? untrack(current) : previous
       },
       () => {
         before = undefined
@@ -1400,9 +1440,7 @@ export function smartInput(
       blurred = !editing
     } else if (node.value !== node.defaultValue) input(true)
     else display(previous.value)
-    effect(() => {
-      sync()
-    })
+    observer.start()
   }
   return { ...ordinary, 'bind:smart': () => attach }
 }
@@ -1621,7 +1659,7 @@ export function createForm<
     formRebases.set(state, () => {
       const ticket = accepted
       const before = { ...read() }
-      return () => {
+      return (original) => {
         // A conditional child may have already mounted during reset, or a
         // running effect may still be waiting for it. Only values changed by
         // discarding the original fields can correct the implicit defaults.
@@ -1632,8 +1670,13 @@ export function createForm<
           Object.hasOwn(values, key) === Object.hasOwn(before, key) &&
           Object.is(before[key], values[key])
         let next: T | undefined
+        let current: T | undefined
         for (const key of Object.keys({ ...before, ...after }) as Field<T>[]) {
           if (same(key, after) || !same(key, saved)) continue
+          // A store proxy or a plain property may change outside the cells
+          // captured at reset. Replay the old inputs before adopting a change.
+          current ??= original(() => ({ ...read() }))
+          if (!same(key, current) || accepted !== ticket) continue
           next ??= { ...saved }
           const property = Object.getOwnPropertyDescriptor(after, key)
           if (property) Object.defineProperty(next, key, property)

@@ -61,6 +61,7 @@ export async function checkOwnership(browser) {
     await checkCanceledKey(page)
     await checkNativeFocus(page)
     await checkMoneyEdits(page)
+    if (browser.browserType().name() === 'chromium') await checkImplicitMoney(page)
 
     for (const kind of ['committed', 'delayed'])
       for (const swap of ['none', 'before', 'listener', 'refocus']) {
@@ -779,6 +780,72 @@ async function checkMoneyEdits(page) {
         : [[[true, 'insertText', '23.45']], 2345, 3456, true, [[2345, '$23.45']]],
       'Money submission after ' + mode,
     )
+  }
+}
+
+// The first visible event of the second composition is a trusted partial
+// edit. Native dispatch can flush a reactive switch between capture listeners.
+async function checkImplicitMoney(page) {
+  const session = await page.context().newCDPSession(page)
+  async function compose(text) {
+    await session.send('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    })
+    await session.send('Input.insertText', { text })
+    await page.waitForTimeout(80)
+  }
+  try {
+    for (const reactive of [false, true]) {
+      for (const capture of ['window', 'document']) {
+        await page.evaluate(
+          ([reactive, capture]) => {
+            const first = { name: 1205 }
+            const second = { name: 9900 }
+            const row = reactive ? window.testApi.signal(first) : { value: first }
+            const stop = window.startNative('money', row)
+            const field = document.querySelector('#app input')
+            const outer = capture === 'window' ? window : document
+            const options = { capture: true, once: true }
+            let seen
+            window.armMoney = () => {
+              for (const type of ['compositionstart', 'beforeinput'])
+                window.addEventListener(type, (event) => event.stopPropagation(), options)
+              outer.addEventListener(
+                'input',
+                (event) => {
+                  seen = [event.isTrusted, event.isComposing, field.value]
+                  row.value = second
+                },
+                options,
+              )
+              field.setSelectionRange(4, 5)
+              return first.name
+            }
+            window.readMoney = () => {
+              const result = [seen, first.name, second.name, field.value]
+              stop()
+              delete window.armMoney
+              delete window.readMoney
+              return result
+            }
+            field.focus()
+          },
+          [reactive, capture],
+        )
+        await compose('23.45')
+        assert.equal(await page.evaluate(() => window.armMoney()), 2345)
+        await compose('6')
+        assert.deepEqual(
+          await page.evaluate(() => window.readMoney()),
+          [[true, true, '23.46'], 2345, 9900, '99.00'],
+          'Implicit money edit in ' + capture + ' capture, reactive=' + reactive,
+        )
+      }
+    }
+  } finally {
+    await session.detach()
   }
 }
 
