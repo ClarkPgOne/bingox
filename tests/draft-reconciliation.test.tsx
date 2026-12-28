@@ -253,20 +253,98 @@ it.each(['external', 'reactive', 'signal'])(
 )
 
 for (const storage of ['memory', 'session', 'local'] as const) {
-  it.each(['direct', 'computed', 'plain'])(
-    'keeps a matching sibling transition dirty when a ' + storage + ' reader aliases its key (%s)',
-    (kind) => {
-      const id = 'sibling-alias-' + storage + kind
+  it.each(['raw', 'reader', 'mixed', 'mixed computed'])(
+    'does not restore discarded ' + storage + ' text through a form reset (%s)',
+    (mode) => {
+      const start = () => {
+        const source = reactive({ value: 'base' })
+        let form!: ReturnType<typeof createForm<{ text: string; length: number }>>
+        let draft!: DraftController
+        function Editor() {
+          const reader = remember.cell(source, 'text')
+          const text = mode === 'reader' ? reader : source
+          const length = computed(() => reader.value.length)
+          form = createForm(
+            () => ({
+              text: text.value,
+              length:
+                mode === 'raw' ? 0 : mode === 'mixed computed' ? length.value : reader.value.length,
+            }),
+            (saved) => {
+              source.value = saved.text
+            },
+          )
+          draft = useDraft(form)
+          return (
+            <form ref={form.ref}>
+              <input name="text" bind:value={source.value} />
+            </form>
+          )
+        }
+        const stop = mount(
+          () => (
+            <Remember id={'mixed-' + mode} storage={storage}>
+              <Editor />
+            </Remember>
+          ),
+          document.body,
+        )
+        return { source, form, draft, stop }
+      }
+      const seed = start()
+      seed.source.value = 'unsaved'
+      flushSync()
+      seed.stop()
+      const saved = { text: 'base', length: mode === 'raw' ? 0 : 4 }
+      const current = start()
+      try {
+        expect(current.form.snapshot()).toEqual({ text: 'unsaved', length: mode === 'raw' ? 0 : 7 })
+        current.draft.discard()
+        expect(current.form.snapshot()).toEqual(saved)
+        expect(current.form.edited).toEqual([])
+        current.form.reset()
+        expect(current.form.snapshot()).toEqual(saved)
+        expect(document.querySelector('input')!.value).toBe('base')
+      } finally {
+        current.stop()
+      }
+      const reopened = start()
+      try {
+        expect(reopened.form.snapshot()).toEqual(saved)
+      } finally {
+        reopened.stop()
+      }
+    },
+  )
+
+  it.each(
+    ['direct', 'computed', 'plain'].flatMap((kind) =>
+      (kind === 'plain'
+        ? ['reset']
+        : ['reset', 'contact first', 'alias first', 'alias first with flush']
+      ).map((order) => ({ kind, order })),
+    ),
+  )(
+    'keeps a matching sibling edit dirty when a ' +
+      storage +
+      ' reader aliases its key ($kind, $order)',
+    ({ kind, order }) => {
+      const id = 'sibling-alias-' + storage + kind + order
+      const aliasFirst = order.startsWith('alias first')
       const start = () => {
         let form!: ReturnType<typeof createForm<{ name: string; displayName: string }>>
         let draft!: DraftController
         const contact = reactive({ value: 'Bob' })
+        let name = contact
         const display = external('Alice', (value) => {
-          if (value === 'Alice') contact.value = value
+          if (value !== 'Alice') return
+          name.value = value
+          if (order === 'alias first with flush') flushSync()
         })
         function Editor() {
-          const name = kind === 'plain' ? contact : remember.cell(contact, 'contact')
+          if (kind !== 'plain' && !aliasFirst) name = remember.cell(contact, 'contact')
           const alias = remember.cell(display, 'name')
+          if (aliasFirst) name = remember.cell(contact, 'contact')
           const label = kind === 'computed' ? computed(() => alias.value) : alias
           form = createForm(
             () => ({ name: name.value, displayName: label.value }),
@@ -276,7 +354,11 @@ for (const storage of ['memory', 'session', 'local'] as const) {
             },
           )
           draft = useDraft(form)
-          return <form ref={form.ref} />
+          return (
+            <form ref={form.ref}>
+              <input name="name" bind:value={name.value} />
+            </form>
+          )
         }
         const stop = mount(
           () => (
@@ -299,14 +381,20 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         expect(current.form.snapshot()).toEqual({ name: 'Alice', displayName: 'Alice' })
         expect(current.form.edited).toEqual(['name'])
         expect(current.form.dirty).toBe(true)
-        current.form.reset()
-        expect(current.form.snapshot()).toEqual({ name: 'Bob', displayName: 'Alice' })
+        expect(document.querySelector('input')!.value).toBe('Alice')
+        if (order === 'reset') {
+          current.form.reset()
+          expect(current.form.snapshot()).toEqual({ name: 'Bob', displayName: 'Alice' })
+        }
       } finally {
         current.stop()
       }
       const reopened = start()
       try {
-        expect(reopened.form.snapshot()).toEqual({ name: 'Bob', displayName: 'Alice' })
+        expect(reopened.form.snapshot()).toEqual({
+          name: order === 'reset' ? 'Bob' : 'Alice',
+          displayName: 'Alice',
+        })
       } finally {
         reopened.stop()
       }

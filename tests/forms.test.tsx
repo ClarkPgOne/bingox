@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { compile } from '@bingox/compiler'
+import { reactive } from '@bingox/store'
 import { computed, createDependency, effect, flushSync, mount, nextTick, signal } from 'bingox'
 import { formElement } from 'bingox/forms'
 import { element as claim, hydrate } from 'bingox/hydrate'
@@ -752,11 +753,22 @@ it.each(['committed', 'delayed', 'money'])(
   async (kind) => {
     vi.useFakeTimers()
     try {
-      for (const mode of ['open', 'closed', 'nested'] as const) {
-        for (const timing of ['before', 'during', 'same-digit']) {
-          const during = timing !== 'before'
+      for (const mode of ['open', 'closed', 'nested', 'host', 'early root', 'late root'] as const) {
+        for (const timing of [
+          'before',
+          'before same',
+          'during',
+          'same-digit',
+          'flush',
+          'flush same',
+        ]) {
+          const during = !timing.startsWith('before')
+          const flush = timing.startsWith('flush')
           const outer = document.body.appendChild(document.createElement('div'))
-          const root = mode === 'nested' ? outer : outer.attachShadow({ mode })
+          const root =
+            mode === 'nested'
+              ? outer
+              : outer.attachShadow({ mode: mode === 'open' ? 'open' : 'closed' })
           const host = root.appendChild(document.createElement('div'))
           const first = { text: 'first', cents: 1205 }
           const second = { text: 'other', cents: 9900 }
@@ -769,20 +781,27 @@ it.each(['committed', 'delayed', 'money'])(
           const field = host.querySelector('input')!
           const change = () => {
             row.value = second
+            if (flush) flushSync()
           }
           const select = () => {
             document.dispatchEvent(new CustomEvent('selectrow'))
           }
-          const target = mode === 'nested' ? window : document
+          const target =
+            mode === 'nested'
+              ? window
+              : mode === 'host'
+                ? outer
+                : mode.endsWith('root')
+                  ? root
+                  : document
+          const capture = mode === 'nested' ? select : change
+          const options = { capture: true, once: true }
           try {
             document.addEventListener('selectrow', change, { once: true })
-            // The nested application callback runs before the framework's window listener.
-            if (during)
-              target.addEventListener('input', mode === 'nested' ? select : change, {
-                capture: true,
-                once: true,
-              })
+            // An early listener can dispatch a nested selection before window capture.
+            if (during && mode !== 'late root') target.addEventListener('input', capture, options)
             field.focus()
+            if (during && mode === 'late root') target.addEventListener('input', capture, options)
             field.dispatchEvent(new CompositionEvent('compositionstart'))
             field.value = '23.45'
             field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
@@ -793,24 +812,29 @@ it.each(['committed', 'delayed', 'money'])(
               bubbles: true,
               composed: true,
               inputType: 'insertCompositionText',
-              data: timing === 'same-digit' ? '5' : '6',
+              data: timing.includes('same') ? '5' : '6',
             }
             field.setRangeText(edit.data, 4, 5)
             field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: true }))
             await nextTick()
             expect(field.value).toBe('23.4' + edit.data)
+            if (flush || timing === 'before same') {
+              edit.data = '7'
+              field.value = '23.47'
+            }
             field.dispatchEvent(new InputEvent('input', edit))
             vi.advanceTimersByTime(50)
             await nextTick()
             const money = kind === 'money'
             expect(money ? first.cents : first.text).toBe(money ? 2345 : '23.45')
+            const expected = '23.4' + edit.data
             expect(money ? second.cents : second.text).toBe(
-              during ? (money ? 9900 : 'other') : money ? 2346 : '23.46',
+              during ? (money ? 9900 : 'other') : money ? Number('234' + edit.data) : expected,
             )
-            expect(field.value).toBe(during ? (money ? '99.00' : 'other') : '23.46')
+            expect(field.value).toBe(during ? (money ? '99.00' : 'other') : expected)
           } finally {
             document.removeEventListener('selectrow', change)
-            target.removeEventListener('input', mode === 'nested' ? select : change, true)
+            target.removeEventListener('input', capture, true)
             stop()
             outer.remove()
           }
@@ -818,6 +842,62 @@ it.each(['committed', 'delayed', 'money'])(
       }
     } finally {
       vi.useRealTimers()
+    }
+  },
+)
+
+it.each(['capture', 'flush', 'explicit', 'conversion', 'unchanged'])(
+  'keeps a forwarding proxy bound to its original row during %s',
+  async (mode) => {
+    for (const [text, deep] of [
+      ['first', false],
+      ['other', false],
+      ['other', true],
+    ] as const) {
+      const host = document.body.appendChild(document.createElement('div'))
+      const first = deep ? reactive({ text: 'first' }) : { text: 'first' }
+      const second = deep ? reactive({ text }) : { text }
+      const row = signal(first)
+      // The proxy exposes first's own data descriptor even when writes target second.
+      const view = new Proxy(first, {
+        get: (_, key) => Reflect.get(row.value, key),
+        set: (_, key, value) => Reflect.set(row.value, key, value),
+      })
+      const stop = mount(() => <input bind:committed={view.text} />, host)
+      try {
+        const field = host.querySelector('input')!
+        const edit = { bubbles: true, inputType: 'insertCompositionText' }
+        field.focus()
+        if (mode === 'capture' || mode === 'flush') {
+          host.addEventListener(
+            'input',
+            () => {
+              row.value = second
+              if (mode === 'flush') flushSync()
+            },
+            { capture: true, once: true },
+          )
+        } else field.dispatchEvent(new CompositionEvent('compositionstart'))
+        field.value = 'draft'
+        field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: true }))
+        if (mode === 'explicit') row.value = second
+        await nextTick()
+        expect(field.value).toBe('draft')
+        if (mode === 'conversion' || mode === 'unchanged' || mode === 'explicit')
+          field.dispatchEvent(new CompositionEvent('compositionend', { data: 'draft' }))
+        if (mode === 'conversion') row.value = second
+        field.value = 'done'
+        field.dispatchEvent(new InputEvent('input', edit))
+        await nextTick()
+        expect([first.text, second.text, field.value]).toEqual([
+          mode === 'unchanged' ? 'done' : mode === 'conversion' ? 'draft' : 'first',
+          text,
+          mode === 'unchanged' ? 'done' : text,
+        ])
+      } finally {
+        stop()
+        host.remove()
+      }
     }
   },
 )

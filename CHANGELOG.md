@@ -1,5 +1,12 @@
 # Changelog
 
+## BingoX 1.8.0-rc.13 (local release candidate)
+
+- Preserve the recipient of a text edit through shadow capture, synchronous updates and reactive forwarding. Accept a completed selection before a new composition.
+- Reconcile raw and derived values during draft discard. Preserve newer sibling writes regardless of field registration order.
+- Capture outgoing field ownership before a streamed region is cleared and before disconnecting its observer.
+- Exercise duplicate file notifications, reverts and intentional retries in the development hot update test. The filter is local to the fixture.
+
 ## BingoX 1.8.0-rc.12 (local release candidate)
 
 - Keep implicit composition edits with their original record across shadow roots and nested event dispatch. Allow list refreshes that preserve the same record and field.

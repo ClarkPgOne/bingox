@@ -36,7 +36,7 @@ interface DraftField {
   read(): string | undefined
   store(data: string, now: string | undefined): (() => void) | undefined
   accept(data: string): void
-  discard(): void
+  discard(previous?: string): void
   project(values: Map<Signal<unknown>, unknown>): void
 }
 
@@ -460,10 +460,11 @@ function restore<T>(
           }
         }
       },
-      discard() {
+      discard(previous) {
         if (baseline === undefined) return
         const mounted = scope.fields.has(field)
-        const previous = mounted ? field.read() : undefined
+        // Only a preceding restore could have changed this snapshot.
+        const live = mounted && scope.discarding?.restored ? field.read() : previous
         // A getter may have unmounted this field and released its slot.
         if (!scope.discarding?.fields.delete(field)) return
         revision++
@@ -474,8 +475,14 @@ function restore<T>(
           const restored = (scope.discarding.restored ??= new Map())
           const value = JSON.parse(baseline, snapshotValue)
           if (previous !== undefined) restored.set(cell, { name, previous, value })
-          cell.value = value
+          if (live === previous) cell.value = value
         }
+        // A preceding setter may also have flushed the persistence effect
+        // while this field was still waiting for its turn.
+        if (live !== previous && live !== baseline && settings.storage !== 'memory')
+          scope.discarding.clears.push(() => {
+            if (scope.fields.has(field)) persist()
+          })
         slot.clear(true)
       },
       project(values) {
@@ -684,7 +691,10 @@ export function useDraft<T>(form?: {
           const values = new Map<Signal<unknown>, unknown>()
           const readers = new Set<Signal<unknown>>()
           const reconcile = capture && withDefaults(values, capture, readers)
-          for (const field of reset.fields) field.discard()
+          // Snapshot every original field before a setter can edit a sibling.
+          const previous = new Map<DraftField, string | undefined>()
+          for (const field of reset.fields) previous.set(field, field.read())
+          for (const field of reset.fields) field.discard(previous.get(field))
           // When reset already restored every field, no incoming defaults can
           // supersede the accepted form. Avoid sampling later plain edits.
           if (reconcile && (reset.restored || reset.mounted)) {
@@ -701,10 +711,17 @@ export function useDraft<T>(form?: {
                 const prior: unknown = JSON.parse(previous, snapshotValue)
                 values.set(cell, prior)
                 original.set(cell, prior)
-                // A returned reader already has a precise identity, including
-                // through computed dependencies. Its key may name a sibling.
-                if (!readers.has(cell))
-                  adapters.set(name, adapters.has(name) ? undefined : { previous: prior, value })
+                // A reader can supply a derived property alongside a raw
+                // one. Isolate its contribution only for matching raw keys.
+                if (adapters.has(name)) adapters.set(name, undefined)
+                else
+                  adapters.set(name, {
+                    previous: prior,
+                    value,
+                    project: readers.has(cell)
+                      ? (read) => withDefaults(new Map(original).set(cell, value), read)
+                      : undefined,
+                  })
               }
             })
             if (adapters.size) withDefaults(original, () => reconcile(adapters))

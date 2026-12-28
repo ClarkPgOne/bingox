@@ -59,6 +59,7 @@ export async function checkOwnership(browser) {
     await page.goto('https://example.test/home')
     await page.addScriptTag({ content: js })
     await checkShadowLifetime(page)
+    await checkShadowRestart(page)
     await checkOuterCapture(page)
     await checkCanceledKey(page)
     await checkNativeFocus(page)
@@ -863,6 +864,59 @@ async function checkImplicitRestart(page) {
     }
   } finally {
     await session.detach()
+  }
+}
+
+// Chromium and WebKit can hide window.event from listeners inside a closed
+// root. Test both orders around focus, which installs the binding's listener.
+async function checkShadowRestart(page) {
+  for (const kind of ['committed', 'delayed', 'money']) {
+    const money = kind === 'money'
+    for (const early of [true, false]) {
+      const result = await page.evaluate(
+        async ([kind, money, early]) => {
+          const first = { name: money ? 1205 : 'first' }
+          const second = { name: money ? 9900 : 'other' }
+          const row = window.testApi.signal(first)
+          const stop = window.startNative(kind, row)
+          const host = document.body.appendChild(document.createElement('div'))
+          try {
+            const root = host.attachShadow({ mode: 'closed' })
+            const field = root.appendChild(document.querySelector('#app input'))
+            const listen = () =>
+              root.addEventListener('input', () => (row.value = second), {
+                capture: true,
+                once: true,
+              })
+            if (early) listen()
+            field.focus()
+            if (!early) listen()
+            field.dispatchEvent(new CompositionEvent('compositionstart'))
+            field.value = '23.45'
+            field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+            await new Promise((resolve) => setTimeout(resolve, 60))
+            const edit = { bubbles: true, composed: true, inputType: 'insertCompositionText' }
+            field.setRangeText('6', 4, 5)
+            field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: true, data: '6' }))
+            await window.testApi.nextTick()
+            const draft = field.value
+            field.value = '23.47'
+            field.dispatchEvent(new InputEvent('input', { ...edit, data: '7' }))
+            await new Promise((resolve) => setTimeout(resolve, 60))
+            return [draft, first.name, second.name, field.value]
+          } finally {
+            stop()
+            host.remove()
+          }
+        },
+        [kind, money, early],
+      )
+      assert.deepEqual(
+        result,
+        ['23.46', money ? 2345 : '23.45', money ? 9900 : 'other', money ? '99.00' : 'other'],
+        kind + ' closed-root restart ' + (early ? 'before' : 'after') + ' focus',
+      )
+    }
   }
 }
 

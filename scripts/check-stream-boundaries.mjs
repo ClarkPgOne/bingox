@@ -7,7 +7,7 @@ import { defer, element, renderToStream, streamBoundary } from 'bingox/server'
 
 const client = compile(
   `
-  import { flushSync, signal } from 'bingox'
+  import { flushSync, mount, signal } from 'bingox'
   import { hydrateStream } from 'bingox/hydrate'
   const count = signal(0)
   const draft = signal('start')
@@ -194,6 +194,63 @@ const client = compile(
       return [a.value, b.value]
     }
     return pending
+  }
+  state.retainedField = async (mode) => {
+    const root = document.querySelector('main')
+    root.innerHTML = ['a', 'b', 'c']
+      .map(id => '<div data-bingox-boundary="' + id + '"></div><!--bx:ready-->')
+      .join('')
+    const [a, b, c] = root.children
+    const model = signal('account B')
+    const field = document.createElement('input')
+    field.name = 'record'
+    const edit = () => {
+      a.append(field)
+      field.value = 'private A'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    const release = host => mount(() => null, host)()
+    let park = false
+    const stream = hydrateStream(root, {
+      a() {
+        if (mode === 'finish') throw Error('Waiting for A')
+        return null
+      },
+      b: () => <input name="record" bind:committed={model.value} />,
+      c() {
+        if (mode === 'remove' || mode === 'rename') throw Error('Waiting for C')
+        if (park) {
+          edit()
+          field.remove()
+        }
+        return null
+      },
+    })
+    try {
+      stream.finish()
+      if (mode === 'finish') {
+        edit()
+        a.remove()
+        stream.finish()
+      } else if (mode === 'last retry') {
+        release(c)
+        park = true
+        if (!stream.retry('c')) throw Error('C did not activate')
+      } else {
+        if (mode === 'remove') c.remove()
+        if (mode === 'rename') c.setAttribute('data-bingox-boundary', 'other')
+        await Promise.resolve()
+        edit()
+        await Promise.resolve()
+        release(a)
+      }
+      release(b)
+      b.append(field)
+      const active = stream.retry('b')
+      return [active, b.firstChild === field, model.value, b.firstChild.value]
+    } finally {
+      stream.dispose()
+    }
   }
   state.retryMove = (committed) => {
     const root = document.querySelector('main')
@@ -481,6 +538,13 @@ export async function checkStreamBoundaries(browser) {
         'account B',
         false,
       ])
+    }
+    for (const mode of ['remove', 'rename', 'all active', 'finish', 'last retry']) {
+      assert.deepEqual(
+        await page.evaluate((name) => window.state.retainedField(name), mode),
+        [true, false, 'account B', 'account B'],
+        mode,
+      )
     }
     for (const finish of [false, true]) {
       assert.deepEqual(await page.evaluate((flag) => window.state.formRoot(flag), finish), [

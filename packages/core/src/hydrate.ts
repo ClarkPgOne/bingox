@@ -17,7 +17,7 @@ import {
   type ForProps,
   type Signal,
 } from './index.js'
-import { releaseMount } from './mount-context.js'
+import { beforeMountClear, releaseMount } from './mount-context.js'
 import { inject, provide } from './components.js'
 import { boundaryAttribute, boundaryEnd, checkBoundaryId } from './boundary.js'
 import { claimPreedits, observePreedits, preedit } from './preedit.js'
@@ -880,6 +880,9 @@ export function hydrateStream(
   function stopFieldTracking() {
     if (!trackingFields) return
     trackingFields = false
+    // A repeated finish or last retry can beat mutation delivery. A field
+    // may already be detached and still be reused by a later mount.
+    if (!disposed) recordFields(insertions.takeRecords())
     // A cleanup diagnostic can synchronously invalidate another mount.
     const previous = edits
     disconnect(insertions)
@@ -998,6 +1001,11 @@ export function hydrateStream(
         )
       }, true)
       if (abandoned) return false
+      stop = beforeMountClear(host, stop, () => {
+        // A source-first takeover clears these controls before onCleanup
+        // restarts observation and scans the other live regions.
+        if (!disposed && !trackingFields && owned(id, host)) rememberFields(host, id)
+      })
       region.stop = stop
       if (pendingEdits?.delete(id) && !pendingEdits.size) stopFieldTracking()
       return true
@@ -1095,7 +1103,13 @@ export function hydrateStream(
   }
 
   function rememberInsertions(records: MutationRecord[]) {
-    if (!trackingFields || !records.length) return
+    if (!trackingFields) return
+    recordFields(records)
+    if (pendingEdits && !pendingEdits.size) stopFieldTracking()
+  }
+
+  function recordFields(records: MutationRecord[]) {
+    if (!records.length) return
     // Walk the batch backwards. A node may have left the stream by delivery,
     // or arrived from a static sibling without any previous boundary ID.
     const parents = new Map<Element, Element | null>()
@@ -1180,7 +1194,6 @@ export function hydrateStream(
     }
     // Earlier named arrivals overwrite later ones only within this batch.
     for (const [field, id] of candidates) fieldOwners.set(field, id)
-    if (pendingEdits && !pendingEdits.size) stopFieldTracking()
   }
 
   function collect(records: MutationRecord[]) {

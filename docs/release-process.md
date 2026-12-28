@@ -18,11 +18,23 @@ Run `npm run test:upgrade` with the published baselines. Check 1.0.0, 1.1.0, 1.2
 
 ## Prepare the release
 
-1. Use the same version for the root, each private workspace package, playground and snippets extension. During development use a distinct prerelease such as `1.8.0-rc.12`. Keep the Chromium manifest’s `version` numeric and set `version_name` to the prerelease. For a final build use the approved stable version and omit `version_name`. Update the [release guide](release.md), [changelog](../CHANGELOG.md), migration instructions and both package READMEs.
+1. Use the same version for the root, each private workspace package, playground and snippets extension. During development use a distinct prerelease such as `1.8.0-rc.13`. Keep the Chromium manifest’s `version` numeric and set `version_name` to the prerelease. For a final build use the approved stable version and omit `version_name`. Update the [release guide](release.md), [changelog](../CHANGELOG.md), migration instructions and both package READMEs.
 2. Check the [API reference](api.md) against the public surface. Preserve the 1.0.0, 1.1.0, 1.2.0, 1.3.0 and 1.7.0 inventories and compile all five generations of consumer fixtures. Check the release modules, compiler transforms and declarations in both tarballs. Keep framework internals out of the root entry. Never edit built declarations to hide an API.
 3. Install the locked dependencies with `npx pnpm@11.25.0 install --frozen-lockfile`. Use Node.js 24 to match CI, plus Python 3 and tar. Install the Playwright browsers with `./node_modules/.bin/playwright install chromium firefox webkit`. Verify them with `node scripts/pinned-browsers.mjs`.
 4. Run `npm run test:candidate` and the mobile checks above. Review test failures, the three-engine [upgrade](migration.md), [production application](application-checks.md) report and the paired [performance checks](performance-checks.md) in CI. Check `test-results/release.json` for the version, intended tag and verified hashes.
 5. Inspect `dist/development/npm/<version>/`. Only `bingox` and `create-bingox` are public npm packages. The nine archives in `dist/development/release/<version>/` belong to the offline distribution. Keep those sets separate.
+
+## RC13 acceptance checklist
+
+The 1.8.0-rc.13 repair scope is frozen. Compare the same cases with rc.12. A failed blocking case holds promotion.
+
+- Keep edits with their original record when a forwarding proxy switches rows, a shadow root handles capture before focus listeners or a nested selection flushes synchronously. A prior selection followed by an equal-digit restart must receive the new edit. Preserve ordinary same-row refreshes.
+- Discard must not revive text on reset or reopen when a form reads both raw and derived values. Preserve newer sibling edits in either field registration order.
+- Retain field ownership on source-first stream takeovers after a pending sibling leaves. Drain ownership records before repeated finalization or the last retry disconnects observation.
+- Run the existing candidate and paired production checks, including historical upgrades, retention, browser checks and the 4,608-byte gzip limit for both the workspace and installed core. Track WebKit short form batches with same-version controls.
+- In the HMR smoke fixture, send duplicate notifications after edits four and nine. Verify that every distinct save, including a revert or intentional retry, still produces exactly one update and one cleanup. Keep the filter out of the framework and user projects.
+
+Patch follow-ups cover a field setter synchronously replacing its own editor during discard, a sibling cleanup invalidating a region already scanned by `finish()`, and a custom storage wrapper throwing after successful removal. Schedule a replacement after the setter returns. Avoid taking over sibling hosts during finalization. Track physical keyboards and manual screen readers separately from browser emulation.
 
 ## Promote an approved build
 

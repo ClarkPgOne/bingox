@@ -24,6 +24,23 @@ export function releaseMount(host: Element, dispose: () => void) {
   dispose()
 }
 
+/** @internal Let a stream inspect the outgoing DOM before mount clears it. */
+export function beforeMountClear(host: Element, dispose: () => void, inspect: () => void) {
+  if (mounts.get(host) !== dispose) return dispose
+  function stop() {
+    // A renamed host may already have been handed to a successor.
+    if (mounts.get(host) !== stop) return dispose()
+    mounts.set(host, dispose)
+    try {
+      inspect()
+    } finally {
+      dispose()
+    }
+  }
+  mounts.set(host, stop)
+  return stop
+}
+
 /** Mount owns the target's contents. Replacing a root disposes the old one first. */
 export function mount(view: () => Child, target: string | Element) {
   const host = typeof target === 'string' ? document.querySelector(target) : target

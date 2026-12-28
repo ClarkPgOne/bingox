@@ -33,6 +33,7 @@ test('development builds and release candidates cannot pass final verification',
     '1.8.0-rc.10',
     '1.8.0-rc.11',
     '1.8.0-rc.12',
+    '1.8.0-rc.13',
   ]) {
     verifyBuildVersion(version)
     assert.throws(() => verifyBuildVersion(version, true), /stable version/)

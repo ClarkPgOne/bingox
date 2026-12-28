@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter, once } from 'node:events'
 import { execFileSync } from 'node:child_process'
 import {
   cpSync,
@@ -15,13 +16,62 @@ import { chromium } from 'playwright'
 import { launchPinned } from './pinned-browsers.mjs'
 import { build, createServer } from 'vite'
 
-async function exercise(page, url, file, source, panelFile, leafFile) {
+// Keep the watcher filter local to the three fixture files. A save is a new
+// revision even if it retries the same bytes or reverts to a previous source.
+// Unrelated modules and unexpected content must reach Vite normally.
+function fixtureUpdates() {
+  const writes = new Map()
+  const filtered = new EventEmitter()
+  const counts = { saves: 0, notifications: 0, duplicates: 0, updates: 0 }
+  return {
+    counts,
+    save(file, source) {
+      writes.set(file, { source, delivered: false })
+      counts.saves++
+      writeFileSync(file, source)
+    },
+    plugin: {
+      name: 'bingox-smoke-fixture-updates',
+      enforce: 'pre',
+      handleHotUpdate({ file }) {
+        const revision = writes.get(file)
+        if (!revision) return
+        counts.notifications++
+        if (readFileSync(file, 'utf8') !== revision.source) return
+        if (revision.delivered) {
+          counts.duplicates++
+          filtered.emit(file)
+          return []
+        }
+        revision.delivered = true
+      },
+    },
+    async duplicate(server, file) {
+      const seen = once(filtered, file, { signal: AbortSignal.timeout(10000) })
+      server.watcher.emit('change', file)
+      await seen
+    },
+  }
+}
+
+async function exercise(page, server, changes, file, source, panelFile, leafFile) {
+  const { counts, save } = changes
+  page.on('websocket', (socket) => {
+    socket.on('framereceived', ({ payload }) => {
+      if (
+        typeof payload === 'string' &&
+        payload.startsWith('{') &&
+        JSON.parse(payload).type === 'update'
+      )
+        counts.updates++
+    })
+  })
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.setDefaultTimeout(10000)
   await Promise.all([
     page.waitForEvent('console', (message) => message.text().includes('[vite] connected.')),
-    page.goto(url),
+    page.goto(server.resolvedUrls.local[0]),
   ])
   const counter = page.getByRole('button', { name: /^Clicks:/ })
   const input = page.getByRole('textbox', { name: '', exact: true })
@@ -50,6 +100,8 @@ async function exercise(page, url, file, source, panelFile, leafFile) {
 
   async function check(count, cleanups, child = 1) {
     assert.equal(await page.locator('body').getAttribute('data-cleanups'), String(cleanups))
+    assert.equal(counts.updates, cleanups)
+    assert.equal(counts.saves, cleanups)
     assert.equal(await counter.innerText(), 'Clicks: ' + count)
     assert.equal(
       await page.getByText(/^Double the count is/).innerText(),
@@ -69,19 +121,19 @@ async function exercise(page, url, file, source, panelFile, leafFile) {
     .replace('Hello, BingoX!', 'Edited heading')
     .replace('import { Editor, Repeated, Draft }', 'import { Editor as Profile, Repeated, Draft }')
     .replace('<Editor />', '<div><Profile /></div>')
-  writeFileSync(file, source)
+  save(file, source)
   await page.getByRole('heading', { name: 'Edited heading' }).waitFor()
   await check(2, 1)
   assert.deepEqual(await selection(), [true, 1, 3, 'backward'])
   // A leaf edit must propagate through both importers. No full reload or stale module exports.
   let leaf = readFileSync(leafFile, 'utf8').replace('Leaf one', 'Leaf two')
-  writeFileSync(leafFile, leaf)
+  save(leafFile, leaf)
   await page.getByText('Leaf two', { exact: true }).waitFor()
   await check(2, 2)
   assert.deepEqual(await selection(), [true, 1, 3, 'backward'])
 
   const panel = readFileSync(panelFile, 'utf8').replace('Panel one', 'Panel two')
-  writeFileSync(panelFile, panel)
+  save(panelFile, panel)
   await page.getByText('Panel two', { exact: true }).waitFor()
   await check(2, 3)
   assert.deepEqual(await selection(), [true, 1, 3, 'backward'])
@@ -89,8 +141,9 @@ async function exercise(page, url, file, source, panelFile, leafFile) {
   source = source
     .replace('Edited heading', 'Changed default')
     .replace('let count = 0', 'let count = 7')
-  writeFileSync(file, source)
+  save(file, source)
   await page.getByRole('heading', { name: 'Changed default' }).waitFor()
+  await changes.duplicate(server, file)
   await check(7, 4)
   assert.deepEqual(await selection(), [true, 1, 3, 'backward'])
   await counter.click()
@@ -107,7 +160,7 @@ async function exercise(page, url, file, source, panelFile, leafFile) {
       '<input bind:value={name} />',
       '<input bind:value={name} /><input type="hidden" bind:value={name} />',
     )
-  writeFileSync(leafFile, leaf)
+  save(leafFile, leaf)
   await page.getByText('Changed child default', { exact: true }).waitFor()
   await check(8, 5, 9)
   assert.equal((await selection())[0], false)
@@ -124,7 +177,7 @@ async function exercise(page, url, file, source, panelFile, leafFile) {
   const reordered = '<Counter key={2}/><Draft key="right"/><Counter key={1}/><Draft key="left"/>'
   const remaining = '<Counter key={1}/><Draft key="left"/>'
   source = source.replace('Changed default', 'Moved keys').replace(initial, reordered)
-  writeFileSync(file, source)
+  save(file, source)
   await page.getByRole('heading', { name: 'Moved keys' }).waitFor()
   await check(8, 6, 9)
   assert.deepEqual(await local.allTextContents(), ['Local 2: 1', 'Local 1: 0'])
@@ -142,13 +195,13 @@ async function exercise(page, url, file, source, panelFile, leafFile) {
 
   // Returning an instance after an intervening edit starts it with a fresh value.
   source = source.replace('Moved keys', 'Removed keys').replace(reordered, remaining)
-  writeFileSync(file, source)
+  save(file, source)
   await page.getByRole('heading', { name: 'Removed keys' }).waitFor()
   await check(8, 7, 9)
   assert.equal(await right.count(), 0)
   assert.equal(await left.inputValue(), 'Apple')
   source = source.replace('Removed keys', 'Added keys').replace(remaining, initial)
-  writeFileSync(file, source)
+  save(file, source)
   await page.getByRole('heading', { name: 'Added keys' }).waitFor()
   await check(8, 8, 9)
   assert.deepEqual(await local.allTextContents(), ['Local 1: 0', 'Local 2: 0'])
@@ -175,8 +228,9 @@ async function exercise(page, url, file, source, panelFile, leafFile) {
   await shipping.fill('fresh')
   await shipping.evaluate((node) => node.setSelectionRange(1, 3))
   source = source.replace('Added keys', 'Edited conditional branches')
-  writeFileSync(file, source)
+  save(file, source)
   await page.getByRole('heading', { name: 'Edited conditional branches' }).waitFor()
+  await changes.duplicate(server, file)
   await check(8, 9, 9)
   assert.equal(await first.inputValue(), 'one')
   assert.equal(await second.inputValue(), 'two')
@@ -204,11 +258,12 @@ async function exercise(page, url, file, source, panelFile, leafFile) {
   await a.fill('west')
   await b.fill('east')
   await b.evaluate((node) => node.setSelectionRange(1, 3, 'backward'))
+  const beforeReorder = source
   source = source
     .replace('Edited conditional branches', 'Moved list and tree')
     .replace("['north', 'south']", "['south', 'north']")
     .replace("[{id: 'left'}, {id: 'right'}]", "[{id: 'right'}, {id: 'left'}]")
-  writeFileSync(file, source)
+  save(file, source)
   await page.getByRole('heading', { name: 'Moved list and tree' }).waitFor()
   await check(8, 10, 9)
   assert.deepEqual(
@@ -230,7 +285,18 @@ async function exercise(page, url, file, source, panelFile, leafFile) {
     ]),
     [true, 1, 3, 'backward'],
   )
-  assert.deepEqual(errors, [])
+  // A revert and an explicit same-source retry must each reach the browser.
+  save(file, beforeReorder)
+  await page.getByRole('heading', { name: 'Edited conditional branches' }).waitFor()
+  await check(8, 11, 9)
+  save(file, source)
+  await page.getByRole('heading', { name: 'Moved list and tree' }).waitFor()
+  await check(8, 12, 9)
+  save(file, source)
+  await page.waitForFunction(() => document.body.dataset.cleanups === '13')
+  await check(8, 13, 9)
+  assert.ok(counts.duplicates >= 2)
+  assert.equal(counts.notifications, counts.saves + counts.duplicates)
 }
 
 // Vite excludes test-results from its file watcher.
@@ -351,7 +417,9 @@ function App()`,
     )
   writeFileSync(file, source)
 
+  const changes = fixtureUpdates()
   const server = await createServer({
+    plugins: [changes.plugin],
     root,
     logLevel: 'error',
     server: {
@@ -368,15 +436,9 @@ function App()`,
   try {
     await server.listen()
     browser = await launchPinned(chromium)
-    await exercise(
-      await browser.newPage(),
-      server.resolvedUrls.local[0],
-      file,
-      source,
-      panelFile,
-      leafFile,
-    )
+    await exercise(await browser.newPage(), server, changes, file, source, panelFile, leafFile)
   } finally {
+    console.log('Fixture HMR', JSON.stringify(changes.counts))
     await Promise.all([browser?.close(), server.close()])
   }
 

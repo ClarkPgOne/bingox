@@ -43,18 +43,18 @@ class InputEffect extends Reaction {
   view?: Window | null
   captureRevision = 0
   handled?: string
-  nestedText?: string
+  rearm?: () => void
   private deferred?: ReturnType<typeof setTimeout>
   constructor(
-    private sync: () => void,
+    private sync: (tracking: true) => void,
     private node: TextInput,
     private completed: () => Completion | undefined,
   ) {
     super()
   }
   protected override execute() {
-    this.nestedText = undefined
-    this.sync()
+    this.dispatch = undefined
+    this.sync(true)
     this.watchSelectors()
   }
   // A computed unlinks its inputs on the first selection. Until the render,
@@ -75,9 +75,14 @@ class InputEffect extends Reaction {
     selector.second?.track(this)
     if (selector.rest) for (const source of selector.rest) source.track(this)
   }
+  selector = false
+  override link(source: Dependency) {
+    super.link(source)
+    if (source.computed || 'value' in source) this.selector = true
+  }
   // Outside a shadow tree, the browser retargets a composed event to its
   // host. Walk outward from the focused field so closed roots work too.
-  private matches(target: EventTarget | null) {
+  matches(target: EventTarget | null) {
     let node: Node | undefined = this.node
     while (node && node !== target) {
       const root = node.getRootNode()
@@ -101,21 +106,15 @@ class InputEffect extends Reaction {
         this.matches(event.target)
       ) {
         this.dispatch = event
-      } else {
-        // Nested dispatch can hide the input from window.event. Remember
-        // what the listener saw. If it already saw this edit (including
-        // a same-digit replacement), retain the displayed receiver.
-        this.nestedText =
-          event?.eventPhase && event.type !== 'compositionend' && this.completed()
-            ? this.node.value
-            : undefined
+      } else if (event?.eventPhase && event.type !== 'compositionend' && this.completed()) {
+        // A nested listener can hide input behind an unrelated window.event.
+        // A listener added during window capture cannot run in that same
+        // capture phase. Its next call proves this selection preceded input.
+        this.dispatch = event
+        this.rearm?.()
       }
     }
-    if (
-      (this.dispatch?.eventPhase === 1 || this.nestedText !== undefined) &&
-      !edits.get(this.node)?.composing
-    )
-      this.captureRevision++
+    if (this.dispatch?.eventPhase && !edits.get(this.node)?.composing) this.captureRevision++
     super.invalidate()
   }
   override run(synchronousRead?: boolean) {
@@ -124,11 +123,8 @@ class InputEffect extends Reaction {
     // Defer only during this dispatch, even if propagation stops early.
     if (
       !synchronousRead &&
-      (this.dispatch?.eventPhase === 1 ||
-        (this.nestedText !== undefined &&
-          this.nestedText !== this.handled &&
-          this.nestedText !== this.completed()?.echo &&
-          this.view?.event?.eventPhase))
+      this.dispatch &&
+      (this.dispatch.eventPhase || this.view?.event?.eventPhase)
     ) {
       this.deferred ??= setTimeout(() => {
         this.deferred = undefined
@@ -139,7 +135,7 @@ class InputEffect extends Reaction {
     super.run(synchronousRead)
   }
   override stop() {
-    if (this.deferred !== undefined) clearTimeout(this.deferred)
+    clearTimeout(this.deferred)
     super.stop()
   }
 }
@@ -160,11 +156,10 @@ function textEdits(
   let insertion: { start: number; end: number; value?: string } | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   function settle(event?: Event) {
-    observer.nestedText = undefined
     observer.dispatch = dispatch = prepared = undefined
     const edit = insertion
     insertion = undefined
-    if (timer !== undefined) clearTimeout(timer)
+    clearTimeout(timer)
     timer = undefined
     if (!event) clear()
     if (edit?.value !== undefined) {
@@ -182,9 +177,11 @@ function textEdits(
     }
     if (event) observer.handled = node.value
   }
-  function capture(event: Event) {
+  function capture(event: Event, early = false) {
     const input = event as InputEvent
-    if (event.target !== node) return
+    // Closed roots expose only the host here. Capture before a listener on
+    // the root can switch the record, even if window.event is unavailable.
+    if (event.target !== node && !(early && observer.matches(event.target))) return
     // An ancestor may have stopped the preceding input before the field.
     if ((dispatch && !dispatch.eventPhase) || prepared?.defaultPrevented) settle()
     // Some keyboards omit beforeinput. Capture before an ancestor can
@@ -194,8 +191,7 @@ function textEdits(
       dispatch = event
       // Snapshot a pending selection before capture can invalidate a computed
       // selector again. A delivered beforeinput already owns this edit.
-      const selected =
-        !!observer.slot && observer.dispatch !== event && observer.nestedText !== node.value
+      const selected = observer.dispatch ? early && observer.dispatch !== event : !!observer.slot
       if (input.isComposing) {
         observer.dispatch = event
         timer ??= setTimeout(settle)
@@ -212,19 +208,22 @@ function textEdits(
     timer = setTimeout(settle)
   }
   function earlyInput(event: Event) {
-    if ((event as InputEvent).isComposing) capture(event)
+    if ((event as InputEvent).isComposing) capture(event, true)
   }
+  observer.rearm = focus
   function focus() {
     // A focused control can change trees without an intervening blur.
     const next = node.getRootNode()
-    if (root === next) return
-    release()
-    root = next
-    observer.view = node.ownerDocument.defaultView
-    observer.watchSelectors()
+    if (root === next) observer.view?.removeEventListener('input', earlyInput, true)
+    else {
+      release()
+      root = next
+      observer.view = node.ownerDocument.defaultView
+      observer.watchSelectors()
+      root.addEventListener('beforeinput', capture, true)
+      root.addEventListener('input', capture, true)
+    }
     observer.view?.addEventListener('input', earlyInput, true)
-    root.addEventListener('beforeinput', capture, true)
-    root.addEventListener('input', capture, true)
   }
   function release() {
     observer.view?.removeEventListener('input', earlyInput, true)
@@ -249,7 +248,7 @@ function textEdits(
   })
   onCleanup(() => {
     release()
-    if (timer !== undefined) clearTimeout(timer)
+    clearTimeout(timer)
   })
   listen(node, 'beforeinput', (event) => {
     if (event.defaultPrevented) return
@@ -279,13 +278,8 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   const target = Array.isArray(binding) && (binding as [...typeof binding, (() => Target)?])[2]
   const opaque = !target && Array.isArray(binding)
   const observer = new InputEffect(sync, node, () => completion)
-  // A stable receiver may itself forward to a reactive selector. Include
-  // invalidations during capture without rejecting later same-field edits.
-  const revision = opaque
-    ? () => observer.revision
-    : target
-      ? () => observer.captureRevision
-      : queryRevision.get(binding)
+  const fullRevision = () => observer.revision
+  let revision = opaque ? fullRevision : queryRevision.get(binding)
   function captureRevision() {
     // A pending branch change can replace the getter's dependencies. Track the
     // new branch now, without flushing unrelated jobs or replacing a preedit.
@@ -300,7 +294,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     return { record: new WeakRef(record), key: property(key) }
   }
   let owner = composing ? capture() : undefined
-  let generation = composing && revision ? untrack(revision) : undefined
+  let generation: number | undefined
   let completion: Completion | undefined
   let before: { owner: typeof owner; generation: typeof generation } | undefined
   let displayed: typeof before
@@ -353,11 +347,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     const next = owner && target ? untrack(target) : undefined
     if (
       (owner && next && (next[0] !== owner.record.deref() || property(next[1]) !== owner.key)) ||
-      // A selector can be invalidated while returning the exact same row.
-      // Only an accessor or opaque binding can hide another receiver here.
-      (revision &&
-        generation !== untrack(revision) &&
-        (!next || !('value' in (Object.getOwnPropertyDescriptor(next[0], next[1]) ?? {}))))
+      (revision && generation !== untrack(revision))
     ) {
       if (completion) completion.stale = true
       restore()
@@ -368,6 +358,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       // Assign to the checked receiver even if the source uses a getter.
       const [record, key] = next
       if (record[key] !== node.value) record[key] = node.value
+      generation = revision?.()
       notify(node)
     } else {
       commit()
@@ -438,11 +429,23 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       finish()
     }
   })
-  function sync() {
+  function sync(tracking?: true) {
     // Capture the owner of the rendered text. An input without beforeinput
     // can reach us after a capture listener has already selected another row.
     const receiver = target && target()
+    observer.selector = false
     const value = receiver ? receiver[0][receiver[1]] : read(binding)
+    if (tracking && receiver) {
+      // An ordinary data field adds no dependency beyond its row selector.
+      // A proxy can expose the same descriptor and read a second reactive
+      // selector in its get trap. Guard its writes like an opaque binding.
+      revision =
+        'value' in (Object.getOwnPropertyDescriptor(...receiver) ?? {})
+          ? observer.selector
+            ? fullRevision
+            : undefined
+          : () => observer.captureRevision
+    }
     if (typeof value !== 'string') throw new TypeError('BingoX: bind:committed expects a string')
     if (!composing) {
       if (receiver || revision) displayed = { owner: capture(receiver), generation: revision?.() }
@@ -450,6 +453,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     }
   }
   observer.start()
+  if (composing && revision) generation = untrack(revision)
 }
 
 function values(binding: Binding) {
@@ -1765,6 +1769,21 @@ export function createForm<
               Object.is(before[key], reset.previous) &&
               Object.is(current[key], reset.value)
             ) {
+              // An exact alias identifies its own field even when its storage
+              // key names a sibling with the same transition. Derived reads
+              // alone do not rule out the matching raw property.
+              if (reset.project) {
+                const projected = reset.project(() => ({ ...read() }))
+                if (
+                  (Object.keys(current) as Field<T>[]).some(
+                    (other) =>
+                      other !== key &&
+                      Object.is(current[other], reset.previous) &&
+                      Object.is(projected[other], reset.value),
+                  )
+                )
+                  continue
+              }
               direct ??= {} as T
               Object.defineProperty(direct, key, Object.getOwnPropertyDescriptor(current, key)!)
             }

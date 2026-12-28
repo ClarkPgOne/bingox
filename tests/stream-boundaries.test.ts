@@ -548,6 +548,128 @@ describe('progressive hydration', () => {
       return h('input', { name: 'customer', [binding]: [() => 'account B', write] }, [])
     }
 
+    const release = (host: Element) => mount(() => null, host)()
+    const waiting = () => {
+      throw Error('Waiting for data')
+    }
+
+    function retainedEditor(views: Record<string, () => unknown>) {
+      const root = document.createElement('main')
+      root.innerHTML = ['a', 'b', 'c', 'd']
+        .map((id) => '<div data-bingox-boundary="' + id + '"></div><!--bx:ready-->')
+        .join('')
+      const [a, b, c] = root.children
+      const field = document.createElement('input')
+      field.name = 'customer'
+      field.value = 'private A'
+      const write = vi.fn()
+      const stream = hydrateStream(root, {
+        a: () => null,
+        b: () => successor(write),
+        c: () => null,
+        d: () => null,
+        ...views,
+      })
+      function checkTransfer() {
+        b.append(field)
+        expect(stream.retry('b')).toBe(true)
+        expect(write).not.toHaveBeenCalled()
+        expect(b.firstChild).not.toBe(field)
+        expect(b.querySelector('input')!.value).toBe('account B')
+      }
+      return { a, b, c, field, stream, write, checkTransfer }
+    }
+
+    it('allows the original region to reclaim its retained field after a takeover', () => {
+      const { b, field, stream, write } = retainedEditor({})
+      try {
+        expect(stream.finish()).toEqual([])
+        field.value = 'draft B'
+        b.append(field)
+        release(b)
+        b.append(field)
+        expect(stream.retry('b')).toBe(true)
+        expect(b.firstChild).toBe(field)
+        expect(write).toHaveBeenCalledWith('draft B')
+      } finally {
+        stream.dispose()
+      }
+    })
+
+    it.each(['pending', 'remove', 'rename', 'all active', 'all active B first', 'nested'])(
+      'remembers a raw field when both live regions lose their mounts (%s)',
+      async (mode) => {
+        const active = mode.startsWith('all active') || mode === 'nested'
+        const { a, b, c, field, stream, checkTransfer } = retainedEditor(
+          active ? {} : { c: waiting },
+        )
+        try {
+          expect(stream.finish()).toEqual(active ? [] : ['c'])
+          if (mode === 'remove') c.remove()
+          if (mode === 'rename') c.setAttribute('data-bingox-boundary', 'other')
+          await Promise.resolve()
+          const parent = mode === 'nested' ? a.appendChild(document.createElement('section')) : a
+          parent.append(field)
+          await Promise.resolve()
+          if (mode === 'all active B first') {
+            release(b)
+            release(a)
+          } else {
+            release(a)
+            release(b)
+          }
+          checkTransfer()
+        } finally {
+          stream.dispose()
+        }
+      },
+    )
+
+    it.each(['observer', 'finish', 'finish after observer'])(
+      'keeps queued field ownership when the last pending host detaches (%s)',
+      async (mode) => {
+        const { a, b, field, stream, checkTransfer } = retainedEditor({ a: waiting })
+        try {
+          expect(stream.finish()).toEqual(['a'])
+          a.append(field)
+          a.remove()
+          if (mode !== 'finish') await Promise.resolve()
+          if (mode !== 'observer') expect(stream.finish()).toEqual(['a'])
+          release(b)
+          checkTransfer()
+        } finally {
+          stream.dispose()
+        }
+      },
+    )
+
+    it.each(['sibling pending', 'last retry'])(
+      'keeps ownership of a raw field inserted and removed during a retry (%s)',
+      (mode) => {
+        let park = false
+        const { a, b, c, field, stream, checkTransfer } = retainedEditor({
+          c() {
+            if (park) {
+              a.append(field)
+              field.remove()
+            }
+            return null
+          },
+          d: mode === 'sibling pending' ? waiting : () => null,
+        })
+        try {
+          expect(stream.finish()).toEqual(mode === 'sibling pending' ? ['d'] : [])
+          release(c)
+          park = true
+          expect(stream.retry('c')).toBe(true)
+          release(b)
+          checkTransfer()
+        } finally {
+          stream.dispose()
+        }
+      },
+    )
+
     it.each(['delivery', 'finish'])(
       'isolates a conditional field inserted before a rename in one batch (%s)',
       async (mode) => {

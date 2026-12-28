@@ -17,7 +17,10 @@ export const formTickets = new WeakMap<object, (snapshot: object) => boolean>()
 type ReadOriginal = <T>(read: () => T) => T
 // A raw accessor has no draft reader. Only an unambiguous matching key
 // with the exact old and restored values can identify its form property.
-export type AdapterResets = Map<string, { previous: unknown; value: unknown } | undefined>
+export type AdapterResets = Map<
+  string,
+  { previous: unknown; value: unknown; project?: ReadOriginal } | undefined
+>
 export const formRebases = new WeakMap<
   object,
   () => (original: ReadOriginal | AdapterResets) => void
