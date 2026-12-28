@@ -1786,3 +1786,58 @@ it.each([false, true])(
     }
   },
 )
+
+it.each(['hidden', 'wrapper', 'template', 'replacement'])(
+  'connects a boxless linked form without a resize notification (%s)',
+  async (kind) => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const form = document.createElement('form')
+    form.id = 'linked'
+    form.style.display = 'contents'
+    form.hidden = kind === 'hidden'
+    if (kind === 'template') form.append(document.createElement('template'))
+    const wrapper = document.createElement('div')
+    wrapper.style.display = 'contents'
+    if (kind === 'wrapper') wrapper.append(form)
+    const { state } = basic()
+    const host = document.body.appendChild(document.createElement('div'))
+    const tree = host.attachShadow({ mode: 'closed' })
+    const other = document.createElement('input')
+    other.setAttribute('form', form.id)
+    tree.append(other)
+    let shown = false
+    const stop = createRoot((dispose) => {
+      state.ref(form)
+      effect(() => {
+        shown = state.valid
+      })
+      return dispose
+    })
+    try {
+      await nextTick()
+      if (kind === 'replacement') {
+        form.replaceChildren(document.createElement('template'))
+        await nextTick()
+      }
+      expect(form.querySelectorAll('[aria-hidden=true]')).toHaveLength(1)
+      expect(form.elements.length).toBe(0)
+      tree.append(kind === 'wrapper' ? wrapper : form)
+      await nextTick()
+      expect(form.querySelector('[aria-hidden=true]')).toBeNull()
+      expect(shown).toBe(true)
+      other.required = true
+      await nextTick()
+      expect(shown).toBe(false)
+    } finally {
+      stop()
+      host.remove()
+      vi.unstubAllGlobals()
+    }
+  },
+)

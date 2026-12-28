@@ -198,5 +198,37 @@ export function checkConditionalOverloads() {
   const waiting = createRouter({ '/': route(page, remote) })
   // @ts-expect-error Metadata must not hide the asynchronous context overload.
   const unsafe: boolean = waiting.navigate('/?remote')
-  return { early, child, sync, directSync, nestedSync, unsafe }
+  const metadata = { key: 'page', area: 'store' }
+  const grouped = Object.assign(Object.assign(local, metadata), { priority: true })
+  const last = Object.assign(first, { area: 'store', priority: true })
+  const pageSync: boolean = createRouter({ '/': route(page, grouped) }).navigate('/')
+  const layoutSync: boolean = createRouter({
+    '/': layout(page, { item: page }, grouped),
+  }).navigate('/item')
+  const lastSync: boolean = createRouter({ '/': route(page, last) }).navigate('/')
+  const paired = Object.assign(lookup, metadata, { priority: true })
+  // @ts-expect-error Grouping properties must not narrow a conditional overload.
+  const late: boolean = createRouter({ '/': route(page, paired) }).navigate('/')
+  function many(ctx: RouteLoadContext): Promise<number>
+  function many(key: string): number
+  function many(): number
+  function many(value?: string | RouteLoadContext): number | Promise<number> {
+    return typeof value === 'object' ? Promise.resolve(1) : 0
+  }
+  const multiple = Object.assign(many, metadata, { priority: true })
+  // @ts-expect-error An earlier overload may suspend even when the last two are synchronous.
+  const earlier: boolean = createRouter({ '/': route(page, multiple) }).navigate('/')
+  return {
+    early,
+    child,
+    sync,
+    directSync,
+    nestedSync,
+    unsafe,
+    pageSync,
+    layoutSync,
+    lastSync,
+    late,
+    earlier,
+  }
 }

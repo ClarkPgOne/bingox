@@ -47,10 +47,11 @@ function receipt(save: PendingSave) {
 interface DraftScope {
   fields: Set<DraftField>
   pending?: PendingSave
+  reader?: { defaults: boolean }
   discarding?: {
     fields: Set<DraftField>
     mounted: boolean
-    clears?: Map<DraftField, () => void>
+    clears: Map<DraftField, () => void>
   }
 }
 
@@ -310,6 +311,25 @@ function serialize(value: unknown) {
   }
 }
 
+// A parent can keep a conditional child's reader longer than the child.
+// During implicit baseline inference that reader can only supply its original
+// default. Ordinary reads and the stored draft keep the last live value.
+class DraftReader<T> implements Signal<T> {
+  released?: string
+  constructor(
+    private cell: Signal<T>,
+    private reader: { defaults: boolean },
+  ) {}
+  get value(): T {
+    return this.released !== undefined && this.reader.defaults
+      ? JSON.parse(this.released, snapshotValue)
+      : this.cell.value
+  }
+  set value(value: T) {
+    this.cell.value = value
+  }
+}
+
 function restore<T>(
   cell: Signal<T>,
   settings: Settings,
@@ -334,6 +354,8 @@ function restore<T>(
   let revision = 0
   // Keep the original application value separate from a restored draft.
   let baseline = scope && saved !== undefined ? untrack(() => serialize(initial)) : last
+  const reader =
+    scope && !automatic ? new DraftReader(cell, (scope.reader ??= { defaults: false })) : undefined
   let member: DraftField | undefined
   if (scope) {
     const field: DraftField = {
@@ -365,10 +387,10 @@ function restore<T>(
         const ticket = ++revision
         last = baseline
         if (restore) cell.value = JSON.parse(baseline, snapshotValue)
-        // Storage may synchronously edit this form. Finish correcting the
-        // initial baseline first, then clear only slots we still own.
+        // Storage may synchronously edit another field. Restore all live
+        // fields before the first removal, regardless of the form baseline.
         const clears = scope.discarding.clears
-        if (!clears || !scope.fields.has(field)) slot.clear()
+        if (!scope.fields.has(field)) slot.clear()
         else
           clears.set(field, () => {
             clears.delete(field)
@@ -381,13 +403,14 @@ function restore<T>(
     member = field
     onCleanup(() => {
       scope.fields.delete(field)
+      if (reader) reader.released = baseline
       // A new instance with the same key has its own baseline. Reject the
       // entire save before it can advance only the form or surviving fields.
       scope.pending?.cancel?.(field)
       // Clear before releasing the slot. Reset can mount a replacement with
       // the same key before control returns to the draft controller.
       if (scope.discarding?.fields.has(field)) field.discard()
-      scope.discarding?.clears?.get(field)?.()
+      scope.discarding?.clears.get(field)?.()
     })
   }
   function persist() {
@@ -413,7 +436,7 @@ function restore<T>(
   // In-memory snapshots are only consumed after unmount. Keep serialization
   // out of the per-input path, especially when the array feeds an aggregate.
   if (settings.storage !== 'memory') effect(persist)
-  return cell
+  return reader ?? cell
 }
 
 /** The compiler replaces a component-level let initializer with a scoped cell. */
@@ -566,26 +589,32 @@ export function useDraft<T>(form?: {
         const reset: NonNullable<DraftScope['discarding']> = {
           fields: new Set(scope.fields),
           mounted: false,
+          clears: new Map(),
         }
         scope.discarding = reset
         try {
           form?.reset()
           const reconcile = form && formRebases.get(form)?.()
-          if (reconcile) reset.clears = new Map()
           for (const field of reset.fields) field.discard()
-          reconcile?.()
+          if (reconcile) {
+            const reader = scope.reader
+            if (reader) reader.defaults = true
+            try {
+              reconcile()
+            } finally {
+              if (reader) reader.defaults = false
+            }
+          }
+          // Third-party adapters also need their baseline before storage callbacks.
+          if (form && !formTickets.has(form) && !reset.mounted) form.markSaved(form.snapshot())
         } finally {
           try {
-            reset.clears?.forEach((clear) => clear())
+            reset.clears.forEach((clear) => clear())
           } finally {
             scope.discarding = undefined
           }
         }
-        if (form) {
-          // Third-party form adapters have no private baseline to reconcile.
-          if (!formTickets.has(form) && !reset.mounted) form.markSaved(form.snapshot())
-          flushSync()
-        }
+        if (form) flushSync()
       })
     },
   }

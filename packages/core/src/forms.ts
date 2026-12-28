@@ -55,6 +55,7 @@ class AccessorEffect extends Reaction {
 // inserted text to the replacement at the original selection.
 function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: () => void) {
   let root: Node | undefined
+  let handled: string | undefined
   let dispatch: Event | undefined
   let prepared: Event | undefined
   let insertion: { start: number; end: number; value?: string } | undefined
@@ -66,17 +67,20 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
     if (timer !== undefined) clearTimeout(timer)
     timer = undefined
     if (!event) clear()
-    if (edit?.value === undefined) return
-    node.value = edit.value
-    const input = event as InputEvent | undefined
-    if (!input?.isTrusted || input.inputType !== 'insertText' || !input.data) return
-    const start = Math.min(edit.start, node.value.length)
-    const end = Math.min(edit.end, node.value.length)
-    if (
-      node.maxLength < 0 ||
-      node.value.length - (end - start) + input.data.length <= node.maxLength
-    )
-      node.setRangeText(input.data, start, end, 'end')
+    if (edit?.value !== undefined) {
+      node.value = edit.value
+      const input = event as InputEvent | undefined
+      if (input?.isTrusted && input.inputType === 'insertText' && input.data) {
+        const start = Math.min(edit.start, node.value.length)
+        const end = Math.min(edit.end, node.value.length)
+        if (
+          node.maxLength < 0 ||
+          node.value.length - (end - start) + input.data.length <= node.maxLength
+        )
+          node.setRangeText(input.data, start, end, 'end')
+      }
+    }
+    if (event) handled = node.value
   }
   function capture(event: Event) {
     const input = event as InputEvent
@@ -116,12 +120,14 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
   if (node.matches(':focus')) focus()
   listen(node, 'blur', () => {
     release()
-    // An outer capture listener can blur the field before input even
-    // reaches its root. Keep the beforeinput receiver until the target
-    // handles the edit, with a deadline for stopped or canceled events.
-    if (dispatch?.eventPhase || (prepared && !prepared.defaultPrevented)) {
+    // Outer capture can blur the control before input reaches its root,
+    // even without beforeinput. Preserve unseen text and its original owner
+    // until the target handles it or the stopped-event deadline expires.
+    const unseen = !prepared && !dispatch && handled !== undefined && node.value !== handled
+    if (unseen) prepare(true)
+    if (unseen || dispatch?.eventPhase || (prepared && !prepared.defaultPrevented))
       timer ??= setTimeout(settle)
-    } else settle()
+    else settle()
   })
   onCleanup(() => {
     release()
@@ -141,6 +147,7 @@ function textEdits(node: TextInput, prepare: (edited: boolean) => void, clear: (
   })
   listen(node, 'input', settle)
   return (text: string) => {
+    handled = text
     if (insertion) insertion.value = node.value === text ? undefined : text
     else if (node.value !== text) node.value = text
   }
@@ -163,29 +170,31 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   }
   // A keyboard may omit the trailing input. Do not retain the previous record
   // while waiting to check a conversion delivered after compositionend.
-  function capture() {
-    if (!target) return
-    const [record, key] = untrack(target)
+  function capture(receiver = target && untrack(target)) {
+    if (!receiver) return
+    const [record, key] = receiver
     return { record: new WeakRef(record), key: property(key) }
   }
   let owner = composing ? capture() : undefined
   let generation = composing && revision ? untrack(revision) : undefined
   let completion: Completion | undefined
   let before: { owner: typeof owner; generation: typeof generation } | undefined
+  let displayed: typeof before
   const render = textEdits(
     node,
     (edited) => {
       if (composing || (edited && before)) return
       if (!edited) untrack(sync)
-      before = { owner: capture(), generation: revision && untrack(revision) }
+      before = displayed
     },
     () => (before = undefined),
   )
   function restore() {
-    node.value = read(binding) as string
+    untrack(sync)
   }
   function commit() {
     if (read(binding) !== node.value) write(binding, node.value)
+    if (displayed && observer) displayed.generation = observer.revision
     notify(node)
   }
   function start(mode: 'implicit' | 'explicit') {
@@ -285,17 +294,25 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       return
     }
     if (composing === 'implicit') finish()
-    else if (before) {
-      owner = before.owner
-      generation = before.generation
+    else if (!composing) {
+      const edit = before ?? displayed
+      if (!edit) return commit()
+      owner = edit.owner
+      generation = edit.generation
       before = undefined
       finish()
-    } else if (!composing) commit()
+    }
   })
   function sync() {
-    const value = read(binding)
+    // Capture the owner of the rendered text. An input without beforeinput
+    // can reach us after a capture listener has already selected another row.
+    const receiver = target && target()
+    const value = receiver ? receiver[0][receiver[1]] : read(binding)
     if (typeof value !== 'string') throw new TypeError('BingoX: bind:committed expects a string')
-    if (!composing) render(value)
+    if (!composing) {
+      if (receiver || revision) displayed = { owner: capture(receiver), generation: revision?.() }
+      render(value)
+    }
   }
   if (observer) observer.start()
   else effect(sync)
@@ -774,6 +791,35 @@ function observeOwners(root: FormRoot) {
   return { count: 0, observer }
 }
 
+// A hidden subtree has no size to observe. A connection callback still
+// fires when it joins a closed shadow root. Register lazily, without
+// retaining a form in the registry or relying on an application tag name.
+const attachmentTags = new WeakMap<CustomElementRegistry, string>()
+const attachments = new WeakMap<Element, () => void>()
+function connectionTarget(doc: Document, notify: () => void) {
+  const view = doc.defaultView
+  if (!view?.customElements) return doc.createElement('span')
+  const registry = view.customElements
+  let tag = attachmentTags.get(registry)
+  if (!tag) {
+    tag = 'bingox-form-attachment'
+    while (registry.get(tag)) tag += '-'
+    registry.define(
+      tag,
+      class extends view.HTMLElement {
+        connectedCallback() {
+          const callback = attachments.get(this)
+          if (callback) queueMicrotask(callback)
+        }
+      },
+    )
+    attachmentTags.set(registry, tag)
+  }
+  const target = doc.createElement(tag)
+  attachments.set(target, notify)
+  return target
+}
+
 function watchFields(
   node: HTMLFormElement,
   doc: Document,
@@ -783,9 +829,11 @@ function watchFields(
   let root: FormRoot | undefined
   let detached: Node | undefined
   let resize: ResizeObserver | undefined
-  let attachment: HTMLSpanElement | undefined
+  let attachment: HTMLElement | undefined
   function releaseAttachment() {
-    attachment?.remove()
+    if (!attachment) return
+    attachments.delete(attachment)
+    attachment.remove()
     attachment = undefined
   }
   const observer = new window.MutationObserver((records) => {
@@ -836,15 +884,11 @@ function watchFields(
       }
     }
     resize.observe(node)
-    // A lone, empty form can later acquire external controls entirely inside
-    // an unobserved shadow tree. With display:contents there is no box whose
-    // size can change. Supply one until the first attachment, without polling.
-    if (
-      detached === node &&
-      attribute(node, 'id') &&
-      !window.Element.prototype.querySelector.call(node, '*')
-    ) {
-      attachment ??= doc.createElement('span')
+    // Wrappers and descendants may all be boxless or hidden. Keep a
+    // single target through child replacement until the form is attached.
+    if (!attribute(node, 'id')) releaseAttachment()
+    else if (!attachment || attachment.parentNode !== node) {
+      attachment ??= connectionTarget(doc, reattach)
       attachment.setAttribute('aria-hidden', 'true')
       attachment.style.cssText =
         'position:fixed;top:0;left:0;width:1px;height:1px;visibility:hidden;pointer-events:none'
@@ -1052,9 +1096,9 @@ export function smartInput(
     const render = textEdits(
       node,
       (edited) => {
-        if (composing || (edited && before)) return
+        if (composing || (edited && (before || completion?.echo === node.value))) return
         if (!edited) untrack(sync)
-        before = edited && completion ? untrack(current) : previous
+        before = previous
       },
       () => {
         before = undefined
@@ -1261,7 +1305,7 @@ export function smartInput(
       }
       if (completion) completion.refocused = true
       blurred = false
-      if (codec.edit && !pending && !composing && !rejected) {
+      if (codec.edit && !before && !pending && !composing && !rejected) {
         // A browser can select the whole formatted string before firing focus.
         // Replacing it must not turn the next keystroke into an append.
         display(current().value)
@@ -1272,8 +1316,12 @@ export function smartInput(
       editing = false
       // Input capture may move focus after a native deletion. Read the
       // edited text at the target before formatting the blurred field.
-      if (composing || before) blurred = true
-      else finishBlur()
+      if (composing || before) {
+        blurred = true
+        // The next key is still cancelable. Commit only the previous edit
+        // while its raw text is intact, before blur handlers can rebind.
+        if (pending && pending.text === node.value) flush()
+      } else finishBlur()
     })
     function finishBlur() {
       blurred = false

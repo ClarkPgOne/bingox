@@ -275,6 +275,105 @@ for (const storage of ['memory', 'session', 'local'] as const) {
     },
   )
   it.each([false, true])(
+    'ignores a released ' + storage + ' reader when discarding a remembered switch (scheduled: %s)',
+    (scheduled) => {
+      const id = 'discard-return-' + scheduled
+      const start = () => {
+        const requested = signal(false)
+        let readZip = () => ''
+        let writeZip: (value: string) => void = () => {}
+        const note = signal('unaccepted')
+        let show!: (visible: boolean) => void
+        let draft!: DraftController
+        let form!: ReturnType<typeof createForm<{ ship: boolean; zip: string; note: string }>>
+        function Extra() {
+          let postal = remember('', { key: 'address' })
+          readZip = () => postal.trim()
+          writeZip = (value) => {
+            postal = value
+          }
+          return <input name="zip" bind:value={postal} />
+        }
+        function Editor() {
+          let ship = remember(true, { key: 'shipping' })
+          remember.cell(note, 'note')
+          show = (visible) => {
+            ship = visible
+            flushSync()
+          }
+          form = createForm(
+            () => ({ ship, note: note.value, zip: ship ? readZip() : '' }),
+            (saved) => {
+              if (ship) writeZip(saved.zip)
+              note.value = saved.note
+              ship = saved.ship
+            },
+          )
+          draft = useDraft(form)
+          effect(() => {
+            if (requested.value) draft.discard()
+          })
+          return <form ref={form.ref}>{ship ? <Extra /> : null}</form>
+        }
+        const stop = mount(
+          () => (
+            <Remember id={id} storage={storage}>
+              <Editor />
+            </Remember>
+          ),
+          document.body,
+        )
+        return {
+          form,
+          draft,
+          requested,
+          show,
+          note,
+          edit: (value: string) => writeZip(value),
+          stop,
+        }
+      }
+      const first = start()
+      // A live field can reset to the very same text as the unaccepted child.
+      first.note.value = ''
+      first.edit(' unaccepted ')
+      first.show(false)
+      first.stop()
+      const current = start()
+      try {
+        expect(current.form.snapshot()).toEqual({ ship: false, note: '', zip: '' })
+        // The parent still holds the last child reader while the next one mounts.
+        current.show(true)
+        current.show(false)
+        if (scheduled) current.requested.value = true
+        else current.draft.discard()
+        flushSync()
+        expect(current.form.snapshot()).toEqual({
+          ship: true,
+          note: 'unaccepted',
+          zip: 'unaccepted',
+        })
+        expect(document.querySelector('input')!.value).toBe(' unaccepted ')
+        expect(current.form.dirty).toBe(true)
+        expect(current.form.edited).toEqual(['zip'])
+        current.form.reset()
+        expect(current.form.snapshot()).toEqual({ ship: true, note: 'unaccepted', zip: '' })
+        expect(current.form.dirty).toBe(false)
+        expect(document.querySelector('input')!.value).toBe('')
+      } finally {
+        current.stop()
+      }
+      const reopened = start()
+      try {
+        expect(reopened.form.snapshot()).toEqual({ ship: true, note: 'unaccepted', zip: '' })
+        expect(reopened.form.dirty).toBe(false)
+      } finally {
+        reopened.stop()
+      }
+    },
+  )
+
+  it.each([false, true])(
     'keeps a restored ' + storage + ' address dirty when discard reveals it (scheduled: %s)',
     (scheduled) => {
       const editor = shippingEditor(storage, 'restore-address-' + scheduled, true)
@@ -1020,6 +1119,82 @@ it.each(['capture', 'acknowledgement'] as const)(
 
 for (const storage of ['local', 'session'] as const) {
   const disk = storage === 'local' ? localStorage : sessionStorage
+  it.each(['implicit', 'explicit', 'acknowledged'])(
+    'keeps a newer sibling edit while clearing ' + storage + ' drafts (%s baseline)',
+    (mode) => {
+      const start = () => {
+        const subject = signal('base')
+        const body = signal('base')
+        let draft!: DraftController
+        let form!: ReturnType<typeof createForm<{ subject: string; body: string }>>
+        function Editor() {
+          remember.cell(subject, 'subject')
+          remember.cell(body, 'body')
+          form = createForm(
+            () => ({ subject: subject.value, body: body.value }),
+            (saved) => {
+              subject.value = saved.subject
+              body.value = saved.body
+            },
+            mode === 'explicit' ? { subject: 'base', body: 'base' } : undefined,
+          )
+          draft = useDraft(form)
+          return (
+            <form ref={form.ref}>
+              <input name="body" bind:value={body.value} />
+            </form>
+          )
+        }
+        const stop = mount(
+          () => (
+            <Remember id="discard-sibling" storage={storage}>
+              <Editor />
+            </Remember>
+          ),
+          document.body,
+        )
+        return { draft, form, subject, body, stop }
+      }
+      const current = start()
+      try {
+        if (mode === 'acknowledged') expect(current.draft.beginSave()()).toBe(true)
+        current.subject.value = 'first'
+        current.body.value = 'second'
+        flushSync()
+        const remove = Storage.prototype.removeItem
+        let during: string | undefined
+        const spy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(function (
+          this: Storage,
+          key,
+        ) {
+          remove.call(this, key)
+          current.body.value = 'newer'
+          flushSync()
+          during = document.querySelector('input')!.value
+        })
+        current.draft.discard()
+        expect(during).toBe('newer')
+        expect(current.form.snapshot()).toEqual({ subject: 'base', body: 'newer' })
+        expect(current.form.edited).toEqual(['body'])
+        expect(document.querySelector('input')!.value).toBe('newer')
+        expect(spy).toHaveBeenCalledTimes(1)
+        expect(disk.length).toBe(1)
+        expect(JSON.parse(disk.getItem(disk.key(0)!)!).data).toBe('"newer"')
+      } finally {
+        current.stop()
+      }
+      const reopened = start()
+      try {
+        expect(reopened.form.snapshot()).toEqual({ subject: 'base', body: 'newer' })
+        reopened.draft.discard()
+        expect(reopened.form.dirty).toBe(false)
+        expect(disk.length).toBe(0)
+      } finally {
+        reopened.stop()
+      }
+    },
+  )
+
   it('keeps a ' + storage + ' edit made while clearing a restored form dirty', () => {
     const start = () => {
       let draft!: DraftController

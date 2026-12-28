@@ -20,6 +20,11 @@ function Editor() {
   </div>
 }
 window.startEditor=()=>mount(Editor,'#app')
+window.startNative=(kind,row)=>mount(()=>{
+  if(kind==='money') return <input bind:money={row.value.name} debounce={40} />
+  if(kind==='number') return <input type="number" bind:number={row.value.name} debounce={40} />
+  return <input bind:value={row.value.name} debounce={250} />
+},'#app')
 window.startAccessor=(row,set)=>mount(()=>formElement('input',{
   'bind:committed':[()=>row.value.name,set]
 },[]),'#app')
@@ -53,6 +58,8 @@ export async function checkOwnership(browser) {
     await page.addScriptTag({ content: js })
     await checkShadowLifetime(page)
     await checkOuterCapture(page)
+    await checkCanceledKey(page)
+    await checkNativeFocus(page)
 
     for (const kind of ['committed', 'delayed'])
       for (const swap of ['none', 'before', 'listener', 'refocus']) {
@@ -269,6 +276,10 @@ export async function checkOwnership(browser) {
       'late-boxless-wrapper',
       'late-boxless-after-frame',
       'late-boxless-split',
+      'late-boxless-template',
+      'late-boxless-no-box',
+      'late-boxless-form-hidden',
+      'late-boxless-wrapper-hidden',
     ]) {
       const validity = await page.evaluate(async (kind) => {
         const { createForm, createRoot, effect } = window.testApi
@@ -313,11 +324,24 @@ export async function checkOwnership(browser) {
             root.append(box)
           }
         }
-        const isolated = kind === 'late-boxless-after-frame' || kind === 'late-boxless-split'
+        const hidden = [
+          'late-boxless-template',
+          'late-boxless-no-box',
+          'late-boxless-form-hidden',
+          'late-boxless-wrapper-hidden',
+        ].includes(kind)
+        const isolated =
+          kind === 'late-boxless-after-frame' || kind === 'late-boxless-split' || hidden
         if (isolated) {
           button.setAttribute('form', form.id)
           button.remove()
           form.remove()
+        }
+        if (kind === 'late-boxless-template') form.append(document.createElement('template'))
+        if (kind === 'late-boxless-form-hidden') form.hidden = true
+        if (kind === 'late-boxless-wrapper-hidden') {
+          root.hidden = true
+          root.append(form)
         }
         if (kind.startsWith('late-boxless')) root.style.display = 'contents'
         if (kind === 'late-contents' || kind.startsWith('late-boxless'))
@@ -338,7 +362,12 @@ export async function checkOwnership(browser) {
         })
         const frame = () => new Promise((r) => requestAnimationFrame(r))
         if (late) {
-          const tree = host.attachShadow({ mode: 'open' })
+          const tree = host.attachShadow({ mode: hidden ? 'closed' : 'open' })
+          if (hidden) {
+            const style = document.createElement('style')
+            style.textContent = 'form > [aria-hidden], [hidden] {display:none!important}'
+            tree.append(style)
+          }
           // Keep the external sibling outside the observed detached container.
           if (button && kind !== 'late-shadow') tree.append(input)
           await frame()
@@ -356,12 +385,16 @@ export async function checkOwnership(browser) {
           if (isolated) {
             await frame()
             await frame()
-            if (kind === 'late-boxless-split') tree.append(button)
+            if (kind === 'late-boxless-split' || hidden) tree.append(button)
             else root.append(form, button)
             await frame()
             await frame()
           }
-          tree.append(kind === 'late-boxless-split' ? form : root)
+          tree.append(
+            kind === 'late-boxless-split' || (hidden && kind !== 'late-boxless-wrapper-hidden')
+              ? form
+              : root,
+          )
           await frame()
         }
         await frame()
@@ -372,7 +405,7 @@ export async function checkOwnership(browser) {
         await frame()
         const res = {
           kind,
-          owned: input.form === form,
+          owned: input.form === form && !form.querySelector('[aria-hidden=true]'),
           visible:
             kind === 'late-boxless-nested'
               ? form.querySelector('input').getBoundingClientRect().width > 0
@@ -489,11 +522,23 @@ export async function checkOwnership(browser) {
 // An earlier capture listener can run before the root's input handler.
 // Exercise the actual keyboard action, including non-inserting edits.
 async function checkOuterCapture(page) {
+  const engine = page.context().browser().browserType().name()
   for (const kind of ['committed', 'delayed']) {
-    for (const layout of ['shadow', 'window', 'document', 'same-row']) {
-      for (const key of ['Shift+KeyX', 'Backspace', 'Delete']) {
+    for (const layout of [
+      'shadow',
+      'window',
+      'document',
+      'same-row',
+      'same-window',
+      'same-shadow',
+    ]) {
+      const same = layout.startsWith('same-')
+      const keys = ['Shift+KeyX', 'Backspace', 'Delete', 'blocked', 'command']
+      // The pinned WebKit build does not clear a search input on Escape.
+      if (engine !== 'webkit') keys.push('Escape')
+      for (const key of keys) {
         await page.evaluate(
-          ([kind, layout]) => {
+          ([kind, layout, key, same]) => {
             const dispose = window.startEditor()
             const { row, second } = window.editor
             const first = { name: 'old' }
@@ -503,19 +548,25 @@ async function checkOuterCapture(page) {
             const field = document.querySelector('#' + kind)
             const next = document.body.appendChild(document.createElement('button'))
             const panel = document.body.appendChild(document.createElement('section'))
-            if (layout === 'shadow') panel.attachShadow({ mode: 'closed' }).append(field)
-            const outer =
-              layout === 'shadow'
-                ? panel
-                : layout === 'window'
-                  ? window
-                  : layout === 'document'
-                    ? document
-                    : field.parentNode
+            if (key === 'Escape') field.type = 'search'
+            if (layout.endsWith('shadow')) panel.attachShadow({ mode: 'closed' }).append(field)
+            const outer = layout.endsWith('shadow')
+              ? panel
+              : layout.endsWith('window')
+                ? window
+                : layout === 'document'
+                  ? document
+                  : field.parentNode
+            if (key === 'blocked') {
+              outer.addEventListener('beforeinput', (event) => event.stopPropagation(), {
+                capture: true,
+                once: true,
+              })
+            }
             let captured
             const capture = (event) => {
               captured = [event.isTrusted, event.composed, field.value]
-              if (layout !== 'same-row') row.value = second
+              if (!same) row.value = second
               next.focus()
             }
             outer.addEventListener('input', capture, { capture: true, once: true })
@@ -538,18 +589,113 @@ async function checkOuterCapture(page) {
               return result
             }
           },
-          [kind, layout],
+          [kind, layout, key, same],
         )
-        await page.keyboard.press(key)
+        // insertText is a native editing command, separate from key input.
+        if (key === 'command')
+          await page.evaluate(() => document.execCommand('insertText', false, 'X'))
+        else await page.keyboard.press(key === 'blocked' ? 'Backspace' : key)
         const result = await page.evaluate(() => window.readOuterEdit())
-        const text = key === 'Shift+KeyX' ? 'Xld' : 'ld'
-        const same = layout === 'same-row'
+        const text =
+          key === 'Escape' ? '' : key === 'Shift+KeyX' || key === 'command' ? 'Xld' : 'ld'
         assert.deepEqual(
           result,
           [[true, true, text], true, same ? text : 'old', 'other', same ? text : 'other'],
           [kind, layout, key].join(' '),
         )
       }
+    }
+  }
+}
+
+// A separator can advance to another record while the previous key is pending.
+async function checkCanceledKey(page) {
+  for (const dispose of [false, true]) {
+    for (const focusFirst of [false, true]) {
+      await page.evaluate(
+        ([dispose, focusFirst]) => {
+          const first = { name: 'old' }
+          const row = window.testApi.signal(first)
+          const stop = window.startNative('text', row)
+          const field = document.querySelector('#app input')
+          const next = document.body.appendChild(document.createElement('button'))
+          const seen = []
+          field.addEventListener('blur', () => seen.push(first.name))
+          const host = field.parentNode
+          function advance(event) {
+            if (event.data === 'x') return
+            host.removeEventListener('beforeinput', advance)
+            seen.push(event.isTrusted, field.value, first.name)
+            if (!focusFirst) event.preventDefault()
+            next.focus()
+            if (focusFirst) event.preventDefault()
+            if (dispose) stop()
+            else row.value = { name: 'other' }
+          }
+          host.addEventListener('beforeinput', advance)
+          field.focus()
+          field.setSelectionRange(3, 3)
+          window.readCanceled = async () => {
+            // Canceled insertions settle at the next task without a target input.
+            await new Promise((resolve) => setTimeout(resolve))
+            const result = [seen, first.name, field.value, row.value.name]
+            if (!dispose) stop()
+            next.remove()
+            delete window.readCanceled
+            return result
+          }
+        },
+        [dispose, focusFirst],
+      )
+      await page.keyboard.press('x')
+      await page.keyboard.press(dispose ? 'Backspace' : ',')
+      const result = await page.evaluate(() => window.readCanceled())
+      const current = dispose ? 'oldx' : 'other'
+      assert.deepEqual(result, [[true, 'oldx', 'old', 'oldx'], 'oldx', current, current])
+    }
+  }
+}
+
+async function checkNativeFocus(page) {
+  for (const kind of ['money', 'number']) {
+    for (const refocus of [false, true]) {
+      await page.evaluate(
+        ([kind, refocus]) => {
+          const row = window.testApi.signal({ name: 1205 })
+          const stop = window.startNative(kind, row)
+          const field = document.querySelector('#app input')
+          const next = document.body.appendChild(document.createElement('button'))
+          field.focus()
+          if (kind === 'money') field.setSelectionRange(0, 1)
+          let captured
+          window.addEventListener(
+            'input',
+            (event) => {
+              captured = [event.isTrusted, field.value]
+              next.focus()
+              if (refocus) field.focus()
+            },
+            { capture: true, once: true },
+          )
+          window.readNative = async () => {
+            await new Promise((resolve) => setTimeout(resolve, 80))
+            const result = [captured, row.value.name, field.value, field.validity.valid]
+            stop()
+            next.remove()
+            delete window.readNative
+            return result
+          }
+        },
+        [kind, refocus],
+      )
+      await page.keyboard.press(kind === 'money' ? 'Backspace' : 'ArrowUp')
+      const result = await page.evaluate(() => window.readNative())
+      assert.deepEqual(
+        result,
+        kind === 'money'
+          ? [[true, '2.05'], 205, refocus ? '2.05' : '$2.05', true]
+          : [[true, '1206'], 1206, '1206', true],
+      )
     }
   }
 }

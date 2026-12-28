@@ -1,5 +1,12 @@
 # Changelog
 
+## BingoX 1.8.0-rc.8 (local release candidate)
+
+- Preserve a pending edit when a separator moves focus before cancellation. Keep committed edits with the original record when the target misses `beforeinput`. Preserve native and currency edits across focus changes.
+- Keep restored conditional drafts dirty after repeated mounts and preserve newer edits made during storage cleanup.
+- Check ownership between streamed boundary callbacks. Follow replacement hosts during finalization while stopping cyclic handoffs.
+- Refresh linked controls when a hidden or boxless form enters a shadow root. Preserve synchronous navigation types when loader metadata is assigned in groups.
+
 ## BingoX 1.8.0-rc.7 (local release candidate)
 
 - Preserve accepted form values when discarding drafts. Reconcile conditional fields after resets triggered inside an effect.

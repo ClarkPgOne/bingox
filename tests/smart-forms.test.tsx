@@ -449,6 +449,41 @@ it.each(['explicit', 'pre-hydration'])(
   },
 )
 
+it.each([
+  ['move', false],
+  ['move', true],
+  ['return', false],
+  ['return', true],
+] as const)(
+  'preserves a currency edit across a focus %s during capture (beforeinput=%s)',
+  (action, prepare) => {
+    vi.useFakeTimers()
+    const host = document.body.appendChild(document.createElement('div'))
+    const cents = signal(1205)
+    const stop = mount(() => <input bind:money={cents.value} debounce={80} />, host)
+    try {
+      const field = host.querySelector('input')!
+      field.focus()
+      const edit = { bubbles: true, inputType: 'deleteContentBackward' }
+      if (prepare) field.dispatchEvent(new InputEvent('beforeinput', edit))
+      window.addEventListener(
+        'input',
+        () => {
+          field.blur()
+          if (action === 'return') field.focus()
+        },
+        { capture: true, once: true },
+      )
+      field.setRangeText('', 0, 1)
+      field.dispatchEvent(new InputEvent('input', edit))
+      vi.advanceTimersByTime(100)
+      expect([field.value, cents.value]).toEqual([action === 'return' ? '2.05' : '$2.05', 205])
+    } finally {
+      stop()
+    }
+  },
+)
+
 it('keeps formatted money valid when compositionend triggers blur before the input echo', () => {
   vi.useFakeTimers()
   const cents = signal(250)

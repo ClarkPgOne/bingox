@@ -770,6 +770,11 @@ type Region = {
   stop?: () => void
 }
 
+type FinalDrain = {
+  seen: Map<Region, WeakSet<Element>>
+  remaining: number
+}
+
 const streams = new WeakSet<Element>()
 
 /** Activate complete, explicitly registered children without claiming the stream container. */
@@ -933,7 +938,7 @@ export function hydrateStream(
     }
   }
 
-  function accept(marker: Node) {
+  function accept(marker: Node, drain?: FinalDrain) {
     if (
       disposed ||
       marker.nodeType !== 8 ||
@@ -946,15 +951,36 @@ export function hydrateStream(
     const id = host.getAttribute(boundaryAttribute)
     if (!id) return
     const region = regions.get(id)
-    if (!region) return
-    if (region.host) {
-      if (region.host !== host)
+    if (!region || region.host === host) return
+    if (region.host || owners.has(host)) {
+      // An earlier marker's callback may have renamed this host or replaced
+      // the destination's host. Release stale mounts before they can clear
+      // new contents, then recheck the marker in case cleanup moved it.
+      releaseStale(host)
+      if (region.host && !owned(id, region.host)) releaseRegion(id, region)
+      if (
+        disposed ||
+        !owned(id, host) ||
+        host.nextSibling !== marker ||
+        marker.nodeValue !== boundaryEnd
+      )
+        return
+      if (region.host) {
         report(id, 'render', new Error('BingoX: duplicate stream boundary ' + id))
-      return
+        return
+      }
+    }
+    if (drain) {
+      // A new host for the same ID is progress. Returning to the same
+      // host and ID during this drain would repeat a cyclic handoff.
+      const seen = drain.seen.get(region)
+      if (seen?.has(host)) return
+      if (seen) seen.add(host)
+      else drain.seen.set(region, new WeakSet([host]))
     }
     region.host = host
     owners.set(host, id)
-    retry(id)
+    if (drain?.remaining !== 0) retry(id)
   }
   function releaseStale(node: Node) {
     const id = owners.get(node)
@@ -1053,7 +1079,7 @@ export function hydrateStream(
     for (const [field, id] of candidates) fieldOwners.set(field, id)
   }
 
-  function collect(records: MutationRecord[]) {
+  function collect(records: MutationRecord[], drain?: FinalDrain) {
     // Release stale owners before claiming any replacements. A host can
     // move within this root or be replaced without changing its marker.
     const markers = new Set<Node>()
@@ -1073,7 +1099,7 @@ export function hydrateStream(
         }
       }
     }
-    for (const marker of markers) accept(marker)
+    for (const marker of markers) accept(marker, drain)
   }
   const insertions = new MutationObserver(rememberInsertions)
   insertions.observe(root, {
@@ -1082,7 +1108,7 @@ export function hydrateStream(
     attributeFilter: [boundaryAttribute],
     attributeOldValue: true,
   })
-  const observer = new MutationObserver(collect)
+  const observer = new MutationObserver((records) => collect(records))
   observer.observe(root, { childList: true, subtree: true, attributeFilter: [boundaryAttribute] })
   streams.add(root)
   // Include incomplete sections. A view or diagnostic callback can rename
@@ -1100,13 +1126,14 @@ export function hydrateStream(
       if (!finished) {
         finished = true
         try {
-          // Final activation may hand a completed marker to a successor.
-          // Bound the drain even when callbacks keep renaming the same host.
-          for (let remaining = regions.size; remaining >= 0 && !disposed; remaining--) {
+          // Even distinct hosts can be generated forever. Leave one final
+          // discovery pass without activation so the last host can be retried.
+          const drain: FinalDrain = { seen: new Map(), remaining: Math.max(1024, regions.size + 1) }
+          for (; drain.remaining >= 0 && !disposed; drain.remaining--) {
             rememberInsertions(insertions.takeRecords())
             const pending = observer.takeRecords()
             if (!pending.length) break
-            collect(pending)
+            collect(pending, drain)
           }
         } finally {
           disconnect(observer)

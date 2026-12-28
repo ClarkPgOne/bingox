@@ -585,7 +585,12 @@ it.each(['committed', 'accessor', 'delayed'])(
     }, host)
     try {
       const field = host.querySelector('input')!
-      for (const composing of [false, true]) {
+      for (const [composing, prepare] of [
+        [false, true],
+        [true, true],
+        [false, false],
+        [true, false],
+      ]) {
         row.value = first
         await nextTick()
         field.focus()
@@ -604,7 +609,7 @@ it.each(['committed', 'accessor', 'delayed'])(
           isComposing: composing,
           data: 'X',
         }
-        field.dispatchEvent(new InputEvent('beforeinput', edit))
+        if (prepare) field.dispatchEvent(new InputEvent('beforeinput', edit))
         field.setRangeText('X', 0, 1)
         field.dispatchEvent(new InputEvent('input', edit))
         if (composing) field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: false }))
@@ -616,6 +621,80 @@ it.each(['committed', 'accessor', 'delayed'])(
       stop()
       outer.remove()
       next.remove()
+    }
+  },
+)
+
+it('checks the displayed owner even if an edit without beforeinput leaves the same text', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const first = { name: 'old' }
+  const row = signal(first)
+  const stop = mount(() => <input bind:committed={row.value.name} />, host)
+  try {
+    const field = host.querySelector('input')!
+    field.focus()
+    window.addEventListener(
+      'input',
+      () => {
+        row.value = { name: 'other' }
+        field.blur()
+      },
+      { capture: true, once: true },
+    )
+    field.setRangeText('o', 0, 1)
+    field.dispatchEvent(
+      new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'o' }),
+    )
+    expect([first.name, row.value.name, field.value]).toEqual(['old', 'other', 'other'])
+  } finally {
+    stop()
+    host.remove()
+  }
+})
+
+it.each(['focus-first', 'cancel-first'])(
+  'flushes the prior draft on blur before a %s cancellation and rebind or disposal',
+  async (order) => {
+    vi.useFakeTimers()
+    try {
+      for (const dispose of [false, true]) {
+        const host = document.body.appendChild(document.createElement('div'))
+        const first = { name: 'old' }
+        const row = signal(first)
+        const second = { name: 'other' }
+        const stop = mount(() => <input bind:value={row.value.name} debounce={250} />, host)
+        try {
+          const field = host.querySelector('input')!
+          field.focus()
+          field.value = 'oldx'
+          field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+          expect(first.name).toBe('old')
+          let atBlur
+          field.addEventListener('blur', () => (atBlur = first.name))
+          host.addEventListener('beforeinput', (event) => {
+            if (order === 'cancel-first') event.preventDefault()
+            field.blur()
+            if (order === 'focus-first') event.preventDefault()
+            if (dispose) stop()
+            else row.value = second
+          })
+          const edit = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: dispose ? 'deleteContentBackward' : 'insertText',
+          })
+          expect(field.dispatchEvent(edit)).toBe(false)
+          await nextTick()
+          vi.advanceTimersByTime(300)
+          expect([atBlur, first.name, second.name]).toEqual(['oldx', 'oldx', 'other'])
+          if (!dispose) expect(field.value).toBe('other')
+        } finally {
+          stop()
+          host.remove()
+        }
+      }
+    } finally {
+      vi.useRealTimers()
     }
   },
 )

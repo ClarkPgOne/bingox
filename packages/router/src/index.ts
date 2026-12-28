@@ -316,37 +316,24 @@ type HasThen<Value> = Value extends unknown
     : false
   : never
 
-// Each Object.assign can add another intersection member. Rebuild individual
-// keys as well as a single property bag without widening any call signature.
-type MetadataParts<Load, Key extends keyof Load = keyof Load> = (
-  Key extends unknown ? (part: Pick<Load, Key>) => void : never
-) extends (part: infer Parts) => void
-  ? Parts
-  : never
-
-type EqualShape<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
-
-// Ordinary assignability loses overloads. A no-argument function returning
-// a number also satisfies a context signature returning number | Promise<number>.
-// Compare the entire call shape, retaining properties attached to the function.
-type SameCalls<Load, Calls> = keyof Load extends never
-  ? EqualShape<Load, Calls>
-  : EqualShape<Load, Calls & Pick<Load, keyof Load>> extends true
-    ? true
-    : EqualShape<Load, Calls & MetadataParts<Load>>
-
-type LoaderResult<Load extends RouteLoader> =
-  SameCalls<Load, (...args: Parameters<Load>) => ReturnType<Load>> extends true
-    ? ReturnType<Load>
-    : Load extends {
-          (...args: infer First): infer A
-          (...args: infer Last): infer B
-        }
-      ? SameCalls<Load, { (...args: First): A; (...args: Last): B }> extends true
-        ? A | B
+// Prepend a private return type so that a third real signature can be
+// distinguished from the first signature repeated by inference. Counting
+// calls leaves metadata alone, regardless of how Object.assign grouped it.
+declare const missingCall: unique symbol
+type LoaderResult<Load extends RouteLoader> = ((...args: never[]) => typeof missingCall) &
+  Load extends {
+  (...args: never[]): infer First
+  (...args: never[]): infer Second
+  (...args: never[]): infer Last
+}
+  ? unknown extends First
+    ? unknown
+    : [First] extends [typeof missingCall]
+      ? [typeof missingCall] extends [First]
+        ? Second | Last
         : unknown
       : unknown
+  : unknown
 
 // A guard can redirect to any page. A potentially asynchronous loader in any
 // branch therefore affects the return type of the whole router.

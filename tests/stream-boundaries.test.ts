@@ -814,6 +814,65 @@ describe('progressive hydration', () => {
       stream.dispose()
     })
 
+    it.each([false, true])(
+      'preserves a moved host renamed by an earlier sibling (wait = %s)',
+      async (wait) => {
+        const root = document.createElement('main')
+        document.body.append(root)
+        root.innerHTML = '<div data-bingox-boundary="a">old</div><!--bx:ready-->'
+        const host = root.firstElementChild!
+        const marker = host.nextSibling!
+        const field = document.createElement('input')
+        field.value = 'draft B'
+        const model = signal('model B')
+        const cleanup = vi.fn()
+        const onError = vi.fn()
+        const stream = hydrateStream(
+          root,
+          {
+            a() {
+              onCleanup(cleanup)
+              return 'old'
+            },
+            x() {
+              host.setAttribute('data-bingox-boundary', 'b')
+              host.replaceChildren(field)
+              field.focus()
+              field.setSelectionRange(1, 4)
+              return null
+            },
+            b: () => h('input', { [binding]: model }, []),
+          },
+          { onError },
+        )
+        try {
+          root.insertAdjacentHTML(
+            'beforeend',
+            '<div data-bingox-boundary="x"></div><!--bx:ready-->',
+          )
+          root.append(host, marker)
+          if (wait) await Promise.resolve()
+          expect(stream.finish()).toEqual(['a'])
+          expect(stream.retry('b')).toBe(true)
+          expect(cleanup).toHaveBeenCalledOnce()
+          expect(onError).not.toHaveBeenCalled()
+          expect(host.firstChild).toBe(field)
+          expect(document.activeElement).toBe(field)
+          expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4])
+          expect(model.value).toBe('draft B')
+          field.value = 'edited'
+          field.dispatchEvent(new Event('input', { bubbles: true }))
+          expect(model.value).toBe('edited')
+          stream.dispose()
+          expect(host.firstChild).toBeNull()
+          expect(cleanup).toHaveBeenCalledOnce()
+        } finally {
+          stream.dispose()
+          root.remove()
+        }
+      },
+    )
+
     it.each(['b', 'unknown'])(
       'keeps the new control connected when renamed to %s',
       async (next) => {
@@ -1026,6 +1085,31 @@ describe('progressive hydration', () => {
     stream.dispose()
   })
 
+  it('rechecks completion when a stale owner removes its marker during cleanup', () => {
+    const root = document.createElement('main')
+    root.innerHTML = '<div data-bingox-boundary="a"></div><!--bx:ready-->'
+    const host = root.firstElementChild!
+    const marker = host.nextSibling!
+    const view = vi.fn(() => 'incomplete')
+    const stream = hydrateStream(root, {
+      a() {
+        onCleanup(() => marker.remove())
+        return null
+      },
+      x() {
+        host.setAttribute('data-bingox-boundary', 'b')
+        return null
+      },
+      b: view,
+    })
+    root.insertAdjacentHTML('beforeend', '<div data-bingox-boundary="x"></div><!--bx:ready-->')
+    root.append(host, marker)
+    expect(stream.finish()).toEqual(['a', 'b'])
+    expect(stream.retry('b')).toBe(false)
+    expect(view).not.toHaveBeenCalled()
+    stream.dispose()
+  })
+
   it('drains a same-ID replacement on the last marker', () => {
     const root = document.createElement('main')
     const successor = document.createElement('div')
@@ -1039,6 +1123,60 @@ describe('progressive hydration', () => {
     root.innerHTML = '<div data-bingox-boundary="a"></div><!--bx:ready-->'
     expect(stream.finish()).toEqual([])
     expect(successor.textContent).toBe('new')
+    stream.dispose()
+  })
+
+  it.each([2, 8])('drains %i same-ID replacements on the last marker', (count) => {
+    const root = document.createElement('main')
+    const model = signal('model')
+    let calls = 0
+    let field: HTMLInputElement
+    const stream = hydrateStream(root, {
+      a() {
+        if (++calls <= count) {
+          const successor = document.createElement('div')
+          successor.setAttribute('data-bingox-boundary', 'a')
+          field = document.createElement('input')
+          field.value = 'draft ' + calls
+          successor.append(field)
+          root.firstElementChild!.replaceWith(successor)
+        }
+        return h('input', { 'bind:value': model }, [])
+      },
+    })
+    root.innerHTML = '<div data-bingox-boundary="a"></div><!--bx:ready-->'
+    expect(stream.finish()).toEqual([])
+    expect(stream.retry('a')).toBe(true)
+    expect(calls).toBe(count + 1)
+    expect(root.querySelector('input')).toBe(field!)
+    expect(model.value).toBe('draft ' + count)
+    field!.value = 'edited'
+    field!.dispatchEvent(new Event('input'))
+    expect(model.value).toBe('edited')
+    stream.dispose()
+  })
+
+  it('keeps the last complete host retryable when a view keeps creating fresh hosts', () => {
+    const root = document.createElement('main')
+    let replacing = true
+    let calls = 0
+    const stream = hydrateStream(root, {
+      a() {
+        if (replacing && ++calls < 2048) {
+          const host = root.firstElementChild!
+          host.replaceWith(host.cloneNode())
+        }
+        return 'ready'
+      },
+    })
+    root.innerHTML = '<div data-bingox-boundary="a"></div><!--bx:ready-->'
+    expect(stream.finish()).toEqual(['a'])
+    expect(calls).toBeGreaterThan(1)
+    expect(calls).toBeLessThan(2048)
+    replacing = false
+    expect(stream.retry('a')).toBe(true)
+    expect(root.textContent).toBe('ready')
+    expect(stream.finish()).toEqual([])
     stream.dispose()
   })
 
