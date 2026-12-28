@@ -838,7 +838,7 @@ export function hydrateStream(
   const owners = new WeakMap<Node, string>()
   const fieldOwners = new WeakMap<Element, string>()
   const controls = 'input, textarea, select'
-  const edits = observePreedits(root, reportCleanup)
+  let edits = observePreedits(root, reportCleanup)
   let disposed = false
   let phase: 'open' | 'finishing' | 'finished' = 'open'
   let paused: FinalDrain | undefined
@@ -880,8 +880,10 @@ export function hydrateStream(
   function stopFieldTracking() {
     if (!trackingFields) return
     trackingFields = false
+    // A cleanup diagnostic can synchronously invalidate another mount.
+    const previous = edits
     disconnect(insertions)
-    edits.dispose()
+    previous.dispose()
   }
 
   function cleanup(id: string, host: Element, stop: () => void) {
@@ -907,6 +909,19 @@ export function hydrateStream(
   function rememberFields(host: Element, id: string) {
     for (const field of host.querySelectorAll(controls))
       if (!fieldOwners.has(field)) fieldOwners.set(field, id)
+  }
+
+  function trackPending(id: string) {
+    // A different mount can release this region while a sibling waits or
+    // after the last successful retry. Marker discovery stays closed.
+    pendingEdits?.add(id)
+    if (trackingFields) return
+    edits = observePreedits(root, reportCleanup)
+    trackingFields = true
+    watchInsertions()
+    // Include fields added by plain DOM operations while tracking was idle.
+    for (const [key, region] of regions)
+      if (region.host && owned(key, region.host)) rememberFields(region.host, key)
   }
 
   function retry(id: string) {
@@ -952,7 +967,11 @@ export function hydrateStream(
       const setup = () => {
         provide(streamFields, { id, owners: fieldOwners })
         onCleanup(() => {
-          if (region.stop === stop) region.stop = undefined
+          if (!stop || region.stop !== stop) return
+          region.stop = undefined
+          if (disposed || phase !== 'finished') return
+          if (owned(id, host)) trackPending(id)
+          else releaseRegion(id, region)
         })
         checkOwner()
         return view()
@@ -1065,6 +1084,16 @@ export function hydrateStream(
     return Reflect.get(Element.prototype, 'children', node)
   }
 
+  function retirePending(node: Node) {
+    const id = owners.get(node)
+    if (!id || !pendingEdits?.has(id)) return
+    const region = regions.get(id)
+    if (region?.host && !region.stop && !owned(id, region.host)) {
+      pendingEdits.delete(id)
+      releaseRegion(id, region)
+    }
+  }
+
   function rememberInsertions(records: MutationRecord[]) {
     if (!trackingFields || !records.length) return
     // Walk the batch backwards. A node may have left the stream by delivery,
@@ -1121,6 +1150,7 @@ export function hydrateStream(
       const { type, target, oldValue, addedNodes, removedNodes } = records[i]
       if (!(target instanceof Element)) continue
       if (type === 'attributes') {
+        if (pendingEdits) retirePending(target)
         if (!oldValue) remember(target)
         ids.set(target, oldValue ?? '')
         continue
@@ -1136,7 +1166,10 @@ export function hydrateStream(
       for (const node of removedNodes) {
         if (!(node instanceof Element)) continue
         parents.set(node, target)
-        if (target === root) continue
+        if (target === root) {
+          if (pendingEdits) retirePending(node)
+          continue
+        }
         let moved = restored.get(target)
         if (!moved) {
           moved = new Set()
@@ -1147,6 +1180,7 @@ export function hydrateStream(
     }
     // Earlier named arrivals overwrite later ones only within this batch.
     for (const [field, id] of candidates) fieldOwners.set(field, id)
+    if (pendingEdits && !pendingEdits.size) stopFieldTracking()
   }
 
   function collect(records: MutationRecord[]) {
@@ -1181,12 +1215,15 @@ export function hydrateStream(
     for (const marker of batch.markers) accept(marker, drain)
   }
   const insertions = new MutationObserver(rememberInsertions)
-  insertions.observe(root, {
-    childList: true,
-    subtree: true,
-    attributeFilter: [boundaryAttribute],
-    attributeOldValue: true,
-  })
+  function watchInsertions() {
+    insertions.observe(root, {
+      childList: true,
+      subtree: true,
+      attributeFilter: [boundaryAttribute],
+      attributeOldValue: true,
+    })
+  }
+  watchInsertions()
   const observer = new MutationObserver((records) => {
     if (disposed || phase !== 'open') return
     delivery = collect(records)

@@ -42,6 +42,8 @@ class InputEffect extends Reaction {
   dispatch?: Event
   view?: Window | null
   captureRevision = 0
+  handled?: string
+  nestedText?: string
   private deferred?: ReturnType<typeof setTimeout>
   constructor(
     private sync: () => void,
@@ -51,6 +53,7 @@ class InputEffect extends Reaction {
     super()
   }
   protected override execute() {
+    this.nestedText = undefined
     this.sync()
     this.watchSelectors()
   }
@@ -72,6 +75,17 @@ class InputEffect extends Reaction {
     selector.second?.track(this)
     if (selector.rest) for (const source of selector.rest) source.track(this)
   }
+  // Outside a shadow tree, the browser retargets a composed event to its
+  // host. Walk outward from the focused field so closed roots work too.
+  private matches(target: EventTarget | null) {
+    let node: Node | undefined = this.node
+    while (node && node !== target) {
+      const root = node.getRootNode()
+      if (root.nodeType !== 11) return false
+      node = (root as ShadowRoot).host
+    }
+    return !!node
+  }
   override invalidate() {
     // Older getter/setter pairs expose no receiver. Count invalidations so
     // an equal-valued switch is visible before the next flush.
@@ -82,20 +96,40 @@ class InputEffect extends Reaction {
       const event = this.view.event as InputEvent | undefined
       if (
         event?.eventPhase === 1 &&
-        event.target === this.node &&
         event.type === 'input' &&
-        event.isComposing
-      )
+        event.isComposing &&
+        this.matches(event.target)
+      ) {
         this.dispatch = event
+      } else {
+        // Nested dispatch can hide the input from window.event. Remember
+        // what the listener saw. If it already saw this edit (including
+        // a same-digit replacement), retain the displayed receiver.
+        this.nestedText =
+          event?.eventPhase && event.type !== 'compositionend' && this.completed()
+            ? this.node.value
+            : undefined
+      }
     }
-    if (this.dispatch?.eventPhase === 1 && !edits.get(this.node)?.composing) this.captureRevision++
+    if (
+      (this.dispatch?.eventPhase === 1 || this.nestedText !== undefined) &&
+      !edits.get(this.node)?.composing
+    )
+      this.captureRevision++
     super.invalidate()
   }
   override run(synchronousRead?: boolean) {
     // During trusted input a flush between capture listeners can cancel the
     // IME and turn its commit into an ordinary keystroke on the next record.
     // Defer only during this dispatch, even if propagation stops early.
-    if (!synchronousRead && this.dispatch?.eventPhase === 1) {
+    if (
+      !synchronousRead &&
+      (this.dispatch?.eventPhase === 1 ||
+        (this.nestedText !== undefined &&
+          this.nestedText !== this.handled &&
+          this.nestedText !== this.completed()?.echo &&
+          this.view?.event?.eventPhase))
+    ) {
       this.deferred ??= setTimeout(() => {
         this.deferred = undefined
         super.run()
@@ -121,12 +155,12 @@ function textEdits(
   clear: () => void,
 ) {
   let root: Node | undefined
-  let handled: string | undefined
   let dispatch: Event | undefined
   let prepared: Event | undefined
   let insertion: { start: number; end: number; value?: string } | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   function settle(event?: Event) {
+    observer.nestedText = undefined
     observer.dispatch = dispatch = prepared = undefined
     const edit = insertion
     insertion = undefined
@@ -146,7 +180,7 @@ function textEdits(
           node.setRangeText(input.data, start, end, 'end')
       }
     }
-    if (event) handled = node.value
+    if (event) observer.handled = node.value
   }
   function capture(event: Event) {
     const input = event as InputEvent
@@ -160,7 +194,8 @@ function textEdits(
       dispatch = event
       // Snapshot a pending selection before capture can invalidate a computed
       // selector again. A delivered beforeinput already owns this edit.
-      const selected = !!observer.slot && observer.dispatch !== event
+      const selected =
+        !!observer.slot && observer.dispatch !== event && observer.nestedText !== node.value
       if (input.isComposing) {
         observer.dispatch = event
         timer ??= setTimeout(settle)
@@ -205,7 +240,8 @@ function textEdits(
     // Outer capture can blur the control before input reaches its root,
     // even without beforeinput. Preserve unseen text and its original owner
     // until the target handles it or the stopped-event deadline expires.
-    const unseen = !prepared && !dispatch && handled !== undefined && node.value !== handled
+    const unseen =
+      !prepared && !dispatch && observer.handled !== undefined && node.value !== observer.handled
     if (unseen) prepare()
     if (unseen || dispatch?.eventPhase || (prepared && !prepared.defaultPrevented))
       timer ??= setTimeout(settle)
@@ -229,7 +265,7 @@ function textEdits(
   })
   listen(node, 'input', settle)
   return (text: string) => {
-    handled = text
+    observer.handled = text
     if (insertion) insertion.value = node.value === text ? undefined : text
     else if (node.value !== text) node.value = text
   }
@@ -317,7 +353,11 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     const next = owner && target ? untrack(target) : undefined
     if (
       (owner && next && (next[0] !== owner.record.deref() || property(next[1]) !== owner.key)) ||
-      (revision && generation !== untrack(revision))
+      // A selector can be invalidated while returning the exact same row.
+      // Only an accessor or opaque binding can hide another receiver here.
+      (revision &&
+        generation !== untrack(revision) &&
+        (!next || !('value' in (Object.getOwnPropertyDescriptor(next[0], next[1]) ?? {}))))
     ) {
       if (completion) completion.stale = true
       restore()

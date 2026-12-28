@@ -747,6 +747,119 @@ it.each(['committed', 'accessor', 'delayed', 'money'])(
   },
 )
 
+it.each(['committed', 'delayed', 'money'])(
+  'keeps a %s restart with its owner through shadow retargeting and nested capture',
+  async (kind) => {
+    vi.useFakeTimers()
+    try {
+      for (const mode of ['open', 'closed', 'nested'] as const) {
+        for (const timing of ['before', 'during', 'same-digit']) {
+          const during = timing !== 'before'
+          const outer = document.body.appendChild(document.createElement('div'))
+          const root = mode === 'nested' ? outer : outer.attachShadow({ mode })
+          const host = root.appendChild(document.createElement('div'))
+          const first = { text: 'first', cents: 1205 }
+          const second = { text: 'other', cents: 9900 }
+          const row = signal(first)
+          const stop = mount(() => {
+            if (kind === 'committed') return <input bind:committed={row.value.text} />
+            if (kind === 'money') return <input bind:money={row.value.cents} debounce={30} />
+            return <input bind:value={row.value.text} debounce={30} />
+          }, host)
+          const field = host.querySelector('input')!
+          const change = () => {
+            row.value = second
+          }
+          const select = () => {
+            document.dispatchEvent(new CustomEvent('selectrow'))
+          }
+          const target = mode === 'nested' ? window : document
+          try {
+            document.addEventListener('selectrow', change, { once: true })
+            // The nested application callback runs before the framework's window listener.
+            if (during)
+              target.addEventListener('input', mode === 'nested' ? select : change, {
+                capture: true,
+                once: true,
+              })
+            field.focus()
+            field.dispatchEvent(new CompositionEvent('compositionstart'))
+            field.value = '23.45'
+            field.dispatchEvent(new CompositionEvent('compositionend', { data: field.value }))
+            vi.advanceTimersByTime(50)
+            await nextTick()
+            if (!during) select()
+            const edit = {
+              bubbles: true,
+              composed: true,
+              inputType: 'insertCompositionText',
+              data: timing === 'same-digit' ? '5' : '6',
+            }
+            field.setRangeText(edit.data, 4, 5)
+            field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: true }))
+            await nextTick()
+            expect(field.value).toBe('23.4' + edit.data)
+            field.dispatchEvent(new InputEvent('input', edit))
+            vi.advanceTimersByTime(50)
+            await nextTick()
+            const money = kind === 'money'
+            expect(money ? first.cents : first.text).toBe(money ? 2345 : '23.45')
+            expect(money ? second.cents : second.text).toBe(
+              during ? (money ? 9900 : 'other') : money ? 2346 : '23.46',
+            )
+            expect(field.value).toBe(during ? (money ? '99.00' : 'other') : '23.46')
+          } finally {
+            document.removeEventListener('selectrow', change)
+            target.removeEventListener('input', mode === 'nested' ? select : change, true)
+            stop()
+            outer.remove()
+          }
+        }
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  },
+)
+
+it.each([false, true])(
+  'commits an implicit edit after refreshing the same computed row (beforeinput: %s)',
+  async (prepared) => {
+    for (const replaced of [false, true]) {
+      const host = document.body.appendChild(document.createElement('div'))
+      const first = { text: 'first' }
+      const next = replaced ? { text: 'first' } : first
+      const rows = signal([first])
+      const row = computed(() => rows.value[0])
+      const stop = mount(() => <input bind:committed={row.value.text} />, host)
+      try {
+        const field = host.querySelector('input')!
+        field.focus()
+        host.addEventListener(
+          'input',
+          () => {
+            rows.value = [next]
+          },
+          { capture: true, once: true },
+        )
+        const edit = { bubbles: true, inputType: 'insertCompositionText', isComposing: true }
+        if (prepared) field.dispatchEvent(new InputEvent('beforeinput', edit))
+        field.value = 'draft'
+        field.dispatchEvent(new InputEvent('input', edit))
+        await nextTick()
+        expect(field.value).toBe('draft')
+        field.dispatchEvent(new InputEvent('input', { ...edit, isComposing: false }))
+        await nextTick()
+        const expected = replaced ? 'first' : 'draft'
+        expect([first.text, next.text, field.value]).toEqual([expected, expected, expected])
+      } finally {
+        stop()
+        host.remove()
+      }
+    }
+  },
+)
+
 it.each(['committed', 'signal', 'delayed', 'money', 'record money'])(
   'submits the latest %s model after successive renders following composition',
   async (kind) => {

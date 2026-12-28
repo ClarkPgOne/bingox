@@ -38,7 +38,7 @@ let defaults:
 export function withDefaults<T>(
   values: Map<Signal<unknown>, unknown>,
   read: () => T,
-  capture = false,
+  readers?: Set<Signal<unknown>>,
 ): T {
   const previous = defaults
   const cache = new Map<ReadonlySignal<unknown>, unknown>()
@@ -49,10 +49,13 @@ export function withDefaults<T>(
   const seen = new Map<Computed<unknown>, boolean>()
   function changes(dep?: Dependency): boolean {
     if (dep instanceof Cell) {
-      if (capture) values.set(dep, dep.peek())
+      if (readers) values.set(dep, dep.peek())
       return values.has(dep) && !Object.is(values.get(dep), dep.peek())
     }
-    if (dep instanceof AdapterDependency) return values.has(dep.adapter)
+    if (dep instanceof AdapterDependency) {
+      readers?.add(dep.adapter)
+      return values.has(dep.adapter)
+    }
     return dep?.computed ? affected(dep.computed) : false
   }
   function affected(node: Computed<unknown>): boolean {
@@ -64,7 +67,10 @@ export function withDefaults<T>(
   }
   defaults = (cell, compute, frame, dirty) => {
     if (!compute) {
-      if (capture && cell instanceof Cell) values.set(cell, cell.peek())
+      if (readers) {
+        if (cell instanceof Cell) values.set(cell, cell.peek())
+        else readers.add(cell)
+      }
       return values.has(cell) ? values.get(cell) : cell instanceof Cell ? cell.peek() : cell.value
     }
     if (dirty === false && cell instanceof Computed && !affected(cell)) {

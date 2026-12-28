@@ -2297,3 +2297,95 @@ it.each([false, true])(
     }
   },
 )
+
+for (const storage of ['local', 'session'] as const) {
+  it(
+    'hides the discarded ' + storage + ' value when reset replaces the whole Remember boundary',
+    () => {
+      const generation = signal(1)
+      let instances = 0
+      let draft!: DraftController
+      let form!: ReturnType<typeof createForm<{ note: string }>>
+      let write!: (v: string) => void
+      function Editor() {
+        instances++
+        const note = remember.cell(signal('base'), 'note')
+        form = createForm(
+          () => ({ note: note.value }),
+          (saved) => {
+            note.value = saved.note
+            generation.value++
+          },
+          { note: 'base' },
+        )
+        write = (v) => {
+          note.value = v
+        }
+        draft = useDraft(form)
+        return <form ref={form.ref} />
+      }
+      const stop = mount(
+        () => () => {
+          void generation.value
+          return (
+            <Remember id="reset-whole" storage={storage}>
+              <Editor />
+            </Remember>
+          )
+        },
+        document.body,
+      )
+      try {
+        write('discard')
+        flushSync()
+        draft.discard()
+        flushSync()
+        expect(instances).toBe(2)
+        expect(form.snapshot().note).toBe('base')
+        expect(form.dirty).toBe(false)
+      } finally {
+        stop()
+      }
+    },
+  )
+
+  it.each(['before', 'after'])(
+    'preserves a newer ' + storage + ' edit when an entire boundary reopens %s removal',
+    (when) => {
+      const disk = storage === 'local' ? localStorage : sessionStorage
+      let editor = open(storage, 'same-key')
+      try {
+        editor.write('discard')
+        flushSync()
+        const remove = Storage.prototype.removeItem
+        let initial, accepted
+        vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(function (
+          this: Storage,
+          key,
+        ) {
+          if (when === 'after') remove.call(this, key)
+          editor.stop()
+          editor = open(storage, 'same-key')
+          initial = editor.read()
+          editor.write('sent')
+          flushSync()
+          const acknowledge = editor.draft.beginSave()
+          editor.write('newer')
+          flushSync()
+          accepted = acknowledge()
+          if (when === 'before') remove.call(this, key)
+        })
+        editor.draft.discard()
+        expect(initial).toBe('base base')
+        expect(accepted).toBe(true)
+        expect(editor.read()).toBe('newer newer')
+        expect(disk.length).toBe(2)
+        editor.stop()
+        editor = open(storage, 'same-key')
+        expect(editor.read()).toBe('newer newer')
+      } finally {
+        editor.stop()
+      }
+    },
+  )
+}

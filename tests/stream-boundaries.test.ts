@@ -1585,6 +1585,127 @@ describe('progressive hydration', () => {
     }
   })
 
+  describe.each(['sibling pending', 'all active'])('lost mount after finish (%s)', (phase) => {
+    function editor() {
+      const root = document.createElement('main')
+      root.innerHTML =
+        '<div data-bingox-boundary="a"></div><!--bx:ready-->' +
+        '<div data-bingox-boundary="b"></div><!--bx:ready-->' +
+        '<div data-bingox-boundary="c"></div><!--bx:ready-->'
+      const source = root.children[0]
+      const host = root.children[1]
+      const model = signal('account B')
+      const late = vi.fn(() => 'late')
+      let waiting = phase === 'sibling pending'
+      const stream = hydrateStream(root, {
+        a: () => null,
+        b: () => h('input', { name: 'customer', 'bind:committed': model }, []),
+        c() {
+          if (waiting) throw Error('Waiting for C')
+          return null
+        },
+        late,
+      })
+      expect(stream.finish()).toEqual(waiting ? ['c', 'late'] : ['late'])
+      const retrySibling = () => {
+        waiting = false
+        expect(stream.retry('c')).toBe(true)
+      }
+      return { root, host, source, model, stream, retrySibling, late }
+    }
+
+    it.each(['before takeover', 'during retry window'])(
+      'retains the original owner of an input inserted %s',
+      async (when) => {
+        const { source, host, stream, retrySibling, model } = editor()
+        try {
+          const field = document.createElement('input')
+          field.name = 'customer'
+          field.value = 'account A'
+          if (when === 'before takeover') source.append(field)
+          mount(() => null, host)()
+          retrySibling()
+          if (when === 'during retry window') source.append(field)
+          await Promise.resolve()
+          host.append(field)
+          expect(stream.retry('b')).toBe(true)
+          expect(host.firstChild).not.toBe(field)
+          expect(model.value).toBe('account B')
+          expect(stream.finish()).toEqual(['late'])
+        } finally {
+          stream.dispose()
+        }
+      },
+    )
+
+    it('keeps compositions pending without restarting marker discovery and releases each retry', async () => {
+      const { root, host, stream, retrySibling, model, late } = editor()
+      const remove = vi.spyOn(Element.prototype, 'removeEventListener')
+      const removed = () => remove.mock.contexts.filter((target) => target === root).length
+      const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+      try {
+        for (let i = 0; i < 2; i++) {
+          mount(() => null, host)()
+          if (i === 0)
+            root.insertAdjacentHTML(
+              'beforeend',
+              '<div data-bingox-boundary="late"></div><!--bx:ready-->',
+            )
+          retrySibling()
+          expect(stream.finish()).toEqual(['b', 'late'])
+          expect(removed()).toBe(i * 4)
+          const field = document.createElement('input')
+          field.name = 'customer'
+          host.append(field)
+          field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+          field.value = 'preedit'
+          field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+          await Promise.resolve()
+          const previous = model.value
+          expect(stream.retry('b')).toBe(true)
+          expect(host.firstChild).toBe(field)
+          expect(model.value).toBe(previous)
+          expect(field.value).toBe('preedit')
+          expect(removed()).toBe((i + 1) * 4)
+          expect(disconnect).toHaveBeenCalledTimes(i + 1)
+          field.value = 'confirmed ' + i
+          field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+          expect(model.value).toBe(field.value)
+          expect(stream.finish()).toEqual(['late'])
+          expect(late).not.toHaveBeenCalled()
+        }
+      } finally {
+        stream.dispose()
+        disconnect.mockRestore()
+        remove.mockRestore()
+      }
+    })
+
+    it.each(['remove', 'rename', 'dispose'])(
+      'stops field tracking when a pending host becomes unavailable (%s)',
+      async (mode) => {
+        const { host, stream, retrySibling } = editor()
+        const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+        try {
+          mount(() => null, host)()
+          retrySibling()
+          expect(disconnect).not.toHaveBeenCalled()
+          if (mode === 'remove') host.remove()
+          if (mode === 'rename') host.setAttribute('data-bingox-boundary', 'other')
+          if (mode === 'dispose') stream.dispose()
+          await Promise.resolve()
+          expect(disconnect).toHaveBeenCalledOnce()
+          expect(stream.retry('b')).toBe(false)
+          stream.dispose()
+          expect(disconnect).toHaveBeenCalledOnce()
+        } finally {
+          disconnect.mockRestore()
+          stream.dispose()
+        }
+      },
+    )
+  })
+
   it('stops discovering markers at finish and removes field tracking after the last retry', async () => {
     const root = document.createElement('main')
     root.innerHTML = '<div data-bingox-boundary="a"></div><!--bx:ready-->'

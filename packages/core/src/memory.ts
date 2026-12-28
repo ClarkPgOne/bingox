@@ -54,7 +54,6 @@ function receipt(save: PendingSave) {
 
 interface Removal {
   observed: string
-  run(): void
   enqueue?(action: () => void): void
   pending?: string
   followers?: ((stored: string | null | undefined, unverified: boolean) => void)[]
@@ -67,7 +66,7 @@ interface DraftScope {
     fields: Set<DraftField>
     restored?: Map<Signal<unknown>, { name: string; previous: string; value: unknown }>
     mounted: boolean
-    clears: Map<string, Removal>
+    clears: (() => void)[]
   }
 }
 
@@ -96,6 +95,9 @@ const memory = new Map<
   Snapshot & { previous?: string | null; unverified?: boolean; cleared?: boolean }
 >()
 const inUse = new Map<string, Set<number>>()
+// A reset can replace the entire Remember boundary before physical deletion.
+// Coordinate only the storage object and full slot key shared by both owners.
+const removals = new WeakMap<Storage, Map<string, Removal>>()
 
 function duration(value?: Lifetime) {
   if (value === undefined) return 0
@@ -143,6 +145,12 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
     /* Storage can be disabled. Use this tab's memory. */
   }
 
+  let retired: Map<string, Removal> | undefined
+  if (target) {
+    retired = removals.get(target)
+    if (!retired) removals.set(target, (retired = new Map()))
+  }
+
   // Keep the bytes this editor actually restored or persisted. A storage
   // event may be queued behind an older network response, so re-read the
   // slot before clearing it or writing on behalf of that response.
@@ -165,7 +173,7 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
       observed = stored
       // An earlier owner may have left during form.reset(). Its disk removal
       // waits for the other fields, but the replacement must not load its draft.
-      const removal = settings.scope?.discarding?.clears.get(key)
+      const removal = retired?.get(key)
       if (
         removal &&
         (removal.observed === stored || (stored == null && removal.pending !== undefined))
@@ -230,7 +238,7 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
   }
   function save(data: string, conditional = false) {
     awaitingRemoval = false
-    settings.scope?.discarding?.clears.delete(key)
+    retired?.delete(key)
     let unavailable = false
     if (conditional && target) {
       // A failed comparison is not evidence of a competing write. Retry
@@ -271,16 +279,20 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
   function clear(defer = false) {
     awaitingRemoval = false
     const clears = settings.scope?.discarding?.clears
-    const removal = clears?.get(key)
+    const removal = retired?.get(key)
     memory.delete(key)
     if (observed == null || unverified) {
-      clears?.delete(key)
+      retired?.delete(key)
       return
     }
-    if (clears && defer) {
+    if (clears && defer && retired) {
       // Retire the slot now. A replacement write or a later edit cancels
       // this removal, even if it happens to serialize to the same bytes.
-      clears.set(key, { observed, run: () => update(() => clear()) })
+      const entry: Removal = { observed }
+      retired.set(key, entry)
+      clears.push(() => {
+        if (retired?.get(key) === entry) update(() => clear())
+      })
       return
     }
     // An adapter can remount this key before calling native removeItem.
@@ -298,7 +310,7 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
     } catch {
       // Keep the tombstone while access is blocked.
     } finally {
-      if (removal && clears?.get(key) === removal) clears.delete(key)
+      if (removal && retired?.get(key) === removal) retired.delete(key)
     }
     memory.set(key, { data: '', expires: 0, previous: observed, cleared: true })
     if (memory.size > 1024) memory.delete(memory.keys().next().value!)
@@ -324,7 +336,7 @@ function slots(settings: Settings, name: string, kind?: 'scroll' | 'auto') {
     }
   }
   function schedule(action: () => void, data?: string) {
-    const removal = settings.scope?.discarding?.clears.get(key)
+    const removal = retired?.get(key)
     if (!removal?.enqueue) return update(action)
     // Make the newest edit available to another mount while the adapter
     // still owns the physical slot. Publish its observed bytes on completion.
@@ -662,7 +674,7 @@ export function useDraft<T>(form?: {
         const reset: NonNullable<DraftScope['discarding']> = {
           fields: new Set(scope.fields),
           mounted: false,
-          clears: new Map(),
+          clears: [],
         }
         scope.discarding = reset
         try {
@@ -670,7 +682,8 @@ export function useDraft<T>(form?: {
           // Capture the cells read by the form while its original owners are known.
           const capture = form && formRebases.get(form)
           const values = new Map<Signal<unknown>, unknown>()
-          const reconcile = capture && withDefaults(values, capture, true)
+          const readers = new Set<Signal<unknown>>()
+          const reconcile = capture && withDefaults(values, capture, readers)
           for (const field of reset.fields) field.discard()
           // When reset already restored every field, no incoming defaults can
           // supersede the accepted form. Avoid sampling later plain edits.
@@ -688,7 +701,10 @@ export function useDraft<T>(form?: {
                 const prior: unknown = JSON.parse(previous, snapshotValue)
                 values.set(cell, prior)
                 original.set(cell, prior)
-                adapters.set(name, adapters.has(name) ? undefined : { previous: prior, value })
+                // A returned reader already has a precise identity, including
+                // through computed dependencies. Its key may name a sibling.
+                if (!readers.has(cell))
+                  adapters.set(name, adapters.has(name) ? undefined : { previous: prior, value })
               }
             })
             if (adapters.size) withDefaults(original, () => reconcile(adapters))
@@ -703,7 +719,7 @@ export function useDraft<T>(form?: {
           if (form && !formTickets.has(form) && !reset.mounted) form.markSaved(form.snapshot())
         } finally {
           try {
-            reset.clears.forEach((clear) => clear.run())
+            for (const clear of reset.clears) clear()
           } finally {
             scope.discarding = undefined
           }

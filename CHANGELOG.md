@@ -1,5 +1,11 @@
 # Changelog
 
+## BingoX 1.8.0-rc.12 (local release candidate)
+
+- Keep implicit composition edits with their original record across shadow roots and nested event dispatch. Allow list refreshes that preserve the same record and field.
+- Keep sibling edits dirty when a storage key matches another field name. Prevent discarded values from returning during a synchronous remount of the same draft.
+- Keep field tracking active while a completed stream region awaits another hydration attempt.
+
 ## BingoX 1.8.0-rc.11 (local release candidate)
 
 - Apply successive model writes after composition and keep edits with the displayed record when selection or focus changes during input.
