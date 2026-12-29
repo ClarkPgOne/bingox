@@ -368,3 +368,104 @@ it('disposes removed rows before they can index a shortened source after resubsc
     stop()
   }
 })
+
+it('checks every key before updating stable rows and recovers from a duplicate without replacing editors', async () => {
+  type Item = { id: number | string; label: string }
+  const count = 256
+  const labels = Array.from({ length: count }, (_, i) => ({ id: i - 128, label: String(i) }))
+  const items = signal<Item[]>(labels)
+  const host = document.createElement('main')
+  let setups = 0
+  let stops = 0
+  function Row(p: { item: Item; key: Item['id']; index: number }) {
+    setups++
+    onCleanup(() => stops++)
+    return (
+      <label>
+        <input />
+        {p.index}/{p.item.label}
+      </label>
+    )
+  }
+  const stop = mount(
+    () => (
+      <section>
+        {items.value.map((item, i) => (
+          <Row key={item.id} index={i} item={item} />
+        ))}
+      </section>
+    ),
+    host,
+  )
+  try {
+    const middle = host.querySelectorAll('input')[128]
+    middle.value = 'unsaved'
+    const update = items.value.slice()
+    update[128] = { id: 0, label: 'replaced' }
+    items.value = update
+    await nextTick()
+    expect(middle.parentElement!.textContent).toBe('128/replaced')
+    const invalid = update.slice()
+    invalid[128] = { id: 0, label: 'tentative' }
+    invalid[count - 1] = invalid[0]
+    items.value = invalid
+    await expect(nextTick()).rejects.toThrow(/duplicate key/)
+    expect(middle.parentElement!.textContent).toBe('128/replaced')
+    const rotated = [...update.slice(1), update[0]]
+    items.value = rotated
+    await nextTick()
+    expect(host.querySelectorAll('input')[127]).toBe(middle)
+    expect(middle.parentElement!.textContent).toBe('127/replaced')
+    items.value = rotated.map((row, i) => (i === 127 ? { ...row, label: 'live' } : row))
+    await nextTick()
+    expect(middle.parentElement!.textContent).toBe('127/live')
+    expect(middle.value).toBe('unsaved')
+    expect([setups, stops]).toEqual([count, 0])
+  } finally {
+    stop()
+  }
+  expect(stops).toBe(count)
+})
+
+it('uses the same item for key validation and publication when reordering accessor-backed rows', async () => {
+  const ids = signal([1, 2, 3])
+  const host = document.createElement('main')
+  function Row(p: { key: number; id: number; index: number }) {
+    return (
+      <li>
+        {p.id}/{p.index}
+      </li>
+    )
+  }
+  const stop = mount(
+    () => (
+      <ul>
+        {ids.value.map((id, i) => (
+          <Row key={id} id={id} index={i} />
+        ))}
+      </ul>
+    ),
+    host,
+  )
+  try {
+    const nodes = Array.from(host.querySelectorAll('li'))
+    const incoming = [3, 2, 1]
+    let reads = 0
+    Object.defineProperty(incoming, 2, {
+      get() {
+        if (++reads > 1) throw new Error('inconsistent second read')
+        return 1
+      },
+    })
+    ids.value = incoming
+    await nextTick()
+    expect(reads).toBe(1)
+    expect(host.textContent).toBe('3/02/11/2')
+    expect(host.querySelector('li')).toBe(nodes[2])
+    ids.value = [3, 2, 1]
+    await nextTick()
+    expect(host.lastElementChild!.lastElementChild).toBe(nodes[0])
+  } finally {
+    stop()
+  }
+})

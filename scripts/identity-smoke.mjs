@@ -58,6 +58,49 @@ const boot = [
   ),
 ]
 
+// Schedule leaf reads before their parent selectors, then change order and
+// remove rows in the same flush. Count ownership, not wall-clock time.
+const large = await componentFixture(
+  'catalog.jsx',
+  `
+  import { signal, flushSync, mount, onCleanup } from 'bingox'
+  const items = signal([]), visible = signal(true), text = signal('first')
+  let created = 0, removed = 0
+  function Row(p) {
+    created++
+    onCleanup(() => removed++)
+    return <li>{p.item.id}{visible.value && <b>{text.value}</b>}</li>
+  }
+  function App() {
+    return <ul>{items.value.map(item => <Row key={item.id} item={item}/>)}</ul>
+  }
+`,
+)(
+  {},
+  `
+  window.checkCatalog = count => {
+    const rows = Array.from({length: count}, (_, i) => ({ id: 'row' + i }))
+    items.value = rows
+    const stop = mount(App, 'main')
+    const list = document.querySelector('ul')
+    const before = Array.from(list.children)
+    text.value = 'hidden'
+    visible.value = false
+    items.value = rows.slice(1).reverse()
+    flushSync()
+    const hidden = list.children.length === count - 1 && !list.querySelector('b')
+    visible.value = true
+    text.value = 'visible'
+    flushSync()
+    const retained = Array.from(list.children).every((node,i) =>
+      node === before[count-i-1] && node.textContent === 'row' + (count-i-1) + 'visible')
+    const counts = [created, removed]
+    stop()
+    return {hidden, retained, counts, removed}
+  }
+`,
+)
+
 for (const engine of [chromium, firefox, webkit]) {
   const browser = await launchPinned(engine)
   try {
@@ -146,6 +189,18 @@ for (const engine of [chromium, firefox, webkit]) {
       )
       await page.close()
     }
+    const page = await browser.newPage()
+    await page.setContent('<!doctype html><main></main>')
+    await page.addScriptTag({ content: large })
+    const count = 10000
+    assert.deepEqual(await page.evaluate((n) => window.checkCatalog(n), count), {
+      hidden: true,
+      retained: true,
+      counts: [count, 1],
+      removed: count,
+    })
+    await page.close()
+    console.log(engine.name(), count, 'rows passed mixed selector updates, reversal and disposal')
   } finally {
     await browser.close()
   }

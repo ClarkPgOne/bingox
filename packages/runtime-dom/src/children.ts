@@ -14,7 +14,10 @@ export type Child =
 
 /** Compiler-only mount instruction for children that can write straight into their parent. */
 export class Block {
-  constructor(readonly insert: (parent: Node, before: Node | null) => void) {}
+  declare readonly insert: (parent: Node, before: Node | null) => void
+  constructor(insert: Block['insert']) {
+    this.insert = insert
+  }
 }
 
 // Sequential scalar writes often share an edit format. After a same-width
@@ -74,7 +77,7 @@ export class Binding<Row extends object = never> extends Reaction<Child> {
       typeof value === 'function' ||
       typeof value === 'object'
     )
-      return this.region(value, text)
+      return this.#region(value, text)
     // Only primitive text, numbers and bigints reach this conversion.
     const next = '' + value
     if (!text) return next
@@ -88,7 +91,7 @@ export class Binding<Row extends object = never> extends Reaction<Child> {
     text.data = next
   }
   // Keep comment creation and range replacement off the scalar update path.
-  private region(value: Child, text?: Text) {
+  #region(value: Child, text?: Text) {
     let initial: DocumentFragment | undefined
     let start = this.head,
       end = this.tail!

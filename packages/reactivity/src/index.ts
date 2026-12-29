@@ -185,8 +185,9 @@ export class Scope {
     this.tasks = undefined
     untrack(() => {
       const errors: unknown[] = []
-      for (let i = tasks.length; i;) disposeTask(tasks[--i], errors)
-      reportErrors(errors, tasks.length > 1)
+      const many = tasks.length > 1
+      while (tasks.length) disposeTask(tasks.pop()!, errors)
+      reportErrors(errors, many)
     })
   }
   // Used by detached rows and roots. Restore both contexts even if user setup fails.

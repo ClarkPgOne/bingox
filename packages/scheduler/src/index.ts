@@ -8,6 +8,7 @@ const resolved = Promise.resolve()
 let pending: Promise<void> | undefined
 // A nonzero initial queue length also guards against nested flushes.
 let initialSize = 0
+let selectors: Selectors | undefined
 
 // Keep mount jobs out of the current drain without moving them into an
 // independent microtask. Their writes and errors still belong to nextTick.
@@ -80,12 +81,14 @@ function flush() {
   const errors: unknown[] = []
   let i = 0
   try {
-    for (; i < queue.length; i++) {
-      const job = queue[i]
-      if (!job) continue
+    while (i < queue.length) {
+      const index = selectors?.take() ?? i++
+      const job = queue[index]
+      // Skip cancelled jobs and selectors already drained out of FIFO order.
+      if (job?.slot !== index + 1) continue
       job.slot = 0
       // All initial entries are unique. Track run counts only when a job schedules more work.
-      if (i >= initialSize) {
+      if (index >= initialSize) {
         runs ??= new Map()
         // Budget the extra runs. An initial job already spent one before counting began.
         const remaining = runs.get(job) ?? 100
@@ -106,6 +109,7 @@ function flush() {
       const job = queue[i]
       if (job) job.slot = 0
     }
+    selectors = undefined
     initialSize = queue.length = 0
     resume?.()
   }
@@ -120,23 +124,49 @@ export { flush as flushSync }
 type Selector = Job & { order?: number }
 let nextOrder = 0
 
-// A retained child can subscribe before its parent when a guard reruns.
-// Keep selectors in creation order ahead of regular jobs. Never move work
-// across an executing job, or shift a job without updating its cancel slot.
+// Retained descendants may have subscribed before their own selectors.
+// Keep the normal FIFO slots stable. Only selector invalidations need a heap,
+// ordered by creation so a parent can remove a child before its next read.
+// A canceled job can re-enter in a new slot. Store indices, never the jobs.
+class Selectors {
+  private readonly heap: { order: number; index: number }[] = []
+  add(order: number, index: number) {
+    const heap = this.heap
+    let i = heap.length
+    while (i) {
+      const parent = (i - 1) >>> 1
+      if (heap[parent].order <= order) break
+      heap[i] = heap[parent]
+      i = parent
+    }
+    heap[i] = { order, index }
+  }
+
+  take() {
+    const heap = this.heap
+    const index = heap[0].index
+    const last = heap.pop()!
+    if (!heap.length) selectors = undefined
+    else {
+      let i = 0
+      for (;;) {
+        let child = i * 2 + 1
+        if (child >= heap.length) break
+        if (child + 1 < heap.length && heap[child + 1].order < heap[child].order) child++
+        if (heap[child].order >= last.order) break
+        heap[i] = heap[child]
+        i = child
+      }
+      heap[i] = last
+    }
+    return index
+  }
+}
+
 function scheduleSelector(this: Selector) {
   if (this.slot) return
   enqueue(this)
-  let i = this.slot! - 1
-  while (i > 0) {
-    const prior: Selector | undefined = queue[i - 1]
-    if (prior) {
-      if (prior.slot !== i || (prior.order && prior.order < this.order!)) break
-      prior.slot = i + 1
-    }
-    queue[i--] = prior
-  }
-  queue[i] = this
-  this.slot = i + 1
+  ;(selectors ??= new Selectors()).add(this.order!, this.slot! - 1)
 }
 
 /** @internal Opt in only for compiled selectors that retain active child observers. */
