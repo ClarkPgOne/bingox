@@ -82,7 +82,7 @@
     "build:static": "npm run build:lib && node examples/server/build.mjs --static",
     "preview:static": "node examples/server/preview-static.mjs",
     "test:static": "npm run build:static && node scripts/static-smoke.mjs",
-    "test:identity": "npm run build:lib && node scripts/identity-smoke.mjs",
+    "test:identity": "npm run build:lib && node scripts/identity-smoke.mjs && node scripts/conditional-editor-smoke.mjs",
     "test:model": "npm run build:lib && node scripts/model-smoke.mjs",
     "test:forwarding": "npm run build:lib && node scripts/forwarding-smoke.mjs",
     "test:motion": "npm run build:lib && node scripts/motion-smoke.mjs",

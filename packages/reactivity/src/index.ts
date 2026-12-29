@@ -444,6 +444,13 @@ class Effect extends Reaction {
     super.stop()
   }
 }
+/** @internal Only DOM readers and ordinary effects can reconcile synchronously.
+ * Computeds must continue to observe their sources directly, including before a flush.
+ */
+export function canSelectChild() {
+  return active?.invalidate === Reaction.prototype.invalidate
+}
+
 /** @internal Mark a compiled selector before reading its live children. */
 export function selectSource<T>(value: T): T {
   if (active instanceof Effect) prioritize(active)

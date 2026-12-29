@@ -1,5 +1,5 @@
 import { Dependency, effect, type Child } from './index.js'
-import { selectSource } from './mount-context.js'
+import { canSelectChild, selectSource } from './mount-context.js'
 
 // The compiler creates one slot per child, shared by mounting and hydration.
 // Reconcile at the selector's queue position. Enqueuing a second job here
@@ -18,6 +18,18 @@ class Branch extends Dependency {
 }
 
 type View = (key: unknown) => Child
+
+/** @internal Component getters must return the actual child, not a render thunk.
+ * Track the guard separately so replacing a truthy draft keeps its editor alive.
+ * A disappearing guard runs ahead of nested selectors owned by that editor.
+ */
+export function branchGuard(source: { readonly value: unknown }) {
+  if (!canSelectChild()) return source.value
+  return branch(
+    () => source.value,
+    () => true,
+  )()
+}
 
 /** @internal Compiled JSX selection. Keep child effects outside the selector. */
 export function branch(

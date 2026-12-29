@@ -1,11 +1,11 @@
 import type { NodePath } from '@babel/core'
 import * as t from '@babel/types'
-import { unwrap } from './automatic.js'
+import { reactiveOrigin, unwrap } from './automatic.js'
 
 export function branchReaders(
   program: NodePath<t.Program>,
   built: WeakSet<t.Expression>,
-  helper: (name: 'branch') => t.Identifier,
+  helper: (name: 'branch' | 'branchGuard') => t.Identifier,
 ) {
   const candidates = new WeakSet<t.ArrowFunctionExpression>()
   const keys = new WeakMap<t.Expression, t.ReturnStatement>()
@@ -58,6 +58,36 @@ export function branchReaders(
     key(node: t.Expression, method: t.ObjectMethod) {
       const statement = method.body.body[0]
       if (t.isReturnStatement(statement)) keys.set(node, statement)
+    },
+    // A component may inspect, return or render its children more than once.
+    // Keep the getter lazy and only project a known signal test, never an arbitrary
+    // getter, method call, or a logical expression that also returns the object.
+    guard(expr: t.Expression, path: NodePath, tracked: ReadonlyMap<t.Identifier, unknown>) {
+      const node = unwrap(expr)
+      const ternary = t.isConditionalExpression(node)
+      if (!ternary && !t.isLogicalExpression(node, { operator: '&&' })) return
+      const yes = unwrap(ternary ? node.consequent : node.right) as t.Expression
+      const no = ternary ? (unwrap(node.alternate) as t.Expression) : undefined
+      if (!built.has(yes) && !(no && built.has(no))) return
+      // Explicit component keys can request a new instance while the guard stays true.
+      if (keys.has(yes) || (no && keys.has(no))) return
+      const test = unwrap(ternary ? node.test : node.left)
+      if (
+        !t.isMemberExpression(test) ||
+        test.computed ||
+        !t.isIdentifier(test.property, { name: 'value' }) ||
+        !t.isIdentifier(test.object)
+      )
+        return
+      const binding = path.scope.getBinding(test.object.name)
+      if (
+        !binding ||
+        (!tracked.has(binding.identifier) && reactiveOrigin(binding.path) !== 'handle')
+      )
+        return
+      const guard = t.callExpression(helper('branchGuard'), [test.object])
+      if (ternary) node.test = guard
+      else node.left = guard
     },
     reader(expr: t.Expression) {
       const read = t.arrowFunctionExpression([], expr)

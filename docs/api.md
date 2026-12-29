@@ -11,9 +11,11 @@ These exports require the local 1.9 build. The 1.8.0 starter and runtime retain 
 | `@bingox/store` | `snapshot` | None |
 | `bingox/forms` | `useModel`, `createNestedForm` | `ComponentModel`, `NestedFormOptions`, `NestedFormState`, `NestedSnapshot` |
 | `bingox/debug` | `traceList` | None |
-| `bingox/components` | `branch`, `selectSource`, `onMounted`, `createElementRef`, `onDOMUpdate`, `Transition`, `TransitionGroup` | `DOMScope`, `ElementRef`, `TransitionHook`, `TransitionProps`, `TransitionGroupProps` |
+| `bingox/components` | `branch`, `branchGuard`, `selectSource`, `onMounted`, `createElementRef`, `onDOMUpdate`, `Transition`, `TransitionGroup` | `DOMScope`, `ElementRef`, `TransitionHook`, `TransitionProps`, `TransitionGroupProps` |
 
-See [reactive data snapshots](deep.md#snapshotting-an-edit), [mounted element effects](guide.md#watching-a-mounted-element) and [nested forms](forms.md#nested-records-and-arrays). The compiler uses `branch`, `selectSource` and the debug-only `traceList` helper internally.
+See [reactive data snapshots](deep.md#snapshotting-an-edit), [mounted element effects](guide.md#watching-a-mounted-element) and [nested forms](forms.md#nested-records-and-arrays). The compiler uses `branch`, `branchGuard`, `selectSource` and the debug-only `traceList` helper internally.
+
+For a child such as `<Dialog>{draft.value && <Editor />}</Dialog>`, replacing one truthy signal value with another keeps the rendered editor mounted. Clearing the draft disposes the editor before its nested conditions read the cleared value. This optimization applies to direct signal tests with unkeyed JSX. Explicit component keys retain their replacement behavior.
 
 Use [component models](forms.md#component-models) for native bindings inside controlled and uncontrolled components. The compiler supports [JSX attribute forwarding](communication.md#forwarding-jsx-attributes) without adding runtime exports.
 

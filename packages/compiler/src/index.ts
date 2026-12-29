@@ -53,6 +53,7 @@ type Helper =
   | 'deepSignal'
   | 'signal'
   | 'branch'
+  | 'branchGuard'
   | 'selectSource'
   | 'traceList'
   | 'computed'
@@ -790,6 +791,7 @@ function plugin({
                 )
                 continue
               }
+              if (name && !native && branches) branches.guard(expr, path, tracked)
               children.push(
                 (!name || native) && !built.has(expr)
                   ? (branches?.reader(expr) ?? lazy(expr))
@@ -967,7 +969,7 @@ function plugin({
           const source =
             key === 'traceList'
               ? 'bingox/debug'
-              : key === 'branch' || key === 'selectSource'
+              : key === 'branch' || key === 'branchGuard' || key === 'selectSource'
                 ? 'bingox/components'
                 : key === 'smartInput' || key === 'formElement'
                   ? 'bingox/forms'

@@ -1,7 +1,118 @@
 import { describe, expect, it } from 'vitest'
-import { derived, mount, nextTick, onCleanup, signal } from 'bingox'
+import { computed, derived, mount, nextTick, onCleanup, signal, type Child } from 'bingox'
 
 describe('selected JSX branch ownership', () => {
+  it('disposes nested selectors before they can read a closed editor through a children getter', async () => {
+    const draft = signal<{ id: number } | null>(null)
+    const seen: number[] = []
+    function Dialog(p: { children: Child }) {
+      return <aside>{p.children}</aside>
+    }
+    function isPreset(id: number) {
+      seen.push(id)
+      return id === 1
+    }
+    const root = document.createElement('main')
+    const stop = mount(
+      () => (
+        <Dialog>
+          {draft.value && (
+            <section>{isPreset(draft.value!.id) ? <b>Preset</b> : <input />}</section>
+          )}
+        </Dialog>
+      ),
+      root,
+    )
+    try {
+      for (const id of [1, 2, 1]) {
+        draft.value = { id }
+        await nextTick()
+        expect(root.querySelector(id === 1 ? 'b' : 'input')).toBeTruthy()
+        draft.value = null
+        await nextTick()
+        expect(root.querySelector('section')).toBeNull()
+      }
+      expect(seen).toEqual([1, 2, 1])
+    } finally {
+      stop()
+    }
+  })
+
+  it('retains independently rendered children and returns the original falsy operand', async () => {
+    const draft = signal<{ name: string } | 0 | null>({ name: 'Ana' })
+    const name = () => (draft.value || { name: '' }).name
+    function Pair(p: { children: Child }) {
+      return (
+        <aside>
+          {p.children}
+          {p.children}
+        </aside>
+      )
+    }
+    const root = document.createElement('main')
+    const stop = mount(() => <Pair>{draft.value && <input value={name()} />}</Pair>, root)
+    try {
+      const initial = [...root.querySelectorAll('input')]
+      expect(initial).toHaveLength(2)
+      draft.value = { name: 'Ada' }
+      await nextTick()
+      initial.forEach((input, i) => {
+        expect(root.querySelectorAll('input')[i]).toBe(input)
+        expect(input.value).toBe('Ada')
+      })
+      draft.value = 0
+      await nextTick()
+      expect(root.textContent).toBe('00')
+      draft.value = null
+      await nextTick()
+      expect(root.textContent).toBe('')
+    } finally {
+      stop()
+    }
+  })
+
+  it('keeps synchronous reads and keyed replacements through a child getter', async () => {
+    const id = signal(0)
+    let check!: () => boolean
+    function Inspect(p: { children: Child }) {
+      const active = computed(() => !!p.children)
+      check = () => active.value
+      return <aside>{p.children}</aside>
+    }
+    function Item(p: { key: number }) {
+      return <input value={p.key} />
+    }
+    function Dialog(p: { children: Child }) {
+      return <div>{p.children}</div>
+    }
+    const root = document.createElement('main')
+    const stop = mount(
+      () => (
+        <main>
+          <Inspect>{id.value ? <b>Open</b> : null}</Inspect>
+          <Dialog>{id.value && <Item key={id.value} />}</Dialog>
+        </main>
+      ),
+      root,
+    )
+    try {
+      expect(check()).toBe(false)
+      id.value = 1
+      expect(check()).toBe(true)
+      await nextTick()
+      const item = root.querySelector('input')
+      const title = root.querySelector('b')
+      expect(item?.value).toBe('1')
+      id.value = 2
+      await nextTick()
+      expect(root.querySelector('input')).not.toBe(item)
+      expect(root.querySelector('input')?.value).toBe('2')
+      expect(root.querySelector('b')).toBe(title)
+    } finally {
+      stop()
+    }
+  })
+
   it('keeps local state, selection and live props until an actual branch change', async () => {
     const count = signal(3)
     const calls: string[] = []
