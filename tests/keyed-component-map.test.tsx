@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import { compile, type CompilerDiagnostic, type CompileOptions } from '@bingox/compiler'
 import bingo from '@bingox/vite-plugin'
-import { mount, nextTick, onCleanup, signal, type Child } from 'bingox'
+import * as BX from 'bingox'
+import { For, mount, nextTick, onCleanup, signal, type Child } from 'bingox'
 import * as components from 'bingox/components'
 import * as server from 'bingox/server'
 import * as client from 'bingox/hydrate'
@@ -468,4 +469,92 @@ it('uses the same item for key validation and publication when reordering access
   } finally {
     stop()
   }
+})
+
+it.each(['explicit', 'mapped', 'namespace'] as const)(
+  'reconciles the %s parent before branches and nested keyed rows read their positions',
+  async (kind) => {
+    const rows = signal([
+      { id: 1, active: true, children: [{ id: 'A' }] },
+      { id: 2, active: false, children: [{ id: 'B' }] },
+    ])
+    const opened: number[] = []
+    const closed: string[] = []
+    function Editor(p: { id: number }) {
+      opened.push(p.id)
+      return <input />
+    }
+    function Badge(p: { key: string }) {
+      const id = p.key
+      onCleanup(() => closed.push(id))
+      return <span>{id}</span>
+    }
+    function Row(p: { id: number; index: number; key?: number }) {
+      return (
+        <li>
+          {rows.value[p.index].active && <Editor id={p.id} />}
+          {rows.value[p.index].children.map((child) => (
+            <Badge key={child.id} />
+          ))}
+        </li>
+      )
+    }
+    function List() {
+      if (kind === 'mapped')
+        return (
+          <ul>
+            {rows.value.map((row, i) => (
+              <Row key={row.id} id={row.id} index={i} />
+            ))}
+          </ul>
+        )
+      if (kind === 'namespace')
+        return (
+          <BX.For each={rows.value} by={(row) => row.id}>
+            {(row, i) => <Row id={row().id} index={i()} />}
+          </BX.For>
+        )
+      return (
+        <ul>
+          <For each={rows.value} by={(row) => row.id}>
+            {(row, i) => <Row id={row().id} index={i()} />}
+          </For>
+        </ul>
+      )
+    }
+    const host = document.createElement('main')
+    const stop = mount(List, host)
+    try {
+      const input = host.querySelector('input')!
+      input.value = 'draft'
+      expect(host.textContent).toBe('AB')
+      rows.value = [rows.value[1], rows.value[0]]
+      await nextTick()
+      expect(host.textContent).toBe('BA')
+      expect(opened).toEqual([1])
+      expect(closed).toEqual([])
+      expect(host.querySelector('input')).toBe(input)
+      expect(input.value).toBe('draft')
+      rows.value = []
+      await nextTick()
+      expect(host.textContent).toBe('')
+      expect(closed.sort()).toEqual(['A', 'B'])
+    } finally {
+      stop()
+    }
+  },
+)
+
+it('keeps selector priority specific to client list owners', () => {
+  const view =
+    'import {For as Rows} from "bingox"; function List(items){ return <Rows each={items} by={r=>r.id}>{(r,i)=><Editor index={i()}/>}</Rows> }'
+  expect(compile(view).code).toContain('selectSource as')
+  expect(compile(view, { hydrate: true }).code).toContain('selectSource as')
+  expect(compile(view, { server: true }).code).not.toContain('selectSource as')
+  expect(compile(view.replace('"bingox"', '"other"')).code).not.toContain('selectSource as')
+  const projected = compile(
+    'import {For} from "bingox"; function List(p){return <ul><For each={p.items} by={r=>r.id}>{r=><li>{r().id}</li>}</For></ul>}',
+  ).code
+  expect(projected).toContain('listBlock as')
+  expect(projected).not.toContain('selectSource as')
 })

@@ -69,6 +69,18 @@ export const baselines = {
     component: 'Recovery',
     large: true,
   },
+  '1.8.1': {
+    integrity: {
+      bingox:
+        'f3LJrr12Scw03HBrrA+SPlmE4XzJ6mc7NK+laZfXRBpUAWtv9AUCTkTOlsJK/6h4ni9QKQpymNxICB0O2RzcOg==',
+      'create-bingox':
+        'nqrPE+v2UDgJaUHSbj3S6XcRq/to5jSo/mVQ3f9fTFQrNnu7PQ0uKcLcib5+WoAn7G4KA9ggtY+lba2nqjCKjw==',
+    },
+    declarations: 'draft-discard.ts',
+    runtime: 'consumer-1.8.1.mjs',
+    component: 'DraftDiscard',
+    large: true,
+  },
 }
 
 export function consumersThrough(version) {

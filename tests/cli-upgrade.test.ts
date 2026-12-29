@@ -89,7 +89,7 @@ it('refuses local vendor edits, mixed versions and non-vendor dependencies', () 
   expect(inventory(root)).toEqual(original)
 })
 
-it.each(['1.3.1', '1.8.0'])(
+it.each(['1.3.1', '1.8.0', '1.8.1'])(
   'requires the actual %s snapshot even when all vendor versions agree',
   (version) => {
     const root = project()

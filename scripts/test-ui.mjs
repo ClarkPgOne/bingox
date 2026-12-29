@@ -51,7 +51,7 @@ try {
   }
   // The UI package test performs an offline install in its own fresh consumer.
   // Allow this precise prerelease in the disposable UI package only.
-  if (version.includes('-')) {
+  if (version.includes('-') && !pkg.peerDependencies.bingox.split(' || ').includes(version)) {
     pkg.peerDependencies.bingox += ' || ' + version
     lock.packages[''].peerDependencies.bingox = pkg.peerDependencies.bingox
   }

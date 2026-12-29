@@ -1,4 +1,4 @@
-import { formSaves, formTickets } from './draft-context.js'
+import { formRebases, formSaves, formTickets } from './draft-context.js'
 import { createForm, type FormState } from './forms.js'
 import { onCleanup } from './index.js'
 
@@ -204,9 +204,14 @@ export function createNestedForm<T extends object>(
       const ticket = tickets.get(values)
       if (!ticket) throw new TypeError('BingoX: markSaved expects a snapshot from this form')
       form.markSaved(ticket)
+      if (!formRebases.has(form)) formRebases.delete(state)
     },
     reset: form.reset,
   }
+  // Discard must adjust the same implicit baseline that reset() reads.
+  // Explicit initial records and accepted snapshots are authoritative.
+  const rebase = formRebases.get(form)
+  if (rebase) formRebases.set(state, rebase)
   // Draft receipts must observe the underlying ticket's lifetime on reset,
   // disposal and newer acknowledgements.
   formTickets.set(state, (snapshot) => {

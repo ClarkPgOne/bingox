@@ -229,6 +229,11 @@ export function createRoot<T>(setup: (dispose: Cleanup) => T, detached?: boolean
   return scope.setup(setup, dispose)
 }
 
+/** @internal Identify the observer reading an optional component model. */
+export function currentReaction() {
+  return active
+}
+
 export function isTracking() {
   return !!active
 }
@@ -298,7 +303,7 @@ export function draftValue<T>(cell: Signal<T>): T {
     if (!dep) adapters.set(cell, (dep = new AdapterDependency(cell)))
     dep.track()
   }
-  return !active && defaults ? (defaults(cell) as T) : cell.value
+  return defaults && (!active || active instanceof DraftProbe) ? (defaults(cell) as T) : cell.value
 }
 
 export class Cell<T> extends Dependency implements Signal<T> {
@@ -517,4 +522,38 @@ class Computed<T> extends Reaction implements ReadonlySignal<T> {
 }
 export function computed<T>(read: () => T): ReadonlySignal<T> {
   return new Computed(read)
+}
+
+// A draft reader can produce exactly the same scalar as a raw form field.
+// Observe the raw source independently, projecting wrapped reads through
+// draftValue so they cannot supply evidence for their own raw alias.
+class DraftProbe extends Reaction {
+  constructor(private read: () => unknown) {
+    super(false)
+  }
+  protected execute() {
+    this.read()
+  }
+  override invalidate() {}
+}
+
+/** @internal Only called for ambiguous scalar transitions during discard. */
+export function readsRaw(cell: Signal<unknown>, read: () => unknown) {
+  const source = new DraftProbe(() => cell.value)
+  const model = new DraftProbe(read)
+  try {
+    source.start()
+    if (!source.firstDep) return false
+    model.start()
+    const has = (dep: Dependency) =>
+      dep === model.firstDep || dep === model.second || !!model.rest?.includes(dep)
+    return (
+      has(source.firstDep) &&
+      (!source.second || has(source.second)) &&
+      (source.rest?.every(has) ?? true)
+    )
+  } finally {
+    model.stop()
+    source.stop()
+  }
 }

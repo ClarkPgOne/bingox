@@ -14,7 +14,7 @@ import {
   type Child,
   type Signal,
 } from './index.js'
-import { Reaction, draftValue, withDefaults } from './mount-context.js'
+import { Reaction, draftValue, readsRaw, withDefaults } from './mount-context.js'
 import { provide } from './components.js'
 
 type Lifetime = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`
@@ -718,6 +718,7 @@ export function useDraft<T>(form?: {
                   adapters.set(name, {
                     previous: prior,
                     value,
+                    readsRaw: (read) => readsRaw(cell, read),
                     project: readers.has(cell)
                       ? (read) => withDefaults(new Map(original).set(cell, value), read)
                       : undefined,

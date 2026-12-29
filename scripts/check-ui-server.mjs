@@ -95,6 +95,9 @@ async function checkPanel(page) {
 export async function checkServer(directory) {
   // esbuild resolves module directories through symlinks (notably macOS /var).
   const root = realpathSync(directory)
+  // The immutable 0.1.0 fixture predates the UI text handoff. Continue testing
+  // its original hydration flow without changing the historical package.
+  const earlyEdit = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version !== '0.1.0'
   cpSync('tests/fixtures/ui-server', join(root, 'fixture'), { recursive: true })
   cpSync('examples/server/src/Portal.tsx', join(root, 'fixture/Portal.tsx'))
   await bundle(root, true)
@@ -125,6 +128,8 @@ export async function checkServer(directory) {
       await page.evaluate(() => {
         window.claimed = Array.from(document.querySelectorAll('main *'))
       })
+      const input = page.getByRole('textbox', { name: 'Name' })
+      if (earlyEdit) await input.fill('Early')
       await page.addScriptTag({ path: join(root, 'client.js') })
       assert.deepEqual(errors, [])
       assert.equal(
@@ -135,7 +140,13 @@ export async function checkServer(directory) {
       )
       assert.equal(await page.locator('[data-icon="down"]').textContent(), '▾')
       const details = page.getByRole('button', { name: 'Details' })
-      const input = page.getByRole('textbox', { name: 'Name' })
+      if (earlyEdit) {
+        assert.equal(await input.inputValue(), 'Early')
+        assert.equal(
+          await page.locator('form').evaluate((form) => new FormData(form).get('name')),
+          'Early',
+        )
+      }
       const picker = page.getByRole('combobox', { name: 'Tone' })
       assert.equal(await picker.textContent(), 'Blue')
       await input.fill('Kit')
@@ -154,13 +165,15 @@ export async function checkServer(directory) {
         await page.evaluate(() => Object.fromEntries(new FormData(document.querySelector('form')))),
         { name: 'Kit', tone: 'a' },
       )
-      assert.deepEqual(await page.evaluate(() => window.events), [
+      const expected = [
         'mounted',
+        ...(earlyEdit ? ['name:Early'] : []),
         'name:Kit',
         'tone:a',
         'open',
         'close',
-      ])
+      ]
+      assert.deepEqual(await page.evaluate(() => window.events), expected)
       await page.locator('#help').click()
       await page.locator('#hint:popover-open').waitFor()
       await page.keyboard.press('Escape')
@@ -177,11 +190,7 @@ export async function checkServer(directory) {
       await page.evaluate(() => window.dispose())
       assert.equal(await page.locator('main *, aside *').count(), 0)
       assert.deepEqual(await page.evaluate(() => window.events), [
-        'mounted',
-        'name:Kit',
-        'tone:a',
-        'open',
-        'close',
+        ...expected,
         'disposed',
         'mounted',
         'disposed',

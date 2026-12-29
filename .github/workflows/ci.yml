@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, codex/dev]
+    branches: [main, dev]
   pull_request:
     branches: [main]
 
@@ -15,7 +15,15 @@ concurrency:
 
 jobs:
   ui:
-    name: Verify UI and order compatibility
+    name: Verify UI and order compatibility${{ matrix.ui.suffix }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ui:
+          - suffix: ''
+            revision: b7166cb4138e0dac7b6f904865a6e7eb16aa20ee # UI 0.1.0
+          - suffix: ' (0.5.2-dev.0.2)'
+            revision: e897d8ce25368dc3875b9531757964e78d220042
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -25,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ClarkPgOne/bingox-ui
-          ref: b7166cb4138e0dac7b6f904865a6e7eb16aa20ee # UI 0.1.0
+          ref: ${{ matrix.ui.revision }}
           path: test-results/bingox-ui
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

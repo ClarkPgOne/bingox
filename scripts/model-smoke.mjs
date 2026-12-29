@@ -18,7 +18,7 @@ const bundle = componentFixture(
     return <input name={p.name} type={p.type} bind:committed={model.value} />
   }
   function Checkbox(p) {
-    const model = useModel(p, 'value')
+    const model = useModel(p, 'value', { key: () => p.id })
     fields.box = model
     return <input type="checkbox" name="box" bind:checked={model.value} />
   }
@@ -52,7 +52,7 @@ const bundle = componentFixture(
         else if (v !== 'refuse') text = v.toUpperCase()
       }}/>
       <Input name="local" type="text" defaultValue="local" onUpdateValue={v=>edits.push(['local', v])}/>
-      <Checkbox bind:value={box}/>
+      <Checkbox id={id} bind:value={box}/>
       <Switch value={true} onUpdateValue={v => edits.push(['toggle', v])}/>
       <Select ready={ready} value="green" onUpdateValue={v => edits.push(['pick', v])}/>
     </form>
@@ -154,6 +154,14 @@ async function exercise(page) {
     await tick()
     const reset = [text.value, local.value, box.checked, toggle.checked, pick.value, data()]
 
+    // A forwarded click stays in the same task as the capture listener.
+    form.addEventListener('change', api.replace, { capture: true, once: true })
+    box.click()
+    await tick()
+    const stale = [box.checked, api.box()]
+    box.click()
+    await tick()
+    const current = [box.checked, api.box()]
     window.dispose()
     input(text, 'after')
     toggle.click()
@@ -167,6 +175,8 @@ async function exercise(page) {
       replaced,
       advanced,
       reset,
+      stale,
+      current,
       edits: api.edits,
       connected: form.isConnected,
     }
@@ -189,6 +199,8 @@ async function exercise(page) {
       'green',
       { ...accepted, text: 'Parent', local: 'local' },
     ],
+    stale: [true, true],
+    current: [false, false],
     edits: [
       [0, 'edit'],
       ['local', 'mine'],

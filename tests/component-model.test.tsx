@@ -268,3 +268,99 @@ it('preserves the active composition when the parent refreshes the same record',
   expect(propose.mock.calls).toEqual([['converted']])
   expect(input.value).toBe('server')
 })
+
+it('ignores a forwarded checkbox click when capture switches to a record with the same value', async () => {
+  const row = signal(0)
+  const records = [signal(false), signal(false)]
+  function Checkbox(props: {
+    id: number
+    checked: boolean
+    onUpdateChecked(value: boolean): void
+  }) {
+    const model = useModel(props, 'checked', { key: () => props.id })
+    return <input type="checkbox" bind:checked={model.value} />
+  }
+  const host = document.createElement('main')
+  document.body.appendChild(host)
+  cleanups.push(
+    mount(
+      () => (
+        <Checkbox
+          id={row.value}
+          checked={records[row.value].value}
+          onUpdateChecked={(value) => (records[row.value].value = value)}
+        />
+      ),
+      host,
+    ),
+    () => host.remove(),
+  )
+  const box = host.querySelector('input')!
+  host.addEventListener(
+    'change',
+    () => {
+      row.value++
+    },
+    { capture: true, once: true },
+  )
+  box.click()
+  await nextTick()
+  expect(row.value).toBe(1)
+  expect([records[0].value, records[1].value, box.checked]).toEqual([false, false, false])
+  box.click()
+  await nextTick()
+  expect([records[0].value, records[1].value, box.checked]).toEqual([false, true, true])
+})
+
+it.each(['text', 'select', 'multiple'] as const)(
+  'rejects stale %s edits even when the replacement model was read during capture',
+  async (kind) => {
+    const row = signal(0)
+    const changes = vi.fn()
+    const key = () => row.value
+    const scalar = useModel({ defaultValue: 'a', onUpdateValue: changes }, 'value', { key })
+    const list = useModel({ defaultValue: ['a'], onUpdateValue: changes }, 'value', { key })
+    const host = document.createElement('main')
+    function Field() {
+      if (kind === 'text') return <input bind:value={scalar.value} />
+      if (kind === 'select')
+        return (
+          <select bind:value={scalar.value}>
+            <option value="a">A</option>
+            <option value="b">B</option>
+          </select>
+        )
+      return (
+        <select multiple bind:values={list.value}>
+          <option value="a">A</option>
+          <option value="b">B</option>
+        </select>
+      )
+    }
+    cleanups.push(mount(Field, host))
+    const field = host.firstElementChild as HTMLInputElement | HTMLSelectElement
+    const type = kind === 'text' ? 'input' : 'change'
+    const model = kind === 'multiple' ? list : scalar
+    const change = () => {
+      field.value = 'b'
+      field.dispatchEvent(new Event(type, { bubbles: true }))
+    }
+    host.addEventListener(
+      type,
+      () => {
+        row.value++
+        void model.value
+      },
+      { capture: true, once: true },
+    )
+    change()
+    await nextTick()
+    expect(row.value).toBe(1)
+    expect(field.value).toBe('a')
+    expect(changes).not.toHaveBeenCalled()
+    change()
+    await nextTick()
+    expect(field.value).toBe('b')
+    expect(changes.mock.calls).toEqual([[kind === 'multiple' ? ['b'] : 'b']])
+  },
+)

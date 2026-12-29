@@ -5,7 +5,6 @@ import type { CompilerDiagnostic } from './diagnostics.js'
 
 // Hot updates can use the list's actual key even though the component still
 // receives a lazy key prop. Never infer this connection for a handwritten For.
-export const keyedSources = new WeakSet<t.JSXAttribute>()
 export const keyedComponentRows = new WeakSet<t.ArrowFunctionExpression>()
 
 // Keyed maps describe dense arrays. Leave known custom collections,
@@ -212,11 +211,9 @@ export function lowerKeyedMaps(
       const tag = () => t.jsxIdentifier(local!.name)
       const prop = (name: string, value: t.Expression) =>
         t.jsxAttribute(t.jsxIdentifier(name), t.jsxExpressionContainer(value))
-      const each = prop('each', callee.object)
-      if (component) keyedSources.add(each)
       path.replaceWith(
         t.jsxElement(
-          t.jsxOpeningElement(tag(), [each, prop('by', by)]),
+          t.jsxOpeningElement(tag(), [prop('each', callee.object), prop('by', by)]),
           t.jsxClosingElement(tag()),
           [t.jsxExpressionContainer(fn.node)],
         ),

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { createRoot, mount, signal } from 'bingox'
+import { createRoot, flushSync, mount, signal } from 'bingox'
 import { action } from 'bingox/async'
 import { createNestedForm, type NestedFormState } from 'bingox/forms'
 import { Remember, remember, useDraft, type DraftController } from 'bingox/memory'
@@ -297,3 +297,70 @@ it('invalidates draft receipts on reset, newer saves, and disposal', () => {
   }
   expect(late()).toBe(false)
 })
+
+it.each(['implicit', 'explicit', 'accepted'] as const)(
+  'does not revive a rejected nested draft after discard and reset (%s baseline)',
+  (baseline) => {
+    const id = 'nested-discard-' + baseline
+    const model = (name: string) => ({ members: [{ name }] })
+    function open(original = 'base') {
+      const name = signal(original)
+      let form!: NestedFormState<ReturnType<typeof model>>
+      let draft!: DraftController
+      function Editor() {
+        const reader = remember.cell(name, 'member')
+        form = createNestedForm(
+          () => model(reader.value),
+          (saved) => {
+            reader.value = saved.members[0].name
+          },
+          baseline === 'explicit' ? { initial: model('base') } : {},
+        )
+        draft = useDraft(form)
+        return <form ref={form.ref} />
+      }
+      const stop = mount(
+        () => (
+          <Remember id={id}>
+            <Editor />
+          </Remember>
+        ),
+        document.createElement('div'),
+      )
+      return { name, form, draft, stop }
+    }
+    const seed = open()
+    seed.name.value = 'rejected'
+    flushSync()
+    seed.stop()
+    const editor = open()
+    const expected = baseline === 'accepted' ? 'accepted' : 'base'
+    try {
+      expect(editor.name.value).toBe('rejected')
+      if (baseline === 'accepted') {
+        editor.name.value = expected
+        expect(editor.draft.beginSave()()).toBe(true)
+        editor.name.value = 'new edit'
+        flushSync()
+      }
+      editor.draft.discard()
+      flushSync()
+      expect(editor.form.snapshot()).toEqual(model(expected))
+      expect(editor.form.edited).toEqual([])
+      expect(editor.form.dirty).toBe(false)
+      editor.name.value = 'later'
+      editor.form.reset()
+      flushSync()
+      expect(editor.name.value).toBe(expected)
+    } finally {
+      editor.stop()
+    }
+    // Reopening starts from the server record, not a rejected draft.
+    const reopened = open(expected)
+    try {
+      expect(reopened.name.value).toBe(expected)
+    } finally {
+      reopened.stop()
+    }
+  },
+)

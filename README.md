@@ -1,10 +1,10 @@
-# BingoX 1.9.0-dev.2
+# BingoX 1.9.0-rc.1
 
 [BingoX](https://bingox.tech/) · [Documentation](https://bingox.tech/docs/) · [Playground](https://play.bingox.tech/) · [BingoX UI](https://ui.bingox.tech/) · [Motion](https://motion.bingox.tech/) · [Icons](https://icons.bingox.tech/) · [Admin](https://admin.bingox.tech/)
 
 The project domains are assigned. Public launch is pending.
 
-This checkout contains the [1.9 development build](docs/guide.md#dom-timing-and-transitions). The registry commands below install the stable 1.8.0 release. Use the [local starter](docs/release.md#local-archives) for the new lifecycle and event types.
+This checkout contains the [1.9 development build](docs/guide.md#dom-timing-and-transitions). The registry commands below install the stable 1.8.1 release. Use the [local starter](docs/release.md#local-archives) for the new lifecycle and event types.
 
 **Write state with `let`. Update the DOM where the value changes.**
 
@@ -24,7 +24,7 @@ BingoX is a TypeScript UI framework. Its JSX compiler turns components into DOM 
 Use Node.js 22.18 or newer with npm. Choose a new lowercase project directory.
 
 ```sh
-npm create bingox@1.8.0 my-app
+npm create bingox@1.8.1 my-app
 cd my-app
 npm install
 npm run dev
@@ -32,7 +32,7 @@ npm run dev
 
 Open the URL printed by Vite and click the counter twice. You should see **Clicks: 2** and **Double the count is 4**. The starter includes the runtime, router, store and Vite plugin with the JSX compiler. Commit `vendor/` and `package-lock.json` with your app.
 
-For separate public and admin pages, run `npm create bingox@1.8.0 my-dashboard -- --template large` from the parent directory to create the [large starter](docs/large-projects.md).
+For separate public and admin pages, run `npm create bingox@1.8.1 my-dashboard -- --template large` from the parent directory to create the [large starter](docs/large-projects.md).
 
 To try explicit derived state in the default starter, replace `src/main.tsx` with this component.
 
@@ -58,7 +58,7 @@ Click twice to see **2 × 2 = 4**. Run `npm run build` to check types and create
 ### Add the runtime to an existing project
 
 ```sh
-npm install bingox@1.8.0
+npm install bingox@1.8.1
 ```
 
 Use [explicit signals and effects](docs/getting-started.md#install-the-runtime) in plain JavaScript or TypeScript. The [starter](https://www.npmjs.com/package/create-bingox) supplies the Vite plugin for JSX and reactive `let` declarations.
@@ -90,11 +90,11 @@ The runtime and starter include four optional modules. The [order editor](docs/i
 Save a complete copy of your app, including `vendor/` and the lockfile, and back up important drafts. Stop the dev server. For an unmodified 1.0.0, 1.1.0, 1.2.0, 1.3.0 or 1.7.0 starter, run these two read-only checks from the app directory.
 
 ```sh
-npx create-bingox@1.8.0 doctor
-npx create-bingox@1.8.0 upgrade --dry-run
+npx create-bingox@1.8.1 doctor
+npx create-bingox@1.8.1 upgrade --dry-run
 ```
 
-Review the plan and the [starter upgrade guide](docs/starter-upgrade.md) before running `npx create-bingox@1.8.0 upgrade --apply`. Repeat `doctor`, reinstall dependencies in the original npm install mode and test your app. The [upgrade checks](docs/migration.md#what-the-upgrade-test-covers) cover both 1.7.0 starter templates with linked and copied dependencies.
+Review the plan and the [starter upgrade guide](docs/starter-upgrade.md) before running `npx create-bingox@1.8.1 upgrade --apply`. Repeat `doctor`, reinstall dependencies in the original npm install mode and test your app. The [upgrade checks](docs/migration.md#what-the-upgrade-test-covers) cover both 1.7.0 starter templates with linked and copied dependencies.
 
 For 1.4.0 through 1.6.0 starters, workspaces, locally edited vendor packages or unknown prereleases, follow the [manual migration steps](docs/migration.md#manual-replacement). The [migration guide](docs/migration.md) also covers runtime-only apps and rollback.
 
@@ -126,10 +126,10 @@ Read the [component and API guide](docs/guide.md), [compiler diagnostics and com
 
 ## Run the playground
 
-Check out the release tag to run the 1.8.0 playground. The workspace uses pnpm for installation and npm for scripts.
+Check out the release tag to run the 1.8.1 playground. The workspace uses pnpm for installation and npm for scripts.
 
 ```sh
-git clone --branch v1.8.0 https://github.com/ClarkPgOne/bingox.git
+git clone --branch v1.8.1 https://github.com/ClarkPgOne/bingox.git
 cd bingox
 npx pnpm@11.25.0 install --frozen-lockfile
 npm run dev

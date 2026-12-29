@@ -246,6 +246,23 @@ async function checkBrowser(engine, live, dir, components, large) {
       await click('Invalidate route data')
       await expectText('Cache: empty')
     }
+    if (components.includes('DraftDiscard')) {
+      const field = page.getByLabel('Raw draft', { exact: true })
+      const reopen = async () => {
+        await click('Toggle raw draft')
+        await field.waitFor({ state: 'detached' })
+        await click('Toggle raw draft')
+      }
+      await field.fill('restored')
+      await reopen()
+      assert.equal(await field.inputValue(), 'restored')
+      await click('Discard raw draft')
+      await expectText('Raw field: clean')
+      await click('Reset raw draft')
+      assert.equal(await field.inputValue(), 'base')
+      await reopen()
+      assert.equal(await field.inputValue(), 'base')
+    }
     const checkRecovery = async () => {
       if (!components.includes('Recovery')) return
       await expectText('Recovery caption: idle')

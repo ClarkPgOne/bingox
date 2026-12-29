@@ -253,6 +253,77 @@ it.each(['external', 'reactive', 'signal'])(
 )
 
 for (const storage of ['memory', 'session', 'local'] as const) {
+  it.each(
+    ['reactive', 'external'].flatMap((kind) => [false, true].map((derived) => ({ kind, derived }))),
+  )(
+    'keeps a discarded ' +
+      storage +
+      ' raw field clean when trim is an identity ($kind, computed: $derived)',
+    ({ kind, derived }) => {
+      const start = () => {
+        const source = kind === 'reactive' ? reactive({ value: 'base' }) : external('base')
+        let form!: ReturnType<typeof createForm<{ text: string; label: string }>>
+        let draft!: DraftController
+        function Editor() {
+          const reader = remember.cell(source, 'text')
+          const label = computed(() => reader.value.trim())
+          form = createForm(
+            () => ({ text: source.value, label: derived ? label.value : reader.value.trim() }),
+            (saved) => {
+              reader.value = saved.text
+            },
+          )
+          draft = useDraft(form)
+          return (
+            <form ref={form.ref}>
+              <input name="text" bind:value={reader.value} />
+            </form>
+          )
+        }
+        const stop = mount(
+          () => (
+            <Remember id={'trim-' + kind + derived} storage={storage}>
+              <Editor />
+            </Remember>
+          ),
+          document.body,
+        )
+        return { source, form, draft, stop }
+      }
+      const seed = start()
+      seed.source.value = 'edited'
+      flushSync()
+      seed.stop()
+      const saved = { text: 'base', label: 'base' }
+      const current = start()
+      try {
+        expect(current.form.snapshot()).toEqual({ text: 'edited', label: 'edited' })
+        current.draft.discard()
+        expect(current.form.snapshot()).toEqual(saved)
+        expect(current.form.edited).toEqual([])
+        expect(current.form.dirty).toBe(false)
+        current.form.reset()
+        expect(current.form.snapshot()).toEqual(saved)
+        expect(document.querySelector('input')!.value).toBe('base')
+        current.source.value = '  newer  '
+        flushSync()
+        expect(current.form.snapshot()).toEqual({ text: '  newer  ', label: 'newer' })
+        expect(current.form.dirty).toBe(true)
+        current.form.reset()
+        expect(current.form.snapshot()).toEqual(saved)
+        expect(current.form.dirty).toBe(false)
+      } finally {
+        current.stop()
+      }
+      const reopened = start()
+      try {
+        expect(reopened.form.snapshot()).toEqual(saved)
+      } finally {
+        reopened.stop()
+      }
+    },
+  )
+
   it.each(['raw', 'reader', 'mixed', 'mixed computed'])(
     'does not restore discarded ' + storage + ' text through a form reset (%s)',
     (mode) => {

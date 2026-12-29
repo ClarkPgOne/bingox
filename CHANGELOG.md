@@ -1,5 +1,15 @@
 # Changelog
 
+## BingoX 1.9.0-rc.1
+
+This local release candidate freezes feature work. It is not a registry release.
+
+- Keep discarded flat and nested drafts out of later resets and reopened editors.
+- Guard keyed model writes when the active record changes during event dispatch.
+- Dispose explicit keyed list rows before stale child selectors can read them.
+- Reconcile initial inline styles during hydration and check pre-activation edits in the UI integration.
+- Verify published 1.8.1 packages, upgrade and roll back both starters, and reject modified dependencies.
+
 ## BingoX 1.9.0-dev.2
 
 - Preserve input focus and selection when conditional JSX siblings change inside a component. Direct rendering and hydration update each conditional independently.

@@ -125,7 +125,9 @@ function listen(node: Element, event: string, handler: EventListener, capture?: 
 
 // A notification after an input edit invalidates its echo, including a
 // write from another control before the first one has flushed.
-class Field extends Reaction {
+/** @internal A native control can be bound to an optional keyed model. */
+export class Field extends Reaction {
+  declare stale?: () => boolean
   override slot = 0
   declare echo?: string | boolean
   declare execute: () => void
@@ -137,6 +139,7 @@ class Field extends Reaction {
 function bindField(node: HTMLInputElement, key: 'value' | 'checked', src: FieldSource) {
   const field = new Field()
   field.execute = () => {
+    field.stale = undefined
     const value = readField(src)
     // Empty selects and numeric inputs still need normalization.
     if (!value || value !== field.echo) setControl(node, key, value)
@@ -147,6 +150,7 @@ function bindField(node: HTMLInputElement, key: 'value' | 'checked', src: FieldS
       node,
       key === 'checked' || node.localName === 'select' ? 'change' : 'input',
       () => {
+        if (field.stale?.()) return field.invalidate()
         const value = node[key]
         const next =
           typeof value === 'string' && typeof readField(src) === 'number' ? +value : value

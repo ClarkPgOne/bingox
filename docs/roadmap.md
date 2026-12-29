@@ -21,7 +21,7 @@ The [1.9 plan](#19-plan-for-component-authors) focuses on component authors. The
 
 ### Starting point
 
-The published 1.8.0 pair is the compatibility baseline. The local development draft includes `onMounted`, transitions and richer DOM event types. The published version does not export these lifecycle helpers. The following observations describe the starting point before phase 1, using a snapshot of 95 UI components.
+The published 1.8.1 pair is the latest compatibility baseline. Both 1.8.0 and 1.8.1 remain in the matrix. The local development draft includes `onMounted`, transitions and richer DOM event types. The published version does not export these lifecycle helpers. The following observations describe the starting point before phase 1, using a snapshot of 95 UI components.
 
 | Area | Observed behavior | Next decision |
 | --- | --- | --- |
@@ -81,6 +81,8 @@ The [metadata gate](../scripts/check-ui-metadata.mjs) now runs with `npm run tes
 The [UI server fixture](server.md#hydrate-a-component-library) exercises source builds, native overlays and an optional [host relocation example](../examples/server/src/Portal.tsx). It verifies matching markup and live controls across the three browser engines. The example adds no runtime export. A separately published UI server entry remains outside this source-level check.
 
 #### Phase 6 · Freeze and validate
+
+The local 1.9.0-rc.1 candidate freezes new features. Check draft discard across reset and remount, keyed field ownership during synchronous dispatch, parent list disposal before stale reads, pre-activation UI edits, the initial style claim and the 1.8.1 upgrade path. Keep physical keyboard and manual screen reader checks separate from browser automation.
 
 - Run a small consumer suite on each change and the full pinned UI and Motion builds before release. Rebuild with matching compiler and runtime versions. Use an exact UI tarball digest for Motion.
 - Include all 918 localized UI examples and 3,750 standalone Motion examples from this snapshot. Keep consumer code and dependencies outside the default runtime.

@@ -1,6 +1,6 @@
 import { formRebases, formTickets, revokeFormSave } from './draft-context.js'
 import { preedit } from './preedit.js'
-import { hasOwner, Reaction } from './mount-context.js'
+import { ControlField, currentReaction, hasOwner, Reaction } from './mount-context.js'
 import {
   createDependency,
   effect,
@@ -292,13 +292,12 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   // while waiting to check a conversion delivered after compositionend.
   function capture(receiver = target && untrack(target)) {
     if (!receiver) return
-    const [record, key] = receiver
-    return { record: new WeakRef(record), key: property(key) }
+    return [new WeakRef(receiver[0]), property(receiver[1])] as const
   }
   let owner = composing ? capture() : undefined
   let generation: number | undefined
   let completion: Completion | undefined
-  let before: { owner: typeof owner; generation: typeof generation } | undefined
+  let before: [owner: typeof owner, generation: typeof generation] | undefined
   let displayed: typeof before
   const render = textEdits(
     node,
@@ -307,9 +306,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       if (composing || (before && event?.type !== 'beforeinput')) return
       if (event?.type === 'beforeinput') restore()
       before =
-        completion && selected && event?.isComposing
-          ? { owner: capture(), generation: currentRevision() }
-          : displayed
+        completion && selected && event?.isComposing ? [capture(), currentRevision()] : displayed
     },
     () => (before = undefined),
   )
@@ -318,7 +315,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   }
   function commit() {
     if (read(binding) !== node.value) write(binding, node.value)
-    if (displayed && opaque) displayed.generation = observer.revision
+    if (displayed && opaque) displayed[1] = observer.revision
     notify(node)
   }
   function start(mode: 'implicit' | 'explicit') {
@@ -331,8 +328,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       owner = capture()
       generation = captureRevision()
     } else {
-      owner = before.owner
-      generation = before.generation
+      ;[owner, generation] = before
       if (opaque && observer.slot) observer.run(true)
     }
     before = undefined
@@ -349,7 +345,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     const captured = owner
     const next = captured && target && untrack(target)
     if (
-      (next && (next[0] !== captured.record.deref() || property(next[1]) !== captured.key)) ||
+      (next && (next[0] !== captured[0].deref() || property(next[1]) !== captured[1])) ||
       generation !== currentRevision()
     ) {
       if (completion) completion.stale = true
@@ -428,8 +424,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     else if (!composing) {
       const edit = before ?? displayed
       if (!edit) return commit()
-      owner = edit.owner
-      generation = edit.generation
+      ;[owner, generation] = edit
       before = undefined
       finish()
     }
@@ -454,7 +449,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     }
     if (typeof value !== 'string') throw new TypeError('BingoX: bind:committed expects a string')
     if (!composing) {
-      if (receiver || revision) displayed = { owner: capture(receiver), generation: revision?.() }
+      if (receiver || revision) displayed = [capture(receiver), revision?.()]
       render(value)
     }
   }
@@ -488,16 +483,21 @@ function multiple(node: HTMLSelectElement, binding: Binding, draft?: Set<string>
     write(binding, [...next])
   }
   if (draft) untrack(() => commit(draft))
-  listen(node, 'change', () => commit())
-  function update() {
+  const field = new ControlField()
+  listen(node, 'change', () => {
+    if (field.stale?.()) return field.invalidate()
+    commit()
+  })
+  field.execute = () => {
+    field.stale = undefined
     const model = values(binding)
     for (const option of node.options) {
       const selected = model.has(option.value)
       if (option.selected !== selected) option.selected = selected
     }
   }
-  effect(update)
-  watchOptions(node, update)
+  field.start()
+  watchOptions(node, () => field.run())
 }
 
 // A browser can auto-select an option without changing the model. Keep the
@@ -1786,9 +1786,9 @@ export function createForm<
               Object.is(before[key], reset.previous) &&
               Object.is(current[key], reset.value)
             ) {
-              // An exact alias identifies its own field even when its storage
-              // key names a sibling with the same transition. Derived reads
-              // alone do not rule out the matching raw property.
+              // A matching reader can be an alias for a different field, or
+              // a projection such as trim() that happens to preserve the value.
+              // Only accept the latter when the form also reads the raw source.
               if (reset.project) {
                 const projected = reset.project(() => ({ ...read() }))
                 if (
@@ -1797,7 +1797,8 @@ export function createForm<
                       other !== key &&
                       Object.is(current[other], reset.previous) &&
                       Object.is(projected[other], reset.value),
-                  )
+                  ) &&
+                  !reset.readsRaw(() => ({ ...read() }))
                 )
                   continue
               }
@@ -1925,7 +1926,13 @@ export function useModel(
     },
     get value() {
       changes.track()
-      revision()
+      const generation = revision()
+      if (options.key) {
+        // Capture the rendered owner per control. A synchronous ancestor
+        // listener can replace a record before the field receives the edit.
+        const field = currentReaction()
+        if (field instanceof ControlField) field.stale ??= () => revision() !== generation
+      }
       const value = controlled ? props[name] : local
       return controlled && value === undefined ? initial : value
     },

@@ -22,7 +22,7 @@ import {
   type AutomaticSource,
 } from './automatic.js'
 import { hotEntry } from './hot.js'
-import { keyedSources, lowerKeyedMaps } from './keyed.js'
+import { lowerKeyedMaps } from './keyed.js'
 import { withDiagnostic, compilerError, type CompilerDiagnostic } from './diagnostics.js'
 export {
   describeComponents,
@@ -331,21 +331,29 @@ function jsxText(value: string) {
 // Escaped accessors, nested functions, JSX subtrees and dynamic attributes keep ordinary row scopes.
 function planLists(program: NodePath<t.Program>) {
   const planned = new WeakMap<t.JSXElement, t.Expression[]>()
+  const owners = new WeakSet<t.JSXElement>()
   program.traverse({
     JSXElement(path) {
       const tag = path.node.openingElement.name
-      const parent = path.parentPath
-      if (!t.isJSXIdentifier(tag) || !parent.isJSXElement() || isSvg(path)) return
-      const host = parent.node.openingElement.name
-      if (!t.isJSXIdentifier(host) || !/^[a-z]/.test(host.name)) return
-      const binding = path.scope.getBinding(tag.name)?.path
+      const namespace = t.isJSXMemberExpression(tag) && tag.property.name === 'For'
+      const local = namespace ? tag.object : tag
+      if (!t.isJSXIdentifier(local)) return
+      const binding = path.scope.getBinding(local.name)?.path
       if (
-        !binding?.isImportSpecifier() ||
-        !t.isIdentifier(binding.node.imported, { name: 'For' }) ||
-        !binding.parentPath.isImportDeclaration() ||
-        binding.parentPath.node.source.value !== 'bingox'
+        !binding?.parentPath?.isImportDeclaration() ||
+        binding.parentPath.node.source.value !== 'bingox' ||
+        (namespace
+          ? !binding.isImportNamespaceSpecifier()
+          : !binding.isImportSpecifier() || !t.isIdentifier(binding.node.imported, { name: 'For' }))
       )
         return
+      // Both explicit For and lowered maps can own nested selectors. Register the
+      // parent before creating its rows, including outside a direct HTML host.
+      owners.add(path.node)
+      const parent = path.parentPath
+      if (namespace || !parent.isJSXElement() || isSvg(path)) return
+      const host = parent.node.openingElement.name
+      if (!t.isJSXIdentifier(host) || !/^[a-z]/.test(host.name)) return
       const slots = path
         .get('children')
         .filter((child) => !child.isJSXText() || jsxText(child.node.value))
@@ -398,6 +406,8 @@ function planLists(program: NodePath<t.Program>) {
       for (const call of reads)
         call.replaceWith(t.cloneNode((call.node as t.CallExpression).callee))
       fn.node.body = slot.expression
+      // Projected text rows have no nested selector to order.
+      owners.delete(path.node)
       planned.set(path.node, [
         t.stringLiteral(name),
         attrs.length ? t.objectExpression(attrs) : t.nullLiteral(),
@@ -405,7 +415,7 @@ function planLists(program: NodePath<t.Program>) {
       ])
     },
   })
-  return planned
+  return { planned, owners }
 }
 
 // Clone an empty, inert control with its literal attributes. Only attach the
@@ -506,7 +516,7 @@ function plugin({
           filename,
           store === '@bingox/store' ? onWarning : undefined,
         )
-        const lists = planLists(program)
+        const { planned: lists, owners: listOwners } = planLists(program)
         keyedImport?.remove()
         const projected = dynamicScope
           ? undefined
@@ -665,15 +675,12 @@ function plugin({
                   source.constant &&
                   source.scope.path.isFunction() &&
                   !!path.find((p) => p.key === 'body' && p.parentPath === source.scope.path))
+              const selector =
+                branches && key === 'each' && t.isJSXElement(node) && listOwners.has(node)
               const field =
-                fixed && key !== '__proto__'
+                fixed && !selector && key !== '__proto__'
                   ? t.objectProperty(t.stringLiteral(key), expr)
-                  : getter(
-                      key,
-                      branches && keyedSources.has(attr)
-                        ? t.callExpression(helper('selectSource'), [expr])
-                        : expr,
-                    )
+                  : getter(key, selector ? t.callExpression(helper('selectSource'), [expr]) : expr)
               if (key === 'key' && t.isObjectMethod(field)) identity = field
               props.push(field)
               continue

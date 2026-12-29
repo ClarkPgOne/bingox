@@ -375,7 +375,10 @@ function prepare(node: Element, props: Props | null) {
     if (checked && node instanceof HTMLInputElement && node.checked !== node.defaultChecked)
       adopt(checked, node.checked)
   }
-  for (const attr of node.getAttributeNames()) if (!keys.has(attr)) node.removeAttribute(attr)
+  // The initial style diff has no previous declarations. Start from a clean
+  // claim so omitted server styles do not survive the first client render.
+  for (const attr of node.getAttributeNames())
+    if (attr === 'style' || !keys.has(attr)) node.removeAttribute(attr)
 }
 
 export function element(

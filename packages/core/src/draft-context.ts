@@ -19,7 +19,13 @@ type ReadOriginal = <T>(read: () => T) => T
 // with the exact old and restored values can identify its form property.
 export type AdapterResets = Map<
   string,
-  { previous: unknown; value: unknown; project?: ReadOriginal } | undefined
+  | {
+      previous: unknown
+      value: unknown
+      project?: ReadOriginal
+      readsRaw: (read: () => unknown) => boolean
+    }
+  | undefined
 >
 export const formRebases = new WeakMap<
   object,
