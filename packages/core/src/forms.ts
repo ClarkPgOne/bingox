@@ -1769,9 +1769,9 @@ export function createForm<
               Object.is(before[key], reset.previous) &&
               Object.is(current[key], reset.value)
             ) {
-              // An exact alias identifies its own field even when its storage
-              // key names a sibling with the same transition. Derived reads
-              // alone do not rule out the matching raw property.
+              // A matching reader can be an alias for a different field, or
+              // a projection such as trim() that happens to preserve the value.
+              // Only accept the latter when the form also reads the raw source.
               if (reset.project) {
                 const projected = reset.project(() => ({ ...read() }))
                 if (
@@ -1780,7 +1780,8 @@ export function createForm<
                       other !== key &&
                       Object.is(current[other], reset.previous) &&
                       Object.is(projected[other], reset.value),
-                  )
+                  ) &&
+                  !reset.readsRaw(() => ({ ...read() }))
                 )
                   continue
               }

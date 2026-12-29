@@ -1,8 +1,8 @@
 # Interactive state
 
-Use the [1.8.0 starter](getting-started.md#create-an-app) for actions, smart bindings, [form state](forms.md#track-form-state), [draft controls](#save-or-discard-a-draft) and incremental calculations. For an existing app, [preview the upgrade](starter-upgrade.md) before replacing its four local packages.
+Use the [1.8.1 starter](getting-started.md#create-an-app) for actions, smart bindings, [form state](forms.md#track-form-state), [draft controls](#save-or-discard-a-draft) and incremental calculations. For an existing app, [preview the upgrade](starter-upgrade.md) before replacing its four local packages.
 
-From the [v1.8.0 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.8.0), run `npm run dev` and select **Quote** to edit a print order. Change the poster price to 14.50 and the quantity to 3. The total becomes $58.50. Switch examples and return to restore the draft. **Save in tab** writes a separate snapshot to session storage after a simulated delay.
+From the [v1.8.1 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.8.1), run `npm run dev` and select **Quote** to edit a print order. Change the poster price to 14.50 and the quantity to 3. The total becomes $58.50. Switch examples and return to restore the draft. **Save in tab** writes a separate snapshot to session storage after a simulated delay.
 
 ## Edit an order
 
@@ -160,7 +160,7 @@ Supply the POST endpoint and validate each request on the server. Enter 3 and re
 - For aliases or transformed values, read through the adapter returned by `remember.cell()`. This also works through computed values. If its storage key names another form property, a simultaneous edit to that sibling stays dirty even when the two values change identically. A raw accessor can be matched only when its field name and both scalar values agree with the stored transition. Unrelated computed defaults retain their cached values.
 - When reset replaces the entire `Remember` boundary with the same storage key, the new editor skips the discarded draft even before removal completes. If it acknowledges a save and the user makes another edit during removal, reopening uses the newer edit. Discard does not erase all stored keys for an account. Persistent writes and removals can fail if storage is unavailable. When a removal throws, a bounded, tab-local fallback hides the stale entry while retained. Reloading, losing that fallback or restoring access to previously unavailable storage can reveal the older persisted data. Do not use discard as a secure deletion mechanism.
 
-**Reset after discard.** If the form reads a raw cell for one field and derives another field from the same cell, inferred defaults can restore a discarded edit on `form.reset()`. This can happen when a transformation such as `trim()` leaves the text unchanged. Read both fields through the signal returned by `remember.cell()`, or pass explicit accepted values as the third argument to `createForm`.
+**Reset after discard.** Suppose `const reader = remember.cell(source, 'text')` wraps a reactive object and the form reads `{ text: source.value, label: reader.value.trim() }`. In 1.8.1, `draft.discard()` updates the inferred defaults even when trimming leaves the text unchanged. A later `form.reset()` keeps the accepted text. On 1.8.0, read both values through `reader` or pass explicit defaults as the third argument to `createForm`.
 
 If a field setter needs to replace its own editor, schedule the remount after `discard()` returns. Replacing the editor synchronously inside the setter can restore the draft before cleanup finishes.
 

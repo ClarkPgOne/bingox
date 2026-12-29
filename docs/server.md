@@ -166,7 +166,7 @@ The example sends the product and estimate as two sections. Its [HTTP adapter](.
 
 ## Recover independent stream boundaries
 
-Use BingoX 1.8.0 on both the server and the client. Ordinary ordered sections produce the same HTML as in 1.7. Add a named boundary only for a region that can activate independently. Render it directly inside a flow container such as `<main id="orders">`. Keep the document shell in the application adapter.
+Use BingoX 1.8.1 on both the server and the client. Ordinary ordered sections produce the same HTML as in 1.7. Add a named boundary only for a region that can activate independently. Render it directly inside a flow container such as `<main id="orders">`. Keep the document shell in the application adapter.
 
 ```tsx
 // Server entry compiled for SSR.

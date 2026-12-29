@@ -55,9 +55,7 @@ for (const table of tables.slice(first)) {
 const dir = mkdtempSync(join(tmpdir(), 'bingox-api-'))
 const modules = join(dir, 'node_modules')
 const file = join(dir, 'inventory.mts')
-const fixtures = consumers.map(({ declarations }) => declarations)
-// Candidate-only contracts must not leak into historical declaration checks.
-if (!baseline) fixtures.push('stream-boundaries.ts', 'router-recovery.ts')
+const fixtures = consumers.flatMap(({ declarations }) => declarations)
 const link = (source, name) => symlinkSync(resolve(source), join(modules, name), 'dir')
 try {
   // Resolve only the packed packages, plus their locked build dependencies.

@@ -74,6 +74,15 @@ const snapshots = new Map([
       'vite-plugin': 'b3f579b72ca918863bc00284b1153c6a8c169b4940aadd3bf1beabc68b7434fa',
     },
   ],
+  [
+    '1.8.0',
+    {
+      core: '139e064e295349484294a99de69b637ae90772a719bf18a7a58045049160f83e',
+      router: 'fcf077303635897441254867f64454868c8be37fe32c3b1146f12f50c30adaf2',
+      store: 'cf9c389cd63de736937a20ff209b351adc54a5c2eb44f066d382b98823e32625',
+      'vite-plugin': '52c074edb00679b61197aee108017a8ac8c7baffa923488033189200549e9912',
+    },
+  ],
 ])
 const ids = ['core', 'router', 'store', 'vite-plugin']
 const packageName = (id) => (id === 'core' ? 'bingox' : '@bingox/' + id)

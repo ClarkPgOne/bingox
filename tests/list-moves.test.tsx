@@ -41,6 +41,47 @@ it('uses the longest surviving subsequence after removals, then swaps only displ
   }
 })
 
+it('uses a single read of each For item for its key, row and index across reorders', async () => {
+  const ids = signal([1, 2, 3])
+  const host = document.createElement('main')
+  const stop = mount(
+    () => (
+      <ul>
+        <For each={ids.value} by={(id) => id}>
+          {(item, index) => <li data-index={index()}>{item()}</li>}
+        </For>
+      </ul>
+    ),
+    host,
+  )
+  const rows = () => [...host.querySelectorAll('li')]
+  const original = rows()
+  try {
+    for (const order of [
+      [3, 2, 1],
+      [3, 2, 1],
+      [1, 2, 3],
+    ]) {
+      const reads = [0, 0, 0]
+      const incoming = order.slice()
+      order.forEach((id, i) => {
+        Object.defineProperty(incoming, i, { get: () => (++reads[i] === 1 ? id : 99) })
+      })
+      ids.value = incoming
+      await nextTick()
+      expect(reads).toEqual([1, 1, 1])
+      const current = rows()
+      expect(current.map((row) => row.textContent)).toEqual(order.map(String))
+      current.forEach((row, i) => {
+        expect(row).toBe(original[order[i] - 1])
+        expect(row.dataset.index).toBe(String(i))
+      })
+    }
+  } finally {
+    stop()
+  }
+})
+
 it('refills a list of fragments at its original boundary after an empty pass', async () => {
   const host = document.createElement('main')
   const keys = signal<number[]>([])

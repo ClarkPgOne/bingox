@@ -176,7 +176,8 @@ export function listBlock<T>(
     }
     onCleanup(clear)
     effect(() => {
-      const items = props.each
+      // Capture accessor-backed entries once, before validation or DOM moves.
+      const items = props.each.slice()
       const getKey = props.by
       const keys = items.map((item) => getKey(item))
       if (stopped) return
@@ -208,7 +209,7 @@ export function listBlock<T>(
             if (!packed) {
               // A missing or moved key falls back to the map, including NaN.
               row = order?.[i]
-              if (!row || row.key !== key) row = rows.get(key)
+              row = row && row.key === key ? row : rows.get(key)
             } else if (!fresh) {
               // Validate while looking up the row. An invalid dense key cannot
               // match a row in the old array, so it starts a new map entry.

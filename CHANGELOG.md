@@ -1,5 +1,14 @@
 # Changelog
 
+## [BingoX 1.8.1](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.1)
+
+Install `bingox@1.8.1` or create a project with `npm create bingox@1.8.1 my-app`. This patch keeps the public API unchanged.
+
+- After you [discard a restored draft](docs/interactive-state.md#save-or-discard-a-draft), `form.reset()` keeps the accepted text. This also works when the form reads `source.value` directly and uses `reader.value.trim()` for a label that happens to match it.
+- When a [keyed list](docs/guide.md) reorders, `For` reads each array entry once per update. The key and the displayed row now use the same value even when an index getter returns a different value on its next read.
+
+For an unmodified 1.8.0 starter, run `npx create-bingox@1.8.1 doctor` and `npx create-bingox@1.8.1 upgrade --dry-run`. Review the [upgrade and rollback guide](docs/migration.md) before applying the changes.
+
 ## [BingoX 1.8.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.0)
 
 Create an app with `npm create bingox@1.8.0 my-app` or install the standalone runtime with `npm install bingox@1.8.0`. Keep the runtime and JSX compiler on the same version.

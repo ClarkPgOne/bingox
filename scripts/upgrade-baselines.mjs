@@ -55,6 +55,19 @@ export const baselines = {
     declarations: 'navigation.tsx',
     runtime: 'consumer-1.7.mjs',
     component: 'RouteCache',
+    large: true,
+  },
+  '1.8.0': {
+    integrity: {
+      bingox:
+        'rub6kqNh+U5jpExp9CbQLIdgaodvpv1T8p9xBkbii/POJB1HuPDtx4n2ddYTu+bdmCgo/jjPoEpR4SRDfUl5KA==',
+      'create-bingox':
+        'I3Jxi5E1QEjek0ZFgdLZ1EYqjBk1hnM+J0rHs92LHOZUU37ZePAkYAma70HOOy+0fa+5zDiq8T7S08d4kqv+dA==',
+    },
+    declarations: ['stream-boundaries.ts', 'router-recovery.ts'],
+    runtime: 'consumer-1.8.mjs',
+    component: 'Recovery',
+    large: true,
   },
 }
 

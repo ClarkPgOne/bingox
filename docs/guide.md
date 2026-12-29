@@ -82,6 +82,8 @@ The `by` function on `For` must return a stable key unique within the list. The 
 
 See [Component communication](communication.md) for custom two-way bindings, events, context, instance refs and named slots in BingoX 1.1 and later.
 
+In 1.8.1, `For` reads each array entry once per update. If an index getter returns a different value on a second read, the key and the row still agree. In 1.8.0, pass a snapshot such as `items.slice()` when using such getters.
+
 ## 3. Reactivity in plain TypeScript
 
 ```ts

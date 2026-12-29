@@ -6,16 +6,16 @@ Use the **target** version of `create-bingox` for both checks and upgrades. The 
 
 Save a complete application revision first. Include the lockfile, the four vendor directories and any local configuration. Stop the dev server and any process that writes to those paths.
 
-Use Node.js 22.18 or newer. To upgrade from 1.7.0, run the 1.8.0 CLI in a copy of the application directory. The 1.7.0 CLI targets only 1.7.0.
+Use Node.js 22.18 or newer. To upgrade from 1.8.0, run the 1.8.1 CLI in a copy of the application directory. The 1.8.0 CLI targets only 1.8.0.
 
 ```sh
-npx create-bingox@1.8.0 doctor
-npx create-bingox@1.8.0 upgrade --dry-run
+npx create-bingox@1.8.1 doctor
+npx create-bingox@1.8.1 upgrade --dry-run
 ```
 
 Both commands leave the project unchanged. `upgrade` defaults to a preview. Omitting the project path selects the working directory. To create a new application named `doctor` or `upgrade`, spell the path as `./doctor` or `./upgrade`.
 
-For an offline upgrade, extract `create-bingox-1.8.0.tgz` from the [release assets](release.md#github-release-assets) or [local build](release.md#npm-packages) into an empty directory outside the app. Replace `npx create-bingox@1.8.0` in each command with `node /path/to/bingox-cli/package/index.mjs`, using the directory where you unpacked the archive.
+For an offline upgrade, extract `create-bingox-1.8.1.tgz` from the [release assets](release.md#github-release-assets) or [local build](release.md#npm-packages) into an empty directory outside the app. Replace `npx create-bingox@1.8.1` in each command with `node /path/to/bingox-cli/package/index.mjs`, using the directory where you unpacked the archive.
 
 For automation, pass `--json` to the prebuilt CLI. Read `versions` for the original package versions, `target` for the destination, `mode` for npm's install layout, `changes` for the planned paths and `issues` for blockers. A clean inspection exits with code 0 even when an upgrade is available. A failed check exits with code 1. Only a completed change reports `applied: true`.
 
@@ -24,11 +24,11 @@ For automation, pass `--json` to the prebuilt CLI. Read `versions` for the origi
 If the preview shows only the expected changes and no blockers, run these commands in the application directory.
 
 ```sh
-npx create-bingox@1.8.0 upgrade --apply
-npx create-bingox@1.8.0 doctor
+npx create-bingox@1.8.1 upgrade --apply
+npx create-bingox@1.8.1 doctor
 ```
 
-Expect `doctor` to report 1.8.0 and an empty change list. Repeating the upgrade on a matching project leaves it unchanged.
+Expect `doctor` to report 1.8.1 and an empty change list. Repeating the upgrade on a matching project leaves it unchanged.
 
 In the application directory, verify a clean install using the original mode. Choose **one** install command.
 
@@ -42,10 +42,10 @@ Run `npm ls bingox --all` to check the resolved dependency tree. Run `npm run bu
 
 ## Understand the safety checks
 
-- The CLI verifies `core`, `router`, `store` and `vite-plugin` under `vendor/` against the target snapshot or the known public starters for 1.0.0, 1.1.0, 1.2.0, 1.3.0 and 1.7.0. The unpublished 1.3.1 snapshot has its own checksums. Use manual migration for 1.4.0 through 1.6.0. It checks file paths and bytes, including extra files. It refuses mixed versions, local edits, unsupported snapshots and unexpected links.
+- The CLI verifies `core`, `router`, `store` and `vite-plugin` under `vendor/` against the target snapshot or the known public starters for 1.0.0, 1.1.0, 1.2.0, 1.3.0, 1.7.0 and 1.8.0. The unpublished 1.3.1 snapshot has its own checksums. Use manual migration for 1.4.0 through 1.6.0. It checks file paths and bytes, including extra files. It refuses mixed versions, local edits, unsupported snapshots and unexpected links.
 - A standalone npm project must retain all four `file:vendor/…` paths. If present, the npm lockfiles must use version 3. The CLI checks the vendor records, exact peer pins, installed copies or links and duplicate BingoX runtimes. Restore a matching lockfile and install mode before retrying. Use the [manual migration procedure](migration.md#upgrade-a-starter-project) for customized or unsupported layouts, using a fresh starter from your intended target version.
 - An npm workspace root or member needs a manual migration. Overlapping workspace patterns require a manual review when membership is ambiguous. A member can share a parent lockfile and installed modules even if both are absent in the member directory.
-- The CLI checks peer, regular and optional dependencies in local packages, installed packages and lockfiles. A private router copy can satisfy an ordinary dependency only when the corresponding tree contains a compatible version. It cannot satisfy a peer of its own parent. A linked local widget must point to the declared directory. A widget pinned to `bingox@1.7.0` blocks the upgrade. A range such as `^1.2.0` accepts both 1.7.0 and 1.8.0. A widget tested with just these versions can declare `1.7.0 || 1.8.0`. The CLI leaves third-party declarations intact.
+- The CLI checks peer, regular and optional dependencies in local packages, installed packages and lockfiles. A private router copy can satisfy an ordinary dependency only when the corresponding tree contains a compatible version. It cannot satisfy a peer of its own parent. A linked local widget must point to the declared directory. A widget pinned to `bingox@1.7.0` blocks the upgrade. A range such as `^1.2.0` accepts both 1.7.0 and 1.8.1. A widget tested with just these versions can declare `1.7.0 || 1.8.1`. The CLI leaves third-party declarations intact.
 - The CLI reads the declared names of direct local directory dependencies to detect aliases of BingoX packages. An unverified link in the installed dependency tree blocks the upgrade, including a linked `node_modules` directory inside a widget. A private dependency with a missing or invalid version cannot inherit the target version. Reinstall from a trusted lockfile and inspect any remaining conflicts. A private dependency with an explicit package name must match the requested package even if its version fits. An unreadable local manifest, unsupported local archive or unresolved link needs manual review. Without an npm lockfile the CLI cannot inspect registry dependencies before installation. Install them first if you have added dependencies to a fresh starter.
 - Applying an upgrade replaces the four packages, updates their npm lock entries and refreshes installed copies when needed. Linked installs keep their links. Application code, configuration, `package.json` and unrelated lock entries stay intact. The prebuilt CLI performs this work offline without running application scripts.
 
