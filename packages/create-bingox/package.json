@@ -1,5 +1,6 @@
 {
   "name": "create-bingox",
+  "homepage": "https://bingox.tech/",
   "version": "1.9.0-dev.1",
   "private": true,
   "license": "MIT",

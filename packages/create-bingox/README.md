@@ -1,5 +1,9 @@
 # Create a BingoX app
 
+[BingoX](https://bingox.tech/) · [Documentation](https://bingox.tech/docs/) · [Playground](https://play.bingox.tech/)
+
+The project domains are assigned. Public launch is pending.
+
 `create-bingox` generates a TypeScript app with JSX, Vite and the BingoX compiler. To add signals to an existing JavaScript or TypeScript project, see the [BingoX runtime](https://www.npmjs.com/package/bingox).
 
 ## Create and run

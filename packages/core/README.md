@@ -1,5 +1,9 @@
 # BingoX
 
+[BingoX](https://bingox.tech/) · [Documentation](https://bingox.tech/docs/) · [Playground](https://play.bingox.tech/)
+
+The project domains are assigned. Public launch is pending.
+
 BingoX is a TypeScript UI framework. Its runtime tracks the values each binding reads and updates the corresponding DOM nodes. This ES module includes signals, a scheduler and DOM bindings with no external runtime dependencies.
 
 In 1.8.0, [named stream boundaries](https://github.com/ClarkPgOne/bingox/blob/v1.8.0/docs/server.md#recover-independent-stream-boundaries) let the browser hydrate a finished section while the server prepares the next one. Use matching server and client versions. The [forms guide](https://github.com/ClarkPgOne/bingox/blob/v1.8.0/docs/forms.md#validate-repeatable-order-lines) shows how to validate changing rows while remote checks are pending.
