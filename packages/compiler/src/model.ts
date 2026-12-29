@@ -1,23 +1,40 @@
 import type { NodePath } from '@babel/core'
 import * as t from '@babel/types'
 import { unwrap } from './automatic.js'
+import { restBinding } from './destructure.js'
 import { compilerError } from './diagnostics.js'
 import { isComponentFunction, outerExpression } from './component.js'
 
 // Record aliases of the entire parameter before projection can rewrite
 // "const field = props.field" into "const field = props". A projected field
 // can be a writable signal, while the original props object is read-only.
-export function collectPropSources(fn: NodePath<t.Function>, props: WeakSet<t.Node>) {
+export function collectPropSources(
+  fn: NodePath<t.Function>,
+  props: WeakSet<t.Node>,
+  reactiveProps: boolean,
+) {
   const [param] = fn.node.params
   if (!param || !isComponentFunction(fn)) return
   // Babel binds a defaulted parameter to the assignment pattern. Keep that
   // path for consumers, and follow aliases through the identifier on its left.
   props.add(param)
   const input = t.isAssignmentPattern(param) ? param.left : param
-  if (!t.isIdentifier(input)) return
-  const root = fn.scope.getBinding(input.name)
-  if (!root?.constant) return
-  const pending = [root]
+  const root = t.isIdentifier(input) ? fn.scope.getBinding(input.name) : undefined
+  const pending = root?.constant ? [root] : []
+  // A live rest view is read-only, but a named prop in the same pattern can
+  // still contain a writable signal. Track the rest identifier individually.
+  if (reactiveProps) {
+    function addRest(path: NodePath) {
+      const rest = restBinding(path)
+      if (!rest) return
+      props.add(rest)
+      pending.push(fn.scope.getBinding(rest.name)!)
+    }
+    if (t.isObjectPattern(param)) addRest(fn.get('params')[0])
+    if (root?.constant)
+      for (const ref of root.referencePaths)
+        if (ref.key === 'init' && ref.parentPath?.isVariableDeclarator()) addRest(ref.parentPath)
+  }
   while (pending.length) {
     for (const ref of pending.pop()!.referencePaths) {
       const value = outerExpression(ref)
@@ -103,10 +120,11 @@ export function checkBinding(
     if (
       direct &&
       owner === path &&
-      propSources.has(binding.path.node) &&
-      (binding.path.isIdentifier() ||
-        binding.path.isVariableDeclarator() ||
-        (binding.path.isAssignmentPattern() && t.isIdentifier(binding.path.node.left)))
+      (propSources.has(binding.identifier) ||
+        (propSources.has(binding.path.node) &&
+          (binding.path.isIdentifier() ||
+            binding.path.isVariableDeclarator() ||
+            (binding.path.isAssignmentPattern() && t.isIdentifier(binding.path.node.left)))))
     )
       throw compilerError(path, native ? 'BINGO_PROP_BINDING' : 'BINGO_COMPONENT_BINDING')
     if (direct && tracked.get(binding.identifier) === 'computed')

@@ -104,6 +104,8 @@ Confirm the runtime and starter match the version you actually used before the u
 
 ## Check prop reads
 
+**1.9 development build.** A flat component pattern with rest now keeps named fields and remaining props live. Take an explicit setup copy for an intentional snapshot. Keep `children` and refs out of [forwarded attributes](communication.md#forwarding-jsx-attributes). Recompile both rendering entries when upgrading.
+
 Since 1.1, an eligible destructured parameter or top-level `const` destructuring reads the current value. This includes aliases and literal defaults. A setup assignment keeps the original value. Use an explicit read when that difference affects pricing, validation or event handlers.
 
 ```tsx

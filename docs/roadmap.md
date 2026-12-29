@@ -44,6 +44,8 @@ The [1.9 development build](release.md#local-archives) includes these changes. S
 
 #### Phase 2 · Forward JSX attributes (P0)
 
+The development compiler now supports [known attribute keys and live component rest props](communication.md#forwarding-jsx-attributes). Run `npm run test:forwarding` to check the wrapper in three engines.
+
 - Start with statically known keys and component rest parameters. Keep ordinary JSX on its existing path. Preserve live reads for named and remaining props. Evaluate sources in order.
 - Later values win, including class, style and events. Keep class and style composition explicit. Remove obsolete attributes and handlers when ownership changes.
 - Cover `aria-*`, `data-*`, boolean properties, SVG and removed keys. Reject ambiguous `key`, `ref`, children and binding ownership, including collisions between a spread value and a binding.
@@ -210,7 +212,7 @@ The released 1.5.0 includes the opt-in route loader contract. `route` and `layou
 
 - Automatic mode now infers pure expression-bodied array calculations with simple object and array destructuring, including nested aliases. Defaults, rest elements, computed patterns, blocks and custom calls remain setup-time fallbacks.
 - Compiler failures expose JSON-safe diagnostics through `toDiagnostic`, and the Vite plugin can forward them with `onDiagnostic` before Vite formats the error.
-- Continue evaluating opt-in JSX spread lowering with explicit precedence and ownership rules.
+- Keep arbitrary dynamic attribute shapes outside the supported forwarding contract.
 - Continue improving starter workspace detection, HMR recovery warnings and DevTools ownership and performance inspection.
 
 ### v1.5 acceptance results

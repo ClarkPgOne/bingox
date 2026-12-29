@@ -72,7 +72,7 @@ export function planContexts(program: NodePath<t.Program>, reactiveProps: boolea
   const deep = new Map<t.Identifier, Token[]>()
   program.traverse({
     Function(path) {
-      collectPropSources(path, propSources)
+      collectPropSources(path, propSources, reactiveProps)
     },
     CallExpression(path) {
       const { callee, arguments: args } = path.node
@@ -117,12 +117,13 @@ export function planContexts(program: NodePath<t.Program>, reactiveProps: boolea
       if (t.isMemberExpression(first) && !first.computed) {
         const object = unwrap(first.object)
         if (!t.isIdentifier(object)) return
-        const receiverBinding = path.scope.getBinding(object.name)?.path
+        const receiverBinding = path.scope.getBinding(object.name)
         if (!receiverBinding) return
         if (
-          propSources.has(receiverBinding.node) ||
+          propSources.has(receiverBinding.path.node) ||
+          propSources.has(receiverBinding.identifier) ||
           (t.isIdentifier(first.property, { name: 'value' }) &&
-            reactiveOrigin(receiverBinding) === 'handle')
+            reactiveOrigin(receiverBinding.path) === 'handle')
         )
           providers.push({ ...receiver, call: path.node })
         return

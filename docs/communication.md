@@ -97,9 +97,58 @@ function Badge({ title: text = 'Guest' }: { title?: string }) {
 
 The default applies only to `undefined`. A later update can switch between the default and a supplied value. Mark defaulted properties optional in TypeScript. In [automatic mode](automatic.md), arithmetic using these locals can also become a live calculation.
 
-**Migration from 1.0.0.** [Compatibility mode](migration.md#check-prop-reads) keeps destructured bindings as snapshots when needed. To deliberately keep an initial value, write `const initial = props.title` during setup. Keep `props.title` for patterns with rest, nesting, computed keys or effectful default expressions. These patterns keep ordinary JavaScript destructuring behavior. Use `derived(() => ...)` for arbitrary calculations. Do not write to props. Bind a local variable, a writable signal or a writable field instead.
+**Migration from 1.0.0.** [Compatibility mode](migration.md#check-prop-reads) keeps destructured bindings as snapshots when needed. To deliberately keep an initial value, write `const initial = props.title` during setup. In the 1.9 development build, [rest parameters](#forwarding-jsx-attributes) also keep named fields live. Keep `props.title` for patterns with nesting, computed keys or effectful default expressions. These patterns keep ordinary JavaScript destructuring behavior. Use `derived(() => ...)` for arbitrary calculations. Do not write to props. Bind a local variable, a writable signal or a writable field instead.
 
 A constant alias of the whole props object, such as `const copy = props`, keeps the same read-only fields. A provider can follow `copy.title` just as it follows `props.title`. Both `bind:value={copy.title}` and `bind:value={props.title}` are compile errors. A writable signal passed as a prop can still be edited through its own `.value`.
+
+## Forwarding JSX attributes
+
+The [1.9 development compiler](release.md#local-archives) supports flat object literals, local `const` objects with known keys and the remaining props of a component. Rebuild both the server and the client with the same compiler. The published 1.8.0 compiler still requires explicit attributes.
+
+```tsx
+import type { Child } from 'bingox'
+
+type ButtonProps = {
+  variant?: 'plain' | 'accent'
+  loading?: boolean
+  disabled?: boolean
+  title?: string
+  'aria-label'?: string
+  onClick?: (event: MouseEvent) => void
+  children?: Child
+}
+
+function Button({
+  variant = 'plain', loading, disabled, children, ...attrs
+}: ButtonProps) {
+  return (
+    <button {...attrs} class={variant} disabled={!!loading || !!disabled}
+      aria-busy={!!loading}>
+      {children}
+    </button>
+  )
+}
+
+function Save() {
+  let busy = false
+  let label = 'Save'
+  const defaults = { variant: 'accent' } as const
+  return (
+    <Button {...defaults} {...{ title: label, 'aria-label': label }}
+      loading={busy} onClick={() => { busy = true; label = 'Saving' }}>
+      {label}
+    </Button>
+  )
+}
+```
+
+**Precedence.** Write defaults first and component-owned values last. The compiler processes keys from left to right. The final occurrence supplies the live value, including `undefined`. An earlier value does not reappear when a later one clears. The compiler skips overridden readers. Avoid side effects in JSX values. Class names, style objects and handlers replace earlier ones. Combine them explicitly if both should run or contribute. Native `className` and `class`, `htmlFor` and `for`, and handlers for the same DOM event share one owner. Component keys stay case-sensitive.
+
+**Reactivity.** A literal inside JSX reads its expressions like explicit attributes. A local `const` object reads its declared properties, including getters. A plain object created during setup still captures initial values. For changing fields, use inline expressions, automatic state or `reactive({ ... })` from `@bingox/store`. Removing a declared reactive field clears the attribute or handler. Adding it back reuses the existing node. New keys added outside the declared set are ignored. An event calls the current handler once, and disposal removes its listener.
+
+**Rest.** A component parameter or a top-level `const { title, ...attrs } = props` can forward the remaining own enumerable string keys. The compiler captures the keys during setup and reads through to the original props. Named fields keep [live defaults](#live-props-and-defaults). Extract `children` before forwarding and render it explicitly. With `reactiveProps: false`, destructuring keeps JavaScript snapshot behavior.
+
+**Ownership.** Keep `key`, `ref`, `children` and `bind:*` explicit. A fixed spread beside a binding must leave its target, update handler and control configuration to the binding. Use explicit fields beside a binding or a button action when the other keys are unknown. Unknown bags, calls, computed keys, nested spreads and malformed names receive [diagnostics](diagnostics.md). Only a recognized rest bag can supply keys at setup, where the generated helper checks ownership. Use camelCase event names and function handlers. Server escaping and existing SVG rendering restrictions still apply.
 
 ## Switching components
 

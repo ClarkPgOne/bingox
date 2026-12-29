@@ -103,7 +103,7 @@ const plugin = bingo({
 | `BINGO_DERIVED_BINDING`   | Bind the input to writable source state or display the derived value with `value={total}`.                                                                               |
 | `BINGO_DERIVED_WRITE`     | Change the inputs of the calculation instead of assigning to its result.                                                                                                 |
 | `BINGO_DESTRUCTURE`       | Destructure into temporary names, then assign to reactive variables individually.                                                                                        |
-| `BINGO_SPREAD`            | Replace JSX spread attributes with explicit attributes.                                                                                                                  |
+| `BINGO_SPREAD`            | Use [known keys or component rest](communication.md#forwarding-jsx-attributes). Keep binding targets, `key`, `ref` and children explicit.                                                                                                                  |
 | `BINGO_ATTRIBUTE`         | Supply a value for an empty attribute expression.                                                                                                                        |
 | `BINGO_EVENT`             | Pass a callback in braces to a camelCase event such as `onClick`.                                                                                                        |
 | `BINGO_REF`               | Pass a callback such as `ref={captureNode}`.                                                                                                                             |

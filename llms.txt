@@ -49,7 +49,7 @@ Since 1.1, simple destructured props follow updates, including aliases and liter
 
 - Use a capitalized function in JSX or TSX. Setup runs once per mount. A top-level `let` in a compiled component becomes a writable signal. Use `signal()` and explicit `.value` reads in ordinary TypeScript.
 - Keep calculations pure. Write `derived(() => calculate(...))` for a live calculation. Automatic mode also infers supported arithmetic and array operations.
-- Supply explicit JSX attributes. Give each row in a `For` list a stable unique key. Call `await nextTick()` before reading the updated DOM.
+- Supply explicit JSX attributes on 1.8.0. The 1.9 development compiler also accepts known keys and live rest props as described in docs/communication.md. Give each row in a `For` list a stable unique key. Call `await nextTick()` before reading the updated DOM.
 - Register `onCleanup(fn)` inside the owning component or effect. Call the disposer returned by `mount` to unmount the app.
 
 ```tsx

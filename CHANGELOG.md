@@ -2,6 +2,7 @@
 
 ## BingoX 1.9.0-dev.0
 
+- Forward known JSX attributes and live component rest props in client, server and hydration builds. Keep ownership of refs, children and bindings explicit.
 - Add optional mount callbacks, element transitions and keyed group transitions in `bingox/components`. Apply the same root rule to client mounting, server rendering and hydration.
 - Infer native event payloads and HTML or SVG targets in TSX. Keep existing click handlers compatible with MouseEvent.
 - Verify the published 1.8.0 runtime and starter before migration, after upgrade and after rollback. Exercise both starter templates and reject dependency conflicts before writing.

@@ -76,7 +76,7 @@ export function List() {
 }
 ```
 
-Dynamic props use getters. Read `props.title` to get the current value. In 1.0.0, destructuring captures the initial value. Since 1.1 the [compiler](communication.md#live-props-and-defaults) tracks simple destructured props, aliases and literal defaults. To keep 1.0 snapshots during an upgrade, [set `reactiveProps: false`](migration.md#check-prop-reads). Access child content through `props.children`. The compiler requires explicit props and does not support JSX prop spreading.
+Dynamic props use getters. Read `props.title` to get the current value. In 1.0.0, destructuring captures the initial value. Since 1.1 the [compiler](communication.md#live-props-and-defaults) tracks simple destructured props, aliases and literal defaults. To keep 1.0 snapshots during an upgrade, [set `reactiveProps: false`](migration.md#check-prop-reads). Access child content through `props.children`. The 1.8.0 compiler requires explicit props. The [1.9 development compiler](communication.md#forwarding-jsx-attributes) can forward known attributes and component rest props.
 
 The `by` function on `For` must return a stable key unique within the list. The row callback receives two readers, `row()` and `index()`, for the latest values. A new object with the same key replaces the row data and preserves the mounted DOM. Duplicate keys throw an error. Plain `array.map()` can render nodes too, but replacing the array rebuilds the entire expression.
 

@@ -6,6 +6,8 @@ import { transformCommunication } from './communication.js'
 import { planContexts } from './context.js'
 import { isComponentFunction, outerExpression, tagRoot, unboundRead } from './component.js'
 import { transformDestructuredProps } from './destructure.js'
+import { expandSpreads } from './spread.js'
+import { createForwarder } from './forward.js'
 import { inlineComponents } from './inline.js'
 import { checkBinding, componentModel } from './model.js'
 import { projectProps, staticAttribute } from './props.js'
@@ -430,7 +432,19 @@ function plugin({
         }
         // Direct eval can call or reassign a component without leaving a binding reference.
         const dynamicScope = program.scope.hasGlobal('eval')
-        program.traverse({ JSXElement: actionButton })
+        let expanded = false
+        program.traverse({
+          JSXElement(path) {
+            if (path.node.openingElement.attributes.some((a) => t.isJSXSpreadAttribute(a))) {
+              expandSpreads(path, isSvg(path), jsxText)
+              expanded = true
+            }
+            actionButton(path)
+          },
+        })
+        // Re-index references moved out of literals before binding analysis.
+        if (expanded) program.scope.crawl()
+        const forward = createForwarder(program)
         transformCommunication(program, server)
         const enabled = automaticMode(program, automatic)
         const keyedImport = lowerKeyedMaps(program, enabled)
@@ -556,13 +570,24 @@ function plugin({
           const name = opening?.name
           if (t.isJSXNamespacedName(name)) throw compilerError(path, 'BINGO_TAG')
           const native = t.isJSXIdentifier(name) && /^[a-z]/.test(name.name)
-          const props: (t.ObjectMethod | t.ObjectProperty)[] = []
+          let props: (t.ObjectMethod | t.ObjectProperty)[] = []
+          let parts: t.Expression[] | undefined
+          function forwarded(svg: boolean) {
+            if (props.length) parts!.push(t.objectExpression(props))
+            return forward(native, svg, native ? name.name : '', parts!)
+          }
           const attributes = path.isJSXElement() ? path.get('openingElement').get('attributes') : []
           let extendedField = false
           let smart: ReturnType<typeof smartControl>
           for (const attrPath of attributes) {
             const attr = attrPath.node
-            if (t.isJSXSpreadAttribute(attr)) throw compilerError(attrPath, 'BINGO_SPREAD')
+            if (t.isJSXSpreadAttribute(attr)) {
+              parts ??= []
+              if (props.length) parts.push(t.objectExpression(props))
+              parts.push(t.arrayExpression([attr.argument]))
+              props = []
+              continue
+            }
             const key = jsxName(attr.name)
             const expr = t.isJSXExpressionContainer(attr.value)
               ? attr.value.expression
@@ -717,6 +742,7 @@ function plugin({
               !svg &&
               name.name !== 'script' &&
               !name.name.includes('-') &&
+              !parts &&
               (!props.length || projected?.direct.has(node)) &&
               children.length === 1 &&
               t.isArrowFunctionExpression(children[0])
@@ -744,8 +770,9 @@ function plugin({
               )
                 source = member.object
             }
-            let properties: t.Expression =
-              source ?? (props.length ? t.objectExpression(props) : t.nullLiteral())
+            let properties: t.Expression = parts
+              ? forwarded(svg)
+              : (source ?? (props.length ? t.objectExpression(props) : t.nullLiteral()))
             if (smart)
               properties = t.callExpression(helper('smartInput'), [
                 t.objectExpression(props),
@@ -790,8 +817,10 @@ function plugin({
               ? t.callExpression(helper('listBlock'), [t.objectExpression(props), ...plan])
               : t.callExpression(helper('component'), [
                   componentName(name, dynamicTag),
-                  (t.isJSXElement(node) ? projected?.calls.get(node) : undefined) ??
-                    t.objectExpression(props),
+                  parts
+                    ? forwarded(false)
+                    : ((t.isJSXElement(node) ? projected?.calls.get(node) : undefined) ??
+                      t.objectExpression(props)),
                 ])
           }
           if (t.isJSXElement(node) && candidates.has(node) && t.isJSXIdentifier(name)) {

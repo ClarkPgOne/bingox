@@ -27,8 +27,8 @@ const rules = {
     'Use an HTML tag or a component name such as Panel instead of a namespaced JSX tag.',
   ],
   BINGO_SPREAD: [
-    'use explicit JSX attributes instead of spreads',
-    'Replace {...props} with individual attributes such as title={props.title}.',
+    'use explicit JSX attributes for unknown spread keys or conflicting owners',
+    'Use a flat object literal, a known const object or component rest props. Pass reserved fields and bindings explicitly, such as title={props.title}.',
   ],
   BINGO_ATTRIBUTE: [
     'missing attribute expression',

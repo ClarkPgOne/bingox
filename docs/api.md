@@ -10,6 +10,8 @@ These exports require the local 1.9 build. The 1.8.0 starter and runtime retain 
 | --- | --- | --- |
 | `bingox/components` | `onMounted`, `Transition`, `TransitionGroup` | `TransitionHook`, `TransitionProps`, `TransitionGroupProps` |
 
+The compiler supports [JSX attribute forwarding](communication.md#forwarding-jsx-attributes) without adding runtime exports.
+
 See [DOM timing and transitions](guide.md#dom-timing-and-transitions) for mounting, style updates and keyed list animation. JSX infers native event payloads for both HTML and SVG elements. The event's `currentTarget` has the element type. Existing `onClick` handlers continue to accept `MouseEvent`.
 
 ## New in 1.8
