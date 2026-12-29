@@ -58,10 +58,10 @@ function filePath(filename: string, currentDirectory: string) {
   return resolve(currentDirectory, filename)
 }
 
-function sourceFile(value: string | BingoLanguageServiceFile): Source {
-  return typeof value === 'string'
-    ? { text: value, version: '0' }
-    : { text: value.text, version: String(value.version ?? 0) }
+function sourceFile(value: string | BingoLanguageServiceFile, revision = 0): Source {
+  const file = typeof value === 'string' ? { text: value } : value
+  // TypeScript reuses a source tree when its script version matches, even across project edits.
+  return { text: file.text, version: `${revision}:${file.version ?? 0}` }
 }
 
 function diagnosticFile(diagnostic: ts.Diagnostic, currentDirectory: string) {
@@ -103,7 +103,7 @@ export function createBingoLanguageService(
   for (const [filename, value] of Object.entries(options.files ?? {}))
     files.set(filePath(filename, currentDirectory), sourceFile(value))
   const entry = filePath(entryFilename, currentDirectory)
-  files.set(entry, { text: entryText, version: '0' })
+  files.set(entry, sourceFile(entryText))
   let projectVersion = 0
   let disposed = false
   const defaults: ts.CompilerOptions = {
@@ -146,29 +146,38 @@ export function createBingoLanguageService(
   const requireLive = () => {
     if (disposed) throw new Error('BingoX language service has been disposed')
   }
-  const getBingoDiagnostics = (filename: string): readonly CompilerDiagnostic[] => {
+  const collectBingoDiagnostics = (filename: string) => {
     requireLive()
-    const path = resolveFile(filename)
-    const source = files.get(path)?.text
-    if (source === undefined) return []
+    const source = files.get(resolveFile(filename))?.text
+    const diagnostics: { diagnostic: CompilerDiagnostic; category: ts.DiagnosticCategory }[] = []
+    if (source === undefined) return diagnostics
+    const normalized = filename.replaceAll('\\', '/')
     try {
-      compile(source, { ...options.bingoOptions, filename: filename.replaceAll('\\', '/') })
-      return []
+      compile(source, {
+        ...options.bingoOptions,
+        filename: normalized,
+        onWarning(diagnostic) {
+          diagnostics.push({ diagnostic, category: ts.DiagnosticCategory.Warning })
+          options.bingoOptions?.onWarning?.(diagnostic)
+        },
+      })
     } catch (error) {
-      return [toDiagnostic(error, filename.replaceAll('\\', '/'))]
+      diagnostics.push({
+        diagnostic: toDiagnostic(error, normalized),
+        category: ts.DiagnosticCategory.Error,
+      })
     }
+    return diagnostics
   }
   return {
     languageService,
-    updateFile(filename, text, version) {
+    updateFile(filename, text, version = 0) {
       requireLive()
-      const path = resolveFile(filename)
-      const previous = files.get(path)
-      const nextVersion = String(version ?? (Number(previous?.version) || 0) + 1)
-      files.set(path, { text, version: nextVersion })
-      projectVersion++
+      files.set(resolveFile(filename), sourceFile({ text, version }, ++projectVersion))
     },
-    getBingoDiagnostics,
+    getBingoDiagnostics(filename) {
+      return collectBingoDiagnostics(filename).map(({ diagnostic }) => diagnostic)
+    },
     getComponentDescriptions(filename) {
       requireLive()
       const program = languageService.getProgram()
@@ -187,10 +196,10 @@ export function createBingoLanguageService(
         ...languageService.getSyntacticDiagnostics(path),
         ...languageService.getSemanticDiagnostics(path),
       ].map((diagnostic) => typeDiagnostic(diagnostic, currentDirectory))
-      const bingo = getBingoDiagnostics(filename).map((diagnostic) => ({
+      const bingo = collectBingoDiagnostics(filename).map(({ diagnostic, category }) => ({
         source: 'bingox' as const,
         code: diagnostic.code,
-        category: ts.DiagnosticCategory.Error,
+        category,
         message: diagnostic.message,
         hint: diagnostic.hint,
         filename: diagnostic.filename,

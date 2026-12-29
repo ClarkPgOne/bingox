@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { checkDependencies, json, run, unpackVendor, version } from './ecosystem.mjs'
+import { checkUiMetadata } from './check-ui-metadata.mjs'
+import { checkServer } from './check-ui-server.mjs'
 import { checkOrders } from './check-ui-orders.mjs'
 
 const {
@@ -61,6 +63,8 @@ try {
   const catalog = json(join(root, 'public/components.json'))
   assert.equal(catalog.version, pkg.version)
   assert.ok(catalog.components.length > 0)
+  checkUiMetadata(root, catalog)
+  await checkServer(root)
   const samples = run(root, 'run', 'test:package')
   assert.match(samples, /compiled with all [1-9]\d* localized examples/)
   const archive = join(root, 'public', 'bingox-ui-' + pkg.version + '.tgz')

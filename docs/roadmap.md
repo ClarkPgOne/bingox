@@ -70,11 +70,15 @@ The development compiler now supports [known attribute keys and live component r
 - Distinguish inferred and declared models. Exclude ordinary change handlers and incompatible pairs. Keep legacy consumers working. Target 95 usable descriptions and 32 verified value model relationships on the pinned UI snapshot.
 - Check compiler and language-service agreement.
 
+The [metadata gate](../scripts/check-ui-metadata.mjs) now runs with `npm run test:ui`. The pinned UI has 95 descriptions, 32 value models, six other models and 27 known defaults. Newer catalogs are checked against their own declarations and can include additional exports.
+
 #### Phase 5 · Test overlays and package boundaries (P1)
 
 - Keep native dialog and popover behavior where it works. Evaluate an optional Portal only for cases requiring another DOM host. Verify owner context, inherited styles, focus return, target replacement, cleanup and hydration.
 - Provide an explicit server entry, a deterministic locale and an SSR-safe icon fallback. Render Button, Input and Select in Node without a document, then hydrate and interact without duplicate listeners.
 - Keep broad library packaging standards for a later major release.
+
+The [UI server fixture](server.md#hydrate-a-component-library) exercises source builds, native overlays and an optional [host relocation example](../examples/server/src/Portal.tsx). It verifies matching markup and live controls across the three browser engines. The example adds no runtime export. A separately published UI server entry remains outside this source-level check.
 
 #### Phase 6 · Freeze and validate
 

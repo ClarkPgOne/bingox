@@ -10,9 +10,21 @@ export interface Project {
   program: ts.Program
 }
 
+function unwrap(node: t.Node): t.Node {
+  while (
+    t.isTSAsExpression(node) ||
+    t.isTSSatisfiesExpression(node) ||
+    t.isTSNonNullExpression(node)
+  )
+    node = node.expression
+  return node
+}
+
 function literal(node: t.Node): boolean {
+  node = unwrap(node)
   return (
     t.isStringLiteral(node) ||
+    (t.isTemplateLiteral(node) && node.expressions.length === 0) ||
     t.isBooleanLiteral(node) ||
     t.isNumericLiteral(node) ||
     t.isNullLiteral(node) ||
@@ -30,6 +42,7 @@ function defaults(fn: t.Function, source: string) {
   const first = fn.params[0]
   const param = t.isAssignmentPattern(first) ? first.left : first
   function record(name: string, expr: t.Node) {
+    expr = unwrap(expr)
     const text = literal(expr) ? source.slice(expr.start!, expr.end!) : undefined
     values.set(name, values.has(name) && values.get(name) !== text ? undefined : text)
   }
@@ -46,15 +59,19 @@ function defaults(fn: t.Function, source: string) {
     for (const statement of fn.body.body) {
       if (!t.isVariableDeclaration(statement)) continue
       for (const { id, init } of statement.declarations) {
-        if (t.isObjectPattern(id) && t.isIdentifier(init, { name: param.name })) pattern(id)
+        if (!init) continue
+        const value = unwrap(init)
+        if (t.isObjectPattern(id) && t.isIdentifier(value, { name: param.name })) pattern(id)
+        if (!t.isIdentifier(id) || !t.isLogicalExpression(value, { operator: '??' })) continue
+        const left = unwrap(value.left)
         if (
-          t.isIdentifier(id) &&
-          t.isLogicalExpression(init, { operator: '??' }) &&
-          t.isMemberExpression(init.left, { computed: false }) &&
-          t.isIdentifier(init.left.object, { name: param.name }) &&
-          t.isIdentifier(init.left.property)
+          !(t.isMemberExpression(left) || t.isOptionalMemberExpression(left)) ||
+          !t.isIdentifier(unwrap(left.object), { name: param.name })
         )
-          record(init.left.property.name, init.right)
+          continue
+        if (!left.computed && t.isIdentifier(left.property)) record(left.property.name, value.right)
+        if (left.computed && t.isStringLiteral(left.property))
+          record(left.property.value, value.right)
       }
     }
   }
@@ -101,12 +118,46 @@ export function projectContracts({ ts, program }: Project, filename: string, sou
     }
   }
 
+  // A nested any can make unrelated payloads mutually assignable. Walk
+  // data properties, including recursive records, without exploring the
+  // methods and implementation details of built-in types.
+  function containsAny(type: ts.Type, seen = new Set<ts.Type>(), depth = 0): boolean {
+    if (seen.has(type)) return false
+    if (depth > 24 || type.flags & ts.TypeFlags.Any) return true
+    seen.add(type)
+    const visit = (child: ts.Type) => containsAny(child, seen, depth + 1)
+    if (type.isUnionOrIntersection()) return type.types.some(visit)
+    if (!(type.flags & ts.TypeFlags.Object)) return false
+    if (
+      (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference &&
+      checker.getTypeArguments(type as ts.TypeReference).some(visit)
+    )
+      return true
+    if (checker.getIndexInfosOfType(type).some((index) => visit(index.type))) return true
+    if (
+      type.symbol?.declarations?.some((decl) =>
+        program.isSourceFileDefaultLibrary(decl.getSourceFile()),
+      )
+    )
+      return false
+    for (const signature of [...type.getCallSignatures(), ...type.getConstructSignatures()]) {
+      if (
+        (signature.thisParameter && visit(read(signature.thisParameter))) ||
+        signature.getParameters().some((arg) => visit(read(arg))) ||
+        visit(signature.getReturnType())
+      )
+        return true
+    }
+    return type.getProperties().some((member) => visit(read(member)))
+  }
+
   // Test both directions in a single branch. A listener that accepts a
   // wider type could send an invalid value back to the bound parent.
   function compatible(prop: ts.Symbol, signature: ts.Signature) {
     const args = signature.getParameters()
     if (
       args.length !== 1 ||
+      (signature.thisParameter && !(read(signature.thisParameter).flags & ts.TypeFlags.Void)) ||
       signature.typeParameters?.length ||
       !(signature.getReturnType().flags & ts.TypeFlags.Void)
     )
@@ -126,6 +177,8 @@ export function projectContracts({ ts, program }: Project, filename: string, sou
       !(value.flags & unsafe) &&
       !(payload.flags & unsafe) &&
       checker.isTypeAssignableTo(payload, value) &&
+      !containsAny(payload) &&
+      !containsAny(value) &&
       parts(value).every(
         (part) =>
           (optional(prop) && !!(part.flags & ts.TypeFlags.Undefined)) ||
@@ -180,10 +233,31 @@ export function projectContracts({ ts, program }: Project, filename: string, sou
     const symbol = exports.get(description.exportName)
     if (!symbol) return
     const signatures = read(symbol).getCallSignatures()
-    if (signatures.length !== 1) return
-    const [param] = signatures[0].getParameters()
-    const contract = param && read(param)
-    const alternatives = contract ? parts(contract) : []
+    if (!signatures.length) return
+    const alternatives: ts.Type[] = []
+    let contract: ts.Type | undefined
+    for (const signature of signatures) {
+      const params = signature.getParameters()
+      if (
+        signatures.length > 1 &&
+        (params.length !== 1 || signature.typeParameters?.length || signature.thisParameter)
+      )
+        return
+      const [param] = params
+      if (!param) break
+      const decl = param.valueDeclaration
+      if (decl && ts.isParameter(decl) && decl.dotDotDotToken) return
+      const value = read(param)
+      const optionalParam = decl && ts.isParameter(decl) && (decl.questionToken || decl.initializer)
+      if (signatures.length === 1 && !optionalParam) contract = value
+      // The omitted argument is not a props object. Keep field requirements
+      // for callers that supply an object, including each callable overload.
+      const variants = parts(value).filter(
+        (part) => !(optionalParam && part.flags & ts.TypeFlags.Undefined),
+      )
+      if (!variants.length) return
+      alternatives.push(...variants)
+    }
     const resolved = alternatives.every(finite)
     if (description.communication)
       callbacks(description.communication, resolved ? alternatives : [])
@@ -200,7 +274,7 @@ export function projectContracts({ ts, program }: Project, filename: string, sou
       }
     }
     const branches = alternatives.map((type) => type.getProperties().map(describe))
-    if (!contract?.isUnion()) {
+    if (branches.length <= 1) {
       description.props = branches[0] ?? []
       return
     }
@@ -216,7 +290,7 @@ export function projectContracts({ ts, program }: Project, filename: string, sou
       }
     }
     description.props = [...groups].map(([name, group]) => {
-      const common = contract.getProperty(name)
+      const common = contract?.getProperty(name)
       if (common) {
         const result = describe(common)
         const value = read(common)
@@ -235,7 +309,9 @@ export function projectContracts({ ts, program }: Project, filename: string, sou
       const variants = [...new Set(group.map((prop) => prop.type))]
       const type =
         variants.length === 1 ? variants[0] : variants.map((text) => '(' + text + ')').join(' | ')
-      return { ...group[0], type, required: false }
+      const required = group.length === branches.length && group.every((prop) => prop.required)
+      const representative = group.find((prop) => prop.defaultValue !== undefined) ?? group[0]
+      return { ...representative, type, required }
     })
   }
 }

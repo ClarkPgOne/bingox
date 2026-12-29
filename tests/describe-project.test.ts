@@ -194,3 +194,101 @@ it('describes only unambiguous literal defaults without executing setup or neste
     service.dispose()
   }
 })
+
+it('describes optional props and static fallbacks through TypeScript wrappers', () => {
+  const service = createBingoLanguageService(
+    'Optional.tsx',
+    `
+    declare const key: 'hidden'
+    type Props = { value: number; onUpdateValue(n: number): void; size?: number; label?: string; hidden?: boolean; icon?: string }
+    export function Field(p?: Props) {
+      const size = p?.['size'] ?? (4 as const)
+      const label = (p?.label ?? \`Label\`) satisfies string
+      const hidden = p![key] ?? true
+      const icon = p!['icon'] ?? \`icon-\${size}\`
+      return <div />
+    }
+    export function Default(p: { mode?: string } = {}) {
+      const mode = p['mode'] ?? ('text' satisfies string)
+      return <div />
+    }
+  `,
+  )
+  try {
+    const [field, initial] = service.getComponentDescriptions('Optional.tsx')
+    expect(field.communication?.models).toEqual(['value'])
+    expect(field.props).toContainEqual({ name: 'value', type: 'number', required: true })
+    expect(field.props?.filter((p) => p.defaultValue !== undefined)).toEqual([
+      expect.objectContaining({ name: 'size', defaultValue: '4' }),
+      expect.objectContaining({ name: 'label', defaultValue: '`Label`' }),
+    ])
+    expect(initial.props?.[0]).toMatchObject({ name: 'mode', defaultValue: "'text'" })
+  } finally {
+    service.dispose()
+  }
+})
+
+it('preserves callable overloads as ordered alternatives with branch-specific models', () => {
+  const service = createBingoLanguageService(
+    'Overloads.tsx',
+    `
+    export function Select(p: { kind: 'one'; value: string; onUpdateValue(v: string): void }): any
+    export function Select(p: { kind: 'many'; value: string[]; onUpdateValue(v: string[]): void; limit: number }): any
+    export function Select(p: { kind: 'auto'; defaultValue?: string }): any
+    export function Select(p: any) { return <div /> }
+
+    export function Unsafe(p: { id: string }): any
+    export function Unsafe(p: Record<string, any>): any
+    export function Unsafe(p: any) { return <div /> }
+
+    export function Partial(p: { id: string }): any
+    export function Partial(p?: undefined): any
+    export function Partial(p?: any) { return <div /> }
+  `,
+  )
+  try {
+    const [select, unsafe, partial] = service.getComponentDescriptions('Overloads.tsx')
+    expect(select.branches).toHaveLength(3)
+    expect(select.props?.filter((p) => p.required).map((p) => p.name)).toEqual(['kind'])
+    expect(select.branches?.[1]).toContainEqual({ name: 'limit', type: 'number', required: true })
+    expect(select.communication?.modelDetails).toEqual([
+      { name: 'value', origin: 'inferred', branches: [0, 1] },
+    ])
+    expect(select.communication?.eventSignatures).toEqual([
+      { listener: 'onUpdateValue', branch: 0, parameters: [{ name: 'v', type: 'string' }] },
+      { listener: 'onUpdateValue', branch: 1, parameters: [{ name: 'v', type: 'string[]' }] },
+    ])
+    expect(unsafe.props).toBeNull()
+    expect(unsafe).not.toHaveProperty('branches')
+    expect(partial.props).toBeNull()
+  } finally {
+    service.dispose()
+  }
+})
+
+it('rejects unsafe nested model payloads and bound receivers while preserving callback signatures', () => {
+  const service = createBingoLanguageService(
+    'Nested.tsx',
+    `
+    type Row = { text: string; children?: Row[]; updated?: Date }
+    export function Field(p: {
+      value: any[]; onUpdateValue(n: string[]): void
+      options: Record<string, string>; onUpdateOptions(n: Record<string, any>): void
+      entry: { info: { id: any } }; onUpdateEntry(n: { info: { id: number } }): void
+      mode: string; onUpdateMode(this: { id: string }, n: string): void
+      item: { read(): any }; onUpdateItem(n: { read(): string }): void
+      meta: { format: (v: number) => string }; onUpdateMeta(n: { format: (v: any) => string }): void
+      label: { read(): string }; onUpdateLabel(n: { read(): string }): void
+      rows: Row[]; onUpdateRows(this: void, n: Row[]): void
+      tuple: [string, number]; onUpdateTuple(n: [string, number]): void
+    }) { return <div /> }
+  `,
+  )
+  try {
+    const [field] = service.getComponentDescriptions('Nested.tsx')
+    expect(field.communication?.models).toEqual(['label', 'rows', 'tuple'])
+    expect(field.communication?.eventSignatures).toHaveLength(9)
+  } finally {
+    service.dispose()
+  }
+})

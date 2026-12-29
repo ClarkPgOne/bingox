@@ -26,7 +26,7 @@
     "test:debug": "npm run build:lib && node scripts/debug-smoke.mjs",
     "test:router": "npm run build:lib && node scripts/router-smoke.mjs",
     "test:hot": "npm run build:lib && node scripts/hot-smoke.mjs && node scripts/runtime-smoke.mjs",
-    "test:ui": "npm run pack:npm && node scripts/test-ui.mjs",
+    "test:ui": "npm run build:lib && npm run pack:npm && node scripts/test-ui.mjs",
     "test:ecosystem": "npm run test:ui && node scripts/test-admin.mjs && node scripts/test-admin.mjs --installed",
     "test:admin": "npm run pack:npm && node scripts/test-admin.mjs",
     "test:grid": "npm run build && node scripts/grid-smoke.mjs",
