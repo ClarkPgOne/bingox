@@ -76,10 +76,13 @@ async function check(browser, temp, linked) {
   )
   if (linked) cpSync(join(vendor, 'core'), join(root, 'other'), { recursive: true })
   const plugin = await import(pathToFileURL(join(vendor, 'vite-plugin/index.js')))
+  const icons = join(ui, 'lib/vite.js')
+  mkdirSync(join(ui, 'lib'))
+  writeFileSync(icons, 'export default { name: "bingox-ui:icons" }')
   const service = await createServer({
     root,
     configFile: false,
-    plugins: [plugin.default()],
+    plugins: [plugin.default(), linked && (await import(pathToFileURL(icons))).default],
     server: { host: '127.0.0.1', port: 0 },
   })
   try {
@@ -107,6 +110,47 @@ async function check(browser, temp, linked) {
       assert.match(single, /needs a root or component/)
       assert.doesNotMatch(single, /BINGO_DUPLICATE_RUNTIME/)
       assert.match(duplicate, /BINGO_DUPLICATE_RUNTIME/)
+      writeFileSync(icons, 'export default { name: "bingox-ui:icons", api: 2 }')
+      await page.locator('vite-error-overlay').waitFor({ state: 'attached', timeout: 10000 })
+      const response = await page.reload()
+      assert.equal(response.status(), 503)
+      assert.match(await page.locator('body').innerText(), /BINGO_PLUGIN_RESTART.*--force/)
+    } else {
+      // Simulate npm replacing the UI while Vite is serving pages. No config
+      // edit, explicit restart or artificial file watcher event is needed.
+      const old = service.config.optimizeDeps.esbuildOptions.define.__BINGOX_OPTIMIZER_VERSION__
+      writeFileSync(
+        join(ui, 'package.json'),
+        JSON.stringify({
+          name: '@bingox/ui',
+          version: '1.0.1',
+          type: 'module',
+          main: './index.js',
+        }),
+      )
+      writeFileSync(
+        join(ui, 'index.js'),
+        `
+        import { signal } from 'bingox'
+        import { provide } from 'bingox/components'
+        export function ConfigProvider(props) {
+          provide('locale', signal('upgraded'))
+          return props.children
+        }
+      `,
+      )
+      const deadline = Date.now() + 10000
+      while (
+        service.config.optimizeDeps.esbuildOptions.define.__BINGOX_OPTIMIZER_VERSION__ === old ||
+        !service.httpServer?.listening ||
+        !service.resolvedUrls?.local.length
+      ) {
+        if (Date.now() > deadline) throw Error('Vite did not pick up installed UI replacement')
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      await page.goto(service.resolvedUrls.local[0])
+      await page.getByText('upgraded/2/3').waitFor({ timeout: 10000 })
+      assert.deepEqual(errors, [])
     }
     await page.close()
     console.log(

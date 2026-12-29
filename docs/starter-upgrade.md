@@ -4,7 +4,7 @@ Use the **target** version of `create-bingox` for both checks and upgrades. The 
 
 ## Test the 1.9 development build
 
-For a copy of a 1.8.0 or 1.8.1 app, build the [local packages](release.md#npm-packages) in the framework checkout. Set `STARTER` to the absolute path of the resulting `create-bingox-1.9.0-rc.1.tgz`. Run the following commands in the app copy.
+For a copy of a 1.8.0 or 1.8.1 app, build the [local packages](release.md#npm-packages) in the framework checkout. Set `STARTER` to the absolute path of the resulting `create-bingox-1.9.0-rc.2.tgz`. Run the following commands in the app copy.
 
 ```sh
 npm exec --offline --yes --package="$STARTER" -- create-bingox doctor
@@ -13,7 +13,7 @@ npm exec --offline --yes --package="$STARTER" -- create-bingox upgrade --dry-run
 
 A stable dependency range may exclude a development version. Resolve all reported conflicts before applying the reviewed plan with the same archive and `upgrade --apply`. Reinstall using the original link mode. To [roll back](migration.md#roll-back-an-upgrade), restore the saved project and lockfile together.
 
-The development plugin refreshes Vite's optimizer when a linked runtime version changes. A running Node process can retain the old compiler after a plugin upgrade. If you see `BINGO_PLUGIN_RESTART`, stop that process and run `npm run dev -- --force`. For `BINGO_DUPLICATE_RUNTIME`, check `npm ls bingox --all` and share a single runtime with your component libraries before restarting.
+The development plugin refreshes Vite’s optimizer when linked or installed browser entries change, including local replacements at the same version. A running Node process can retain the old compiler or the optional UI icon filter. When a loaded plugin changes, Vite reports the problem to connected clients and new page requests. If you see `BINGO_PLUGIN_RESTART`, stop that process and run `npm run dev -- --force`. For `BINGO_DUPLICATE_RUNTIME`, check `npm ls bingox --all` and share a single runtime with your component libraries before restarting.
 
 ## Preview the changes
 

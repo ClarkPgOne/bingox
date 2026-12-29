@@ -179,3 +179,38 @@ it('asks for a new Vite process when the running compiler is replaced', async ()
   )
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
 })
+
+it.each([true, false])('detects an installed UI replacement with icons=%s', async (icons) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'bingox-ui-upgrade-')))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const ui = join(root, 'node_modules/@bingox/ui')
+  mkdirSync(join(ui, 'lib'), { recursive: true })
+  writeFileSync(join(ui, 'package.json'), '{"name":"@bingox/ui","version":"1.0.0"}')
+  const entry = join(ui, 'lib/vite.js')
+  writeFileSync(entry, 'export const paths = {}')
+  const server = await createServer({
+    root,
+    configFile: false,
+    plugins: [bingo(), icons && { name: 'bingox-ui:icons' }],
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  onTestFinished(() => server.close())
+  const restart = vi.spyOn(server, 'restart').mockResolvedValue(undefined)
+  const send = vi.spyOn(server.ws, 'send')
+  const warn = vi.spyOn(server.config.logger, 'warn').mockImplementation(() => {})
+  writeFileSync(entry, 'export const corePaths = {}')
+  // No watcher or lockfile event: installed files are ignored by Vite.
+  if (icons) {
+    await vi.waitFor(
+      () =>
+        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/BINGO_PLUGIN_RESTART.*--force/)),
+      { timeout: 5000 },
+    )
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
+    expect(restart).not.toHaveBeenCalled()
+  } else {
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledWith(true), { timeout: 5000 })
+    expect(warn).not.toHaveBeenCalled()
+  }
+})

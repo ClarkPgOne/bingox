@@ -82,7 +82,7 @@ The [UI server fixture](server.md#hydrate-a-component-library) exercises source 
 
 #### Phase 6 · Freeze and validate
 
-The local 1.9.0-rc.1 candidate freezes new features. Check draft discard across reset and remount, keyed field ownership during synchronous dispatch, parent list disposal before stale reads, pre-activation UI edits, the initial style claim and the 1.8.1 upgrade path. Keep physical keyboard and manual screen reader checks separate from browser automation.
+The local 1.9.0-rc.2 candidate freezes new features. Check draft discard across reset and remount, keyed field ownership during synchronous dispatch, parent list disposal before stale reads, pre-activation UI edits, the initial style claim and the 1.8.1 upgrade path. Keep physical keyboard and manual screen reader checks separate from browser automation.
 
 - Run a small consumer suite on each change and the full pinned UI and Motion builds before release. Rebuild with matching compiler and runtime versions. Use an exact UI tarball digest for Motion.
 - Include all 918 localized UI examples and 3,750 standalone Motion examples from this snapshot. Keep consumer code and dependencies outside the default runtime.

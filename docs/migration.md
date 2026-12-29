@@ -2,7 +2,7 @@
 
 Test the upgrade to the stable [BingoX 1.8.1](release.md#github-release-assets) on a separate application branch. Keep a complete copy of the original app, including `package.json`, the lockfile, source, configuration and `vendor/`. Save the old local tarballs and note any install flags. Stop the dev server before changing dependencies.
 
-For the **1.9.0-rc.1 candidate**, follow the [local archive procedure](starter-upgrade.md#test-the-19-development-build). The registry commands in this guide target the stable release.
+For the **1.9.0-rc.2 candidate**, follow the [local archive procedure](starter-upgrade.md#test-the-19-development-build). The registry commands in this guide target the stable release.
 
 **Back up unsaved work.** Save important edits separately for each account and record before switching builds or reloading the page. In-memory drafts disappear on reload. Restoring application files cannot undo changes to browser storage. Use a separate browser profile and disposable data when testing upgrades and rollback.
 

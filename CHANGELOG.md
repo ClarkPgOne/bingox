@@ -1,5 +1,10 @@
 # Changelog
 
+## BingoX 1.9.0-rc.2
+
+- Refresh Vite after a linked or installed browser entry changes, including local UI replacements at the same version.
+- Report cached compiler and icon plugin changes to both connected clients and new tabs. Restart the development process with `npm run dev -- --force` when prompted.
+
 ## BingoX 1.9.0-rc.1
 
 This local release candidate freezes feature work. It is not a registry release.

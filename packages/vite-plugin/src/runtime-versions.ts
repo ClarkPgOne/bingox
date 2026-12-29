@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { readFileSync, watchFile, unwatchFile } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ViteDevServer } from 'vite'
 
@@ -37,6 +37,19 @@ const pluginFile =
   )
 const loadedVersion = pluginFile && manifest(pluginFile)?.version
 
+function fingerprint(file: string) {
+  try {
+    return hash('sha256', readFileSync(file)).slice(0, 16)
+  } catch {
+    return undefined
+  }
+}
+
+// Vite can rebuild browser dependencies in place. Node keeps imported config
+// modules alive even across server.restart(), including the icon plugin's data.
+const loadedIcons = new Map<string, string>()
+const iconFiles = ['lib/vite.js', 'lib/icon-paths.js', 'lib/icon-catalog.js']
+
 export function runtimeVersions(root: string) {
   const app = manifest(join(root, 'package.json'))
   const files = [join(root, 'package.json')]
@@ -49,12 +62,24 @@ export function runtimeVersions(root: string) {
         : installed
     files.push(file)
     const pkg = manifest(file)
-    return [name, spec, pkg?.name === name ? pkg.version : undefined]
+    const entries =
+      name === '@bingox/ui'
+        ? [...iconFiles, 'lib/index.js', 'lib/style.css']
+        : ['index.js', 'dist/index.js']
+    const digests = entries.map((entry) => {
+      const path = join(dirname(file), entry)
+      const digest = fingerprint(path)
+      if (digest || (name === '@bingox/ui' && entry === 'lib/vite.js')) files.push(path)
+      return digest
+    })
+    return { name, spec, version: pkg?.name === name ? pkg.version : undefined, digests }
   })
+  const ui = versions.find((pkg) => pkg.name === '@bingox/ui')!
   return {
     files,
+    icons: JSON.stringify([ui.version, ...ui.digests.slice(0, iconFiles.length)]),
     key: hash('sha256', JSON.stringify(versions)).slice(0, 16),
-    plugin: versions.at(-1)?.[2],
+    plugin: JSON.stringify(versions.at(-1)),
   }
 }
 
@@ -63,41 +88,60 @@ export function runtimeVersions(root: string) {
 export function watchRuntime(server: ViteDevServer) {
   const { root, logger } = server.config
   const initial = runtimeVersions(root)
+  const icons = server.config.plugins.some((plugin) => plugin.name === 'bingox-ui:icons')
+  if (icons && !loadedIcons.has(root)) loadedIcons.set(root, initial.icons)
   const files = new Set(initial.files)
   for (const name of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock'])
     files.add(join(root, name))
   if (pluginFile) files.add(pluginFile)
   let timer: ReturnType<typeof setTimeout> | undefined
   let notified = false
+  let restarting = false
+  const message =
+    '[BINGO_PLUGIN_RESTART] The BingoX Vite plugin or @bingox/ui icon plugin changed. Stop this process and restart Vite with --force to reload Node modules and the dependency cache.'
   const notice = () => {
     if (notified) return
     notified = true
-    const message =
-      '[BINGO_PLUGIN_RESTART] The BingoX Vite plugin changed. Stop this process and restart Vite with --force to reload the compiler and its dependency cache.'
     logger.warn(message)
     server.ws.send({ type: 'error', err: { message, stack: '', plugin: 'bingo:jsx' } })
   }
-  const stale = () => pluginFile && loadedVersion && manifest(pluginFile)?.version !== loadedVersion
-  if (stale()) notice()
+  const stale = (next: typeof initial) =>
+    (pluginFile && loadedVersion && manifest(pluginFile)?.version !== loadedVersion) ||
+    next.plugin !== initial.plugin ||
+    (icons && next.icons !== loadedIcons.get(root))
+  if (stale(initial)) notice()
+  // A tab opened after the websocket notification must also see the diagnostic.
+  server.middlewares.use((req, res, next) => {
+    if (!notified || !req.headers.accept?.includes('text/html')) return next()
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+    res.end(message)
+  })
   const onChange = (_event: string, file: string) => {
-    if (!files.has(resolve(root, file)) || notified) return
+    if (!files.has(resolve(root, file)) || notified || restarting) return
     clearTimeout(timer)
     timer = setTimeout(() => {
       const next = runtimeVersions(root)
-      if (stale() || next.plugin !== initial.plugin) return notice()
+      if (stale(next)) return notice()
       if (next.key === initial.key) return
       logger.info('[BINGO_RUNTIME_CHANGED] Refreshing BingoX dependencies.')
-      server.restart(true).catch((error: unknown) => logger.error(String(error)))
+      restarting = true
+      server.restart(true).catch((error: unknown) => {
+        logger.error(String(error))
+        notice()
+      })
     }, 300)
   }
-  server.watcher.add(
-    [...files].filter(
-      (file) => !file.includes('node_modules') && basename(file) === 'package.json',
-    ),
-  )
+  // Poll just the installed entry points (stat only), never the dependency
+  // directory. This also covers same-version replacements with no lockfile edit.
+  const installed = [...files].filter((file) => file.includes('node_modules'))
+  const installedChange = () => onChange('change', join(root, 'package.json'))
+  for (const file of installed)
+    watchFile(file, { persistent: false, interval: 750 }, installedChange)
+  server.watcher.add([...files].filter((file) => !file.includes('node_modules')))
   server.watcher.on('all', onChange)
   return () => {
     clearTimeout(timer)
+    for (const file of installed) unwatchFile(file, installedChange)
     server.watcher.off('all', onChange)
   }
 }
