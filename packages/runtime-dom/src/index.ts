@@ -116,8 +116,11 @@ function readField(src: FieldSource) {
 }
 
 function listen(node: Element, event: string, handler: EventListener, capture?: boolean) {
-  node.addEventListener(event, handler, capture)
-  onCleanup(() => node.removeEventListener(event, handler, capture))
+  // Moving a focused node can fire blur inside a rendering reaction. Keep
+  // synchronous event reads out of that reaction's dependencies.
+  const dispatch = (e: Event) => untrack(handler, e)
+  node.addEventListener(event, dispatch, capture)
+  onCleanup(() => node.removeEventListener(event, dispatch, capture))
 }
 
 // A notification after an input edit invalidates its echo, including a
@@ -146,7 +149,7 @@ function bindField(node: HTMLInputElement, key: 'value' | 'checked', src: FieldS
       () => {
         const value = node[key]
         const next =
-          typeof value === 'string' && typeof untrack(readField, src) === 'number' ? +value : value
+          typeof value === 'string' && typeof readField(src) === 'number' ? +value : value
         if (Array.isArray(src)) src[1](next)
         else {
           // Preserve outstanding writes and always honor a wrapped signal's public setter.

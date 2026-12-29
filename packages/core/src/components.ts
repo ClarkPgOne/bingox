@@ -203,8 +203,8 @@ export function provide<T>(token: Key | Token<T>, value: T) {
     throw new Error(
       'BingoX: provide needs a root or component' +
         (duplicate
-          ? '. [BINGO_DUPLICATE_RUNTIME] Multiple BingoX runtimes detected. Share one bingox peer and exclude the UI package from Vite optimization.'
-          : '. Check for duplicate bingox runtimes.'),
+          ? '. [BINGO_DUPLICATE_RUNTIME] Multiple BingoX runtimes detected. Share one bingox peer, exclude the UI package from Vite optimization and restart Vite with --force after upgrading.'
+          : '. Check the mount owner and duplicate bingox runtimes. After an upgrade, restart Vite with --force.'),
     )
   }
 }

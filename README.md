@@ -1,4 +1,4 @@
-# BingoX 1.9.0-dev.0
+# BingoX 1.9.0-dev.1
 
 This checkout contains the [1.9 development build](docs/guide.md#dom-timing-and-transitions). The registry commands below install the stable 1.8.0 release. Use the [local starter](docs/release.md#local-archives) for the new lifecycle and event types.
 

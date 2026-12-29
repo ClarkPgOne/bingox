@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assert, expect, it, onTestFinished } from 'vitest'
+import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { createServer, resolveConfig } from 'vite'
 import bingo from '@bingox/vite-plugin'
 
@@ -101,4 +101,81 @@ it('adds only missing defaults alongside existing Vite dependency settings', asy
     '@bingox/router',
     '@bingox/store',
   ])
+})
+
+it('invalidates the optimizer key after a linked upgrade and cleans up the watcher', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'bingox-version-')))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const core = join(root, 'vendor/core')
+  mkdirSync(core, { recursive: true })
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ dependencies: { bingox: 'file:vendor/core' } }),
+  )
+  const file = join(core, 'package.json')
+  const write = (version: string) =>
+    writeFileSync(file, JSON.stringify({ name: 'bingox', version }))
+  write('1.8.0')
+  const config = () => resolveConfig({ root, configFile: false, plugins: [bingo()] }, 'serve')
+  const original = (await config()).optimizeDeps.esbuildOptions?.define
+  const server = await createServer({
+    root,
+    configFile: false,
+    plugins: [bingo()],
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  onTestFinished(() => server.close())
+  // A real restart constructs the new server before closing its predecessor.
+  // The old closeBundle hook must not tear down the new server's watcher.
+  write('1.9.0-dev.0')
+  await server.restart(true)
+  const refreshed = server.config.optimizeDeps.esbuildOptions?.define
+  expect(refreshed).not.toEqual(original)
+  const restarts: boolean[] = []
+  server.restart = async (force) => {
+    restarts.push(!!force)
+  }
+  write('1.9.0-dev.1')
+  expect((await config()).optimizeDeps.esbuildOptions?.define).not.toEqual(refreshed)
+  server.watcher.emit('all', 'change', file)
+  server.watcher.emit('all', 'change', file)
+  await vi.waitFor(() => expect(restarts).toEqual([true]), { timeout: 3000 })
+  write('1.9.0-dev.2')
+  server.watcher.emit('all', 'change', file)
+  await server.close()
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  expect(restarts).toEqual([true])
+})
+
+it('asks for a new Vite process when the running compiler is replaced', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'bingox-compiler-')))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const dir = join(root, 'vendor/vite-plugin')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ devDependencies: { '@bingox/vite-plugin': 'file:vendor/vite-plugin' } }),
+  )
+  const file = join(dir, 'package.json')
+  const write = (version: string) =>
+    writeFileSync(file, JSON.stringify({ name: '@bingox/vite-plugin', version }))
+  write('1.9.0-dev.0')
+  const server = await createServer({
+    root,
+    configFile: false,
+    plugins: [bingo()],
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  onTestFinished(() => server.close())
+  const warn = vi.spyOn(server.config.logger, 'warn').mockImplementation(() => {})
+  const send = vi.spyOn(server.ws, 'send')
+  write('1.9.0-dev.1')
+  server.watcher.emit('all', 'change', file)
+  await vi.waitFor(
+    () => expect(warn).toHaveBeenCalledWith(expect.stringMatching(/BINGO_PLUGIN_RESTART.*--force/)),
+    { timeout: 3000 },
+  )
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
 })

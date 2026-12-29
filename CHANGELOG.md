@@ -1,5 +1,10 @@
 # Changelog
 
+## BingoX 1.9.0-dev.1
+
+- Keep DOM events fired during rendering from subscribing the parent layout to form values. Moving a focused input no longer causes later edits to re-render the surrounding layout.
+- Refresh Vite's dependency cache on linked package upgrades and report when a new compiler requires a fresh Vite process.
+
 ## BingoX 1.9.0-dev.0
 
 - Keep one runtime across linked starters and packaged UI in Vite. Diagnose duplicate component runtimes during development.
