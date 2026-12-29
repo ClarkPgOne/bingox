@@ -111,6 +111,23 @@ export default function bingo(options: BingoPluginOptions = {}): BingoPlugin {
     })
   return {
     apiVersion: BINGO_PLUGIN_API_VERSION,
+    config(config, env) {
+      // A prebundled UI can capture its own copy of the linked runtime's component context.
+      // Vite merges arrays, so only contribute entries the app hasn't already configured.
+      const packages = ['bingox', '@bingox/ui', '@bingox/router', '@bingox/store']
+      return {
+        // A guarded constant also works in plain scripts built without Vite.
+        define: {
+          __BINGOX_DEV_CONTEXTS__:
+            config.define?.__BINGOX_DEV_CONTEXTS__ ??
+            (env.command === 'serve' && env.mode !== 'production' && env.mode !== 'test'),
+        },
+        resolve: { dedupe: config.resolve?.dedupe?.includes('bingox') ? [] : ['bingox'] },
+        optimizeDeps: {
+          exclude: packages.filter((id) => !config.optimizeDeps?.exclude?.includes(id)),
+        },
+      }
+    },
     configResolved(config) {
       if (
         options.expectedApiVersion !== undefined &&

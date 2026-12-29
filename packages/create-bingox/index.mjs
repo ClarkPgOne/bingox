@@ -101,7 +101,7 @@ await run(async (target, name, template) => {
             'error-context',
             'preedit',
           ]
-        : ['deep', 'collections', 'debug']
+        : ['deep', 'collections', 'debug', 'snapshot']
       await build({
         absWorkingDir: dirname(packages),
         entryPoints: modules.map((name) => join(src, name + '.js')),

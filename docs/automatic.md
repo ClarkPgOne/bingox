@@ -51,6 +51,10 @@ Inference requires a known earlier state binding. It can also follow explicit `.
 
 When a build rejects a source, use the Vite plugin `onDiagnostic` option to collect the stable code, filename and source coordinates for an editor or CI report. The callback receives only failed transforms and does not change the generated output.
 
+## Copying automatic state
+
+In a 1.9 development starter, use [snapshot](deep.md#snapshotting-an-edit) from `@bingox/store` to capture an order before saving. Automatic mode wraps object and array literals in proxies. Calling `structuredClone(initial)` on such a proxy can throw `DataCloneError`. The Vite development plugin reports `BINGO_REACTIVE_CLONE` for direct calls on a known automatic literal. This warning leaves native calls unchanged. The compiler cannot determine the contents of arbitrary aliases, nested values or third-party objects.
+
 ## Live array calculations
 
 Local array literals and named array calculations support `filter`, `map`, `slice`, `some`, `every`, `find`, `findIndex`, `findLast`, `findLastIndex`, `reduce`, `reduceRight`, `at`, `includes`, `indexOf`, `lastIndexOf` and `join`. A reducer needs an initial value. Each intermediate step that produces another array must be `filter`, `map` or `slice`. The target browser must implement the methods you use.

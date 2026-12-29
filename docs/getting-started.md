@@ -99,6 +99,8 @@ The runtime package alone does not compile JSX or transform `let` declarations. 
 
 ## Troubleshooting
 
+- **A linked app fails inside a UI provider.** Check [how to share the runtime](large-projects.md#sharing-a-runtime-with-a-component-library) and restart Vite after changing the dependency layout.
+
 - **The directory already exists.** Choose a new folder name or run the create command from its parent directory with a different name.
 - **Vite cannot resolve a local package.** Check that `vendor/` is present, then run `npm install` beside the generated `package.json`.
 - **A JSX example does not update.** Use a `.tsx` or `.jsx` file with the starter's Vite plugin. In plain modules, read and write `signal.value`.

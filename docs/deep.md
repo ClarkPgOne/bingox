@@ -114,6 +114,31 @@ source.profile.name = 'Grace'
 console.log(view.profile.name, toRaw(view.profile) === toRaw(source.profile))
 ```
 
+## Snapshotting an edit
+
+The 1.9 development starter exports `snapshot` from `@bingox/store`. The root entry stays independent of the optional store. A snapshot captures values now, even if the user edits a line while the request is in flight.
+
+```tsx
+import { snapshot } from '@bingox/store'
+
+function Editor() {
+  'use bingox'
+  const order = { customer: '', lines: [{ sku: 'A', qty: 1 }] }
+
+  async function save() {
+    const sent = snapshot(order)
+    await saveOrder(sent)
+    // Acknowledge the submitted revision. Keep any newer local edits.
+  }
+
+  return <button onClick={save}>Save</button>
+}
+```
+
+`toRaw(order)` unwraps one source without copying it. It can still contain nested proxies. `snapshot(order)` walks data without subscribing the active observer, unwraps BingoX proxies and delegates the final copy to native `structuredClone`. The result is plain data. It preserves cycles and shared references. A raw object and its proxy represent one identity. If a native map uses both as different keys, or a set contains both, the snapshot throws `DataCloneError` to prevent silent data loss.
+
+Use this for enumerable string-keyed records, arrays, dates, regular expressions, maps, sets, array buffers and views. Reactive collection adapters become native maps or sets. Getters can run and their errors propagate. Keep functions, DOM nodes, shared memory, custom class instances and other non-data resources outside the snapshot. Unsupported inputs can throw `DataCloneError`. This operation requires `structuredClone` and does not transfer ownership of buffers. Capture on save or at undo checkpoints to avoid copying a large object on every keystroke.
+
 ## Optional Map and Set collections
 
 The default `reactive` proxy keeps native `Map` and `Set` values unchanged. Use the opt-in collection helpers when key, membership and iteration changes should notify effects. They live in `@bingox/store`, outside the core runtime and its size budget.

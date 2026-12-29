@@ -82,7 +82,7 @@ const rules = {
 
 type Rule = keyof typeof rules
 export interface CompilerDiagnostic {
-  code: Rule | 'BINGO_SYNTAX' | 'BINGO_COMPILE' | 'BINGO_KEYED_MAP'
+  code: Rule | 'BINGO_SYNTAX' | 'BINGO_COMPILE' | 'BINGO_KEYED_MAP' | 'BINGO_REACTIVE_CLONE'
   message: string
   hint: string
   filename: string

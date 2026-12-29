@@ -121,6 +121,7 @@ function transformState(
   reactiveProps: boolean,
   server: boolean,
   filename: string,
+  warn: CompileOptions['onWarning'],
 ) {
   const contexts = planContexts(program, reactiveProps)
   const sources = new Map<t.Identifier, AutomaticSource>()
@@ -154,6 +155,31 @@ function transformState(
       }
       const providers = !auto && contexts.deep.get(id)
       const deep = (auto || providers) && init ? collection(init) : undefined
+      // Check bindings before the next traversal removes automatic directives.
+      // A literal is wrapped here. Expressions, aliases and reassigned variables
+      // may instead refer to plain data by the time of the call.
+      if (warn && auto && deep && (kind === 'const' || kind === 'let')) {
+        const binding = path.scope.getBinding(id.name)
+        if (binding?.constant)
+          for (const ref of binding.referencePaths) {
+            const parent = ref.parentPath
+            if (
+              !parent?.isCallExpression() ||
+              parent.node.arguments[0] !== ref.node ||
+              !t.isIdentifier(parent.node.callee, { name: 'structuredClone' }) ||
+              ref.scope.getBinding('structuredClone')
+            )
+              continue
+            warn({
+              code: 'BINGO_REACTIVE_CLONE',
+              message: 'structuredClone cannot copy this automatically reactive object or array.',
+              hint: 'Use snapshot from @bingox/store for an independent copy of form data.',
+              filename,
+              line: ref.node.loc?.start.line,
+              column: ref.node.loc?.start.column,
+            })
+          }
+      }
       let mode: 'signal' | 'computed'
       let inferred: ReturnType<typeof inferCalculation> = false
       if (kind === 'let') {
@@ -476,6 +502,7 @@ function plugin({
           reactiveProps,
           server,
           filename,
+          store === '@bingox/store' ? onWarning : undefined,
         )
         const lists = planLists(program)
         keyedImport?.remove()

@@ -2,6 +2,9 @@
 
 ## BingoX 1.9.0-dev.0
 
+- Keep one runtime across linked starters and packaged UI in Vite. Diagnose duplicate component runtimes during development.
+- Add `snapshot` to `@bingox/store` for independent copies of nested reactive data. Warn about direct native cloning of automatic object and array state.
+
 - Preserve the active JSX branch and keyed component rows. Report ambiguous map keys and show traced rebuilds in development.
 - Add typed element refs, scoped DOM effects and nested form snapshots with field validation.
 - Describe finite prop alternatives, defaults and compatible model listeners in the TypeScript project and language service.

@@ -157,6 +157,30 @@ export function createContext<T>(fallback?: T): Context<T | undefined> {
   return new ContextToken(fallback)
 }
 
+// Two independently bundled component entries can have the same version but
+// different owners. Keep only weak identity evidence in the development page.
+// Independent apps may legitimately coexist, so diagnose only a failed provider.
+declare const __BINGOX_DEV_CONTEXTS__: boolean
+type ContextRef = WeakRef<typeof scopeContext>
+let contexts: ContextRef[] | undefined
+if (
+  typeof __BINGOX_DEV_CONTEXTS__ !== 'undefined' &&
+  __BINGOX_DEV_CONTEXTS__ &&
+  typeof window !== 'undefined'
+) {
+  const key = Symbol.for('bingox.dev.contexts')
+  const page = window as Window & { [key]?: ContextRef[] }
+  try {
+    const entries = (page[key] ??= [])
+    for (let i = entries.length; i--;) if (!entries[i].deref()) entries.splice(i, 1)
+    if (!entries.some((entry) => entry.deref() === scopeContext))
+      entries.push(new WeakRef(scopeContext))
+    contexts = entries
+  } catch {
+    // A frozen host or an unavailable WeakRef must not prevent setup.
+  }
+}
+
 export function provide<T>(token: Token<T>, value: NoInfer<T>): void
 export function provide<T>(token: Key, value: T): void
 export function provide<T>(token: Key | Token<T>, value: T) {
@@ -171,7 +195,18 @@ export function provide<T>(token: Key | Token<T>, value: T) {
     onError: parent?.onError,
     remember: parent?.remember,
   }
-  if (scopeContext(frame) !== frame) throw new Error('BingoX: provide needs a root or component')
+  if (scopeContext(frame) !== frame) {
+    const duplicate = contexts?.some((ref) => {
+      const other = ref.deref()
+      return other && other !== scopeContext
+    })
+    throw new Error(
+      'BingoX: provide needs a root or component' +
+        (duplicate
+          ? '. [BINGO_DUPLICATE_RUNTIME] Multiple BingoX runtimes detected. Share one bingox peer and exclude the UI package from Vite optimization.'
+          : '. Check for duplicate bingox runtimes.'),
+    )
+  }
 }
 
 type Frame = NonNullable<ReturnType<typeof scopeContext>>
