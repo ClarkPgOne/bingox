@@ -1,5 +1,11 @@
 # Changelog
 
+## BingoX 1.9.0-dev.0
+
+- Add optional mount callbacks, element transitions and keyed group transitions in `bingox/components`. Apply the same root rule to client mounting, server rendering and hydration.
+- Infer native event payloads and HTML or SVG targets in TSX. Keep existing click handlers compatible with MouseEvent.
+- Verify the published 1.8.0 runtime and starter before migration, after upgrade and after rollback. Exercise both starter templates and reject dependency conflicts before writing.
+
 ## [BingoX 1.8.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.0)
 
 Create an app with `npm create bingox@1.8.0 my-app` or install the standalone runtime with `npm install bingox@1.8.0`. Keep the runtime and JSX compiler on the same version.

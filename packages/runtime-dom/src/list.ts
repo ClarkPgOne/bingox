@@ -208,7 +208,7 @@ export function listBlock<T>(
             if (!packed) {
               // A missing or moved key falls back to the map, including NaN.
               row = order?.[i]
-              if (!row || row.key !== key) row = rows.get(key)
+              if (row?.key !== key) row = rows.get(key)
             } else if (!fresh) {
               // Validate while looking up the row. An invalid dense key cannot
               // match a row in the old array, so it starts a new map entry.
@@ -239,7 +239,7 @@ export function listBlock<T>(
               const position = row.position
               // Only an unseen old row has a zero slot. Fresh and tentative rows
               // are outside the table, so reusing their keys also fails this check.
-              if (seen[position] !== 0) throw new Error('BingoX: duplicate key')
+              if (seen[position] !== 0) throw Error('BingoX: duplicate key')
               seen[position] = 1
               if (position !== i) displaced++
               reordered ||= position < previous

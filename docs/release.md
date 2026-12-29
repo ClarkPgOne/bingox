@@ -1,4 +1,6 @@
-# BingoX 1.8.0
+# BingoX 1.9.0-dev.0
+
+This unreleased build adds [DOM timing and transitions](guide.md#dom-timing-and-transitions), typed JSX events and [upgrade checks](migration.md#what-the-upgrade-test-covers) from 1.8.0. Use the [local archives](#local-archives) to try it. The registry and GitHub links below refer to the stable 1.8.0 release.
 
 Use the [npm starter](#create-an-app) for a new project. For an existing app, follow the [upgrade and rollback guide](migration.md). To install from an archive, see the [GitHub release assets](#github-release-assets) or [build from source](#building-from-source).
 
@@ -8,7 +10,7 @@ Use the [npm starter](#create-an-app) for a new project. For an existing app, fo
 - [Cancel a route preload](router.md#route-preloading) with an `AbortSignal`. Other readers of the same cached request can keep waiting for the result. Existing loaders that take no arguments still work.
 - On [large forms](forms.md#measure-form-updates), `dirty` checks the last changed field first during repeated edits. Test draft recovery, row changes during text composition and [reset after discard](migration.md#check-the-18-changes) before upgrading a live editor.
 
-See the [release notes](../CHANGELOG.md#bingox-180) and [API inventory](api.md) for details.
+See the stable [release notes](../CHANGELOG.md#bingox-180) and [API inventory](api.md) for details.
 
 ## Create an app
 
@@ -34,20 +36,20 @@ To create an app from the starter archive, run `npm exec --offline --yes --packa
 
 ## Full development distribution
 
-Run `npm run build:delivery` after installing the [checkout dependencies](#building-from-source). On macOS, verify the 1.8.0 build from `dist/development/` before extracting it.
+Run `npm run build:delivery` after installing the [checkout dependencies](#building-from-source). On macOS, verify the 1.9.0-dev.0 build from `dist/development/` before extracting it.
 
 ```sh
-shasum -a 256 -c BingoX-1.8.0.tar.gz.sha256
-tar -xzf BingoX-1.8.0.tar.gz
-cd BingoX-1.8.0
+shasum -a 256 -c BingoX-1.9.0-dev.0.tar.gz.sha256
+tar -xzf BingoX-1.9.0-dev.0.tar.gz
+cd BingoX-1.9.0-dev.0
 ```
 
 ### Local archives
 
-From the extracted `BingoX-1.8.0` directory, use the included starter to create an app. The starter can run offline with an empty npm cache. Installing the build tools requires registry access or a populated cache.
+From the extracted `BingoX-1.9.0-dev.0` directory, use the included starter to create an app. The starter can run offline with an empty npm cache. Installing the build tools requires registry access or a populated cache.
 
 ```sh
-npm exec --offline --yes --package="$PWD/packages/create-bingox-1.8.0.tgz" -- create-bingox my-app
+npm exec --offline --yes --package="$PWD/packages/create-bingox-1.9.0-dev.0.tgz" -- create-bingox my-app
 cd my-app
 npm install
 npm run dev
@@ -59,13 +61,13 @@ Back up the complete app, including vendor packages, configuration and lockfile.
 
 ### Building from source
 
-From the Git checkout, install the pinned dependencies with `npx pnpm@11.25.0 install --frozen-lockfile` and use `npm run create:app -- ../my-app`. Run `npm run build:delivery` to create `dist/development/BingoX-1.8.0.tar.gz` and its SHA-256 file. This command uses npm, tar and Python 3. It never publishes a package. To verify the archive on macOS, use `shasum -a 256 -c BingoX-1.8.0.tar.gz.sha256` from the archive's directory.
+From the Git checkout, install the pinned dependencies with `npx pnpm@11.25.0 install --frozen-lockfile` and use `npm run create:app -- ../my-app`. Run `npm run build:delivery` to create `dist/development/BingoX-1.9.0-dev.0.tar.gz` and its SHA-256 file. This command uses npm, tar and Python 3. It never publishes a package. To verify the archive on macOS, use `shasum -a 256 -c BingoX-1.9.0-dev.0.tar.gz.sha256` from the archive's directory.
 
 ### npm packages
 
 The registry build produces two self-contained packages. The `bingox` runtime includes its scheduler, reactivity and DOM bindings. The `create-bingox` starter carries the same runtime, compiler, plugin, router and store in a local template.
 
-Run `npm run test:npm` to build both archives in `dist/development/npm/1.8.0/`, verify their hashes and install them offline. Run `npm run test:candidate` for the full [release checks](release-process.md). These commands never publish packages.
+Run `npm run test:npm` to build both archives in `dist/development/npm/1.9.0-dev.0/`, verify their hashes and install them offline. Run `npm run test:candidate` for the full [release checks](release-process.md). These commands never publish packages.
 
 ## Earlier releases
 

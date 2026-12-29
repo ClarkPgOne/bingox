@@ -1,6 +1,6 @@
 # BingoX roadmap
 
-The [1.8.0 release](#180-release) adds independent recovery for ordered streams, cancellation for shared route requests and more reliable editing in large forms. The [release guide](release.md) covers installation, compatibility and measured performance.
+The [1.9 plan](#19-plan-for-component-authors) focuses on component authors. The [1.8.0 release](#180-release) adds independent recovery for ordered streams, cancellation for shared route requests and more reliable editing in large forms. The [release guide](release.md) covers installation, compatibility and measured performance.
 
 | Milestone | Available                                                                                                                                                                                                                                                                                                                                                                                                                                    | Remaining work                                                                                                                                                            |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -14,6 +14,72 @@ The [1.8.0 release](#180-release) adds independent recovery for ordered streams,
 | 1.1       | [Component communication](communication.md), reactive destructuring, typed model pairs and events, nested context, public handles, refs, scoped slots, [context tracing](communication-debug.md), [client error boundaries](errors.md) and [communication metadata](diagnostics.md#communication-metadata).                                                                                                                                  | Extend [upgrade coverage](migration.md) to more applications and repeat the [application checks](application-checks.md) on physical devices.                              |
 | 1.2       | [Interactive state](interactive-state.md) covers asynchronous actions, number and money bindings, draft restoration and incremental totals. Performance reports include paired timings and same-build controls.                                                                                                                                                                                                                              | Complete the [physical keyboard checks](mobile.md#physical-validation) on Android Chrome and iOS Safari. Continue monitoring short measurements with same-build controls. |
 | 1.3       | [Form state](forms.md), [scoped draft controls](interactive-state.md), guarded query edits and [starter upgrades](starter-upgrade.md).                                                                                                                                                                                                                                                                                                       | Repeat the [release checks](#release-checks) on future builds and complete the device checklist.                                                                          |
+
+## 1.9 plan for component authors
+
+**Goal.** A wrapper should forward live attributes, edit a parent-owned value and initialize a DOM library without duplicating browser event handling. Keep the default runtime small. Use BingoX UI and BingoX Motion as independent consumers.
+
+### Starting point
+
+The published 1.8.0 pair is the compatibility baseline. The local development draft includes `onMounted`, transitions and richer DOM event types. The published version does not export these lifecycle helpers. The following observations describe the starting point before phase 1, using a snapshot of 95 UI components.
+
+| Area | Observed behavior | Next decision |
+| --- | --- | --- |
+| Forwarding | Native and component spreads fail with `BINGO_SPREAD`. Destructuring with rest also snapshots the named fields. | Treat rest and spread as one feature. Test a parent update after mount. |
+| Forms | Parent [component bindings](communication.md) work. The UI Input emits twice after a simulated composition followed by input. A refused update can leave Input, Checkbox or Switch submitting a value the parent never accepted. | Fix UI handlers independently. Give wrapper authors a way to reuse [native bindings](forms.md). Keep the passing late-option Select case. |
+| DOM | A draft transition rejects a fragment during mount but can silently skip the leave hook after hydration. | Require the same single-element rule on both paths. |
+| Tooling | The compiler discovers all 95 components. It describes 63 prop lists, returns null for 32 controlled unions and infers no models from these callback-based components. | Preserve the existing flat result and add optional branch information. |
+| Packaging | An explicit server build renders Button and Input. Select reads the document for its locale. With a supplied locale, the server rejects its SVG path. Motion also pins an older UI archive under the same version. | Pin exact inputs and test distinct client and server builds. Keep the server tag restrictions in place. |
+
+### Delivery order
+
+#### Phase 1 · Protect compatibility and finish the lifecycle draft (P0)
+
+The [1.9 development build](release.md#local-archives) includes these changes. See the [lifecycle guide](guide.md#dom-timing-and-transitions), [API inventory](api.md) and [upgrade matrix](migration.md#what-the-upgrade-test-covers).
+
+- Record the published 1.8.0 archive digests, restore the 1.8 API table and put draft additions in a separate 1.9 inventory. Exercise default and large starter upgrades, linked and copied installs, conflicts and rollback.
+- Keep refs early. Define `onMounted` relative to insertion, hydration and `nextTick`. Test detached targets, async resolution, early disposal, branch changes, HMR and server rendering.
+- A live owner runs setup once and releases its cleanup once. Reject unsupported transition roots consistently, including single-element fragments.
+- Verify event payloads and typed `currentTarget` for composition, pointer, keyboard and animation events. Preserve existing click handlers.
+
+#### Phase 2 · Forward JSX attributes (P0)
+
+- Start with statically known keys and component rest parameters. Keep ordinary JSX on its existing path. Preserve live reads for named and remaining props. Evaluate sources in order.
+- Later values win, including class, style and events. Keep class and style composition explicit. Remove obsolete attributes and handlers when ownership changes.
+- Cover `aria-*`, `data-*`, boolean properties, SVG and removed keys. Reject ambiguous `key`, `ref`, children and binding ownership, including collisions between a spread value and a binding.
+- Preserve inline-event diagnostics and server escaping. Test Button wrapping in client, server and hydration builds. Check that changing a forwarded label or handler leaves component-owned loading and disabled states intact.
+- Keep unsupported dynamic shapes diagnostic until their behavior is defined.
+
+#### Phase 3 · Bridge component models to forms (P0)
+
+- Keep [parent models](communication.md) and read-only props intact. Prototype a writable adapter in `bingox/forms`. Specify controlled and uncontrolled initialization, reset, accepted, transformed and refused edits.
+- After a refused write, the visible control and FormData must agree with the parent by the next flush. Do not disturb active composition or apply late writes to a replacement record.
+- Reuse committed text handling and require exactly one update for composition end followed by input. Restrict dynamic committed input types to supported text controls. Keep incompatible types and competing writes diagnostic.
+- Test Input, Checkbox, Switch and late-loading Select in all three engines.
+
+#### Phase 4 · Describe real component APIs (P1)
+
+- Use the TypeScript project to report union alternatives, conditional requirements, event argument types and statically known defaults. Recognize compatible value and update pairs without requiring an explicit emit.
+- Distinguish inferred and declared models. Exclude ordinary change handlers and incompatible pairs. Keep legacy consumers working. Target 95 usable descriptions and 32 verified model relationships on the pinned UI snapshot.
+- Check compiler and language-service agreement.
+
+#### Phase 5 · Test overlays and package boundaries (P1)
+
+- Keep native dialog and popover behavior where it works. Evaluate an optional Portal only for cases requiring another DOM host. Verify owner context, inherited styles, focus return, target replacement, cleanup and hydration.
+- Provide an explicit server entry, a deterministic locale and an SSR-safe icon fallback. Render Button, Input and Select in Node without a document, then hydrate and interact without duplicate listeners.
+- Keep broad library packaging standards for a later major release.
+
+#### Phase 6 · Freeze and validate
+
+- Run a small consumer suite on each change and the full pinned UI and Motion builds before release. Rebuild with matching compiler and runtime versions. Use an exact UI tarball digest for Motion.
+- Include all 918 localized UI examples and 3,750 standalone Motion examples from this snapshot. Keep consumer code and dependencies outside the default runtime.
+
+### Release criteria
+
+- Complete the three P0 phases before expanding scope. Defer optional experiments that miss their acceptance checks. Do not remove stable 1.8 APIs or publish an incomplete optional entry.
+- Enforce **4,608 bytes gzip** for both workspace and clean installed core builds. Track optional modules and application chunks separately. Compare component trees, keyed swaps, form edits and wrapper updates with paired samples and same-version controls in Chromium, Firefox and WebKit.
+- Repeat mount, hydration, disposal, Shadow DOM moves and overlay target changes. Check retained nodes, listeners and pending work. Run historical consumers, upgrade and rollback, the production starter and both development and main CI before release.
+- Keep [open 1.8 work](#open-work-after-180) visible. Triage reproducible data loss separately from feature work. Leave physical IME and screen-reader checks until the final validation stage and record any untested cases explicitly.
 
 ## 1.8.0 release
 

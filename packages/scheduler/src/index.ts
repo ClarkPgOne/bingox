@@ -9,6 +9,23 @@ let pending: Promise<void> | undefined
 // A nonzero initial queue length also guards against nested flushes.
 let initialSize = 0
 
+// Keep mount jobs out of the current drain without moving them into an
+// independent microtask. Their writes and errors still belong to nextTick.
+let resume: Callback | undefined
+type MountJob = Job & { stopped?: boolean }
+const deferred: MountJob[] = []
+function resumeMounts() {
+  resume = undefined
+  for (const job of deferred) if (!job.stopped) enqueue(job)
+  deferred.length = 0
+}
+
+/** @internal Restore mount work after a synchronous setup flush. */
+export function deferMount(job: MountJob) {
+  deferred.push(job)
+  resume = resumeMounts
+}
+
 // A reaction is already a queue entry. Only standalone callbacks need adapters.
 const callbacks = new WeakMap<Callback, Job>()
 export function queueJob(job: Job | Callback) {
@@ -28,8 +45,7 @@ export function cancelJob(job: Job | Callback) {
 
 /** @internal Used directly by reactive bindings. */
 export function enqueue(job: Job) {
-  if (job.slot) return
-  job.slot = queue.push(job)
+  job.slot ||= queue.push(job)
   // Keep the scheduled drain across synchronous commits until the microtask runs.
   pending ??= resolved.then(() => {
     try {
@@ -91,6 +107,7 @@ function flush() {
       if (job) job.slot = 0
     }
     initialSize = queue.length = 0
+    resume?.()
   }
   reportErrors(errors)
 }

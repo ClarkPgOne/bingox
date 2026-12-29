@@ -17,6 +17,12 @@ import {
   type ForProps,
   type Signal,
 } from './index.js'
+import {
+  transitionList,
+  transitionRootError,
+  transitionSource,
+  type TransitionGroupProps,
+} from './transition.js'
 import { beforeMountClear, releaseMount } from './mount-context.js'
 import { inject, provide } from './components.js'
 import { boundaryAttribute, boundaryEnd, checkBoundaryId } from './boundary.js'
@@ -59,6 +65,12 @@ class Claim {
     if (frame) this.run = frame.capture(run)
   }
 }
+// Fragments can borrow the first row's tag for table placement. Only an
+// element claim can attach a transition to an actual node.
+class ElementClaim extends Claim {
+  attach?: (node: Element) => void
+}
+
 // Keep the original list identities available if a later claim throws.
 type Claims = {
   commit: (() => void)[]
@@ -386,7 +398,7 @@ export function element(
       ? bind(target, props as { value: Child }, null)
       : bind(target, props as Props | null, children as Child[], svg)
   }
-  return new Claim((pos) => {
+  const claim = new ElementClaim((pos) => {
     if (tag === 'tr') pos = pos.rows()
     else pos.finishRows()
     const { data, identity } = fieldProps(tag, children === null ? null : (props as Props | null))
@@ -442,7 +454,9 @@ export function element(
         for (const option of node.options) option.defaultSelected = defaults.has(option.value)
       formElement(node as HTMLElement, data, [], draft)
     } else if (data) bind(node as HTMLElement, data, [])
+    claim.attach?.(node)
   }, tag)
+  return claim
 }
 
 export function fragment(children: Child[]) {
@@ -455,7 +469,24 @@ export function fragment(children: Child[]) {
 }
 
 export function component<P extends object>(view: Component<P>, props: P): unknown {
-  if (collecting && view === For) return listBlock(props as ForProps<unknown>)
+  if (collecting) {
+    if (view === For) return listBlock(props as ForProps<unknown>)
+    const source = transitionSource(view, props)
+    if (source)
+      return renderComponent(
+        () =>
+          transitionList(
+            source,
+            props as TransitionGroupProps<unknown>,
+            (rows) => listBlock(rows as ForProps<unknown>) as Child,
+            (child, attach) => {
+              if (!(child instanceof ElementClaim)) throw transitionRootError()
+              child.attach = attach
+            },
+          ),
+        props,
+      )
+  }
   return renderComponent(view, props)
 }
 

@@ -1,3 +1,5 @@
+import { serverSnapshot } from './lifecycle.js'
+import { transitionRootError, transitionSource } from './transition.js'
 import { createRoot, For, scopeContext, untrack } from './index.js'
 import { boundaryAttribute, boundaryEnd, checkBoundaryId } from './boundary.js'
 import { listStart, listEnd, rowStart, rowEnd, rowKey } from './row-key.js'
@@ -86,8 +88,10 @@ function concatenate(parts: Snapshot[]): Snapshot {
 }
 
 const markup = new WeakMap<object, Body>()
-function html(value: Body) {
-  const token = {}
+// Attribute markup to the JSX node that created it. A fragment containing
+// one element still has no element of its own for an enter or leave hook.
+class ElementMarkup {}
+function html(value: Body, token = {}) {
   markup.set(token, value)
   return token
 }
@@ -148,7 +152,7 @@ function snapshot(view: View, includeKeys: boolean) {
   const previous = keyed
   keyed = includeKeys
   try {
-    return render(view())
+    return serverSnapshot(() => render(view()))
   } finally {
     keyed = previous
   }
@@ -539,6 +543,19 @@ export function fragment(children: readonly unknown[]) {
 }
 
 export function component<P>(view: (props: P) => unknown, props: P): unknown {
+  const rows = transitionSource(view, props)
+  if (rows) {
+    const { each, by, children } = rows
+    return listBlock({
+      each,
+      by,
+      children(item, index) {
+        const child = children(item, index)
+        if (!(child instanceof ElementMarkup)) throw transitionRootError()
+        return child
+      },
+    })
+  }
   return view === For ? listBlock(props as Rows<unknown>) : untrack(view, props)
 }
 
@@ -727,5 +744,6 @@ export function element(
     pending instanceof PendingBody
       ? new PendingBody(async (request) => complete(await pending.resolve(request)))
       : complete(pending),
+    new ElementMarkup(),
   )
 }

@@ -2,6 +2,14 @@ import { draftContext } from './draft-context.js'
 import { onCleanup, scopeContext, untrack } from './index.js'
 import { contextValue, type ContextValue, ProviderViews, proposal } from './readonly-context.js'
 export type { ContextValue } from './readonly-context.js'
+export { onMounted } from './lifecycle.js'
+export {
+  Transition,
+  TransitionGroup,
+  type TransitionProps,
+  type TransitionGroupProps,
+  type TransitionHook,
+} from './transition.js'
 
 type Key = string | symbol
 type Update<T> = (next: T) => void

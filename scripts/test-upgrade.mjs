@@ -127,11 +127,22 @@ function testRuntime(root, previous, stage) {
   }
   const cli = join(runtime, 'node_modules/create-bingox/index.mjs')
   execFileSync(process.execPath, [cli, upgrading ? 'fresh' : 'app'], { cwd: root })
-  if (!upgrading && previous === '1.7.0') {
+  if (!upgrading && baselines[previous].large) {
     execFileSync(process.execPath, [cli, 'large', '--template', 'large'], { cwd: root })
     // A real widget may support both releases. Its peers and lock entries must survive.
     const large = join(root, 'large')
     addWidget(large, 'peerDependencies', previous + ' || ' + version)
+    if (consumersThrough(previous).some(({ component }) => component === 'Recovery')) {
+      // Dashboard is shared by the main and admin entries.
+      const folder = join(large, 'src/features/dashboard')
+      const dashboard = join(folder, 'Dashboard.tsx')
+      copyFileSync('tests/fixtures/upgrade/Recovery.tsx', join(folder, 'Recovery.tsx'))
+      writeFileSync(
+        dashboard,
+        "import { Recovery } from './Recovery'\n" +
+          readFileSync(dashboard, 'utf8').replace('</Section>', '<Recovery /></Section>'),
+      )
+    }
     cpSync(large, join(root, 'large-copied'), { recursive: true })
   }
 }
@@ -235,6 +246,14 @@ async function checkBrowser(engine, live, dir, components, large) {
       await click('Invalidate route data')
       await expectText('Cache: empty')
     }
+    const checkRecovery = async () => {
+      if (!components.includes('Recovery')) return
+      await expectText('Recovery caption: idle')
+      await click('Recover invoice')
+      await expectText('Recovery: ready')
+      await expectText('Recovery caption: ' + (live ? 'ready' : 'idle'))
+    }
+    await checkRecovery()
     if (large) {
       await page.unrouteAll()
       await page.route('**/*', (route) => {
@@ -246,6 +265,7 @@ async function checkBrowser(engine, live, dir, components, large) {
         await page.goto('http://127.0.0.1/' + file)
         await expectText('Dashboard')
         await expectText('Session: Ready to build')
+        await checkRecovery()
         assert.equal(await page.locator('h1').count(), file === 'index.html' ? 1 : 0)
       }
     }
@@ -438,7 +458,9 @@ async function buildApp(root, previous, components, upgrading) {
   for (const copies of [false, true]) {
     const dir = join(root, copies ? 'copied' : 'app')
     const mode = linkMode(copies)
-    const large = previous === '1.7.0' ? join(root, copies ? 'large-copied' : 'large') : undefined
+    const large = baselines[previous].large
+      ? join(root, copies ? 'large-copied' : 'large')
+      : undefined
     const projects = large ? [dir, large] : [dir]
     const restore = upgrading && projects.map(snapshot)
     // Every generation uses the same path as an end user. No manual copy or
@@ -473,24 +495,30 @@ async function buildApp(root, previous, components, upgrading) {
     }
     const build = (cwd) => execFileSync('npm', ['run', 'build'], { cwd, stdio: 'inherit' })
     const verify = async (stage, live) => {
-      build(dir)
+      for (const project of projects) build(project)
       for (const engine of [chromium, firefox, webkit])
-        await checkBrowser(engine, live, dir, components, live && large)
+        await checkBrowser(engine, live, dir, components, large)
       console.log(
-        `Verified ${previous} ${live && large ? 'default and large starters' : 'starter'} ${stage} in Chromium, Firefox and WebKit, reactiveProps=${live}, install-links=${copies}`,
+        `Verified ${previous} ${large ? 'default and large starters' : 'starter'} ${stage} in Chromium, Firefox and WebKit, reactiveProps=${live}, install-links=${copies}`,
       )
     }
     async function verifyModes(stage, supportsLive) {
-      if (large) build(large)
       await verify(stage, supportsLive)
       if (!supportsLive) return
       // Preserve the original source and build configuration for rollback.
-      const config = join(dir, 'vite.config.ts')
-      const original = readFileSync(config, 'utf8')
-      assert.ok(original.includes('hot: true'))
-      writeFileSync(config, original.replace('hot: true', 'hot: true, reactiveProps: false'))
-      await verify(stage, false)
-      writeFileSync(config, original)
+      const configs = projects.map((project) => {
+        const config = join(project, 'vite.config.ts')
+        const original = readFileSync(config, 'utf8')
+        assert.ok(original.includes('hot: true'))
+        return { config, original }
+      })
+      try {
+        for (const { config, original } of configs)
+          writeFileSync(config, original.replace('hot: true', 'hot: true, reactiveProps: false'))
+        await verify(stage, false)
+      } finally {
+        for (const { config, original } of configs) writeFileSync(config, original)
+      }
     }
     const live = components.includes('Invoice')
     await verifyModes(upgrading ? 'after upgrade to ' + version : 'as published', upgrading || live)

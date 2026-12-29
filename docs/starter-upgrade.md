@@ -2,6 +2,17 @@
 
 Use the **target** version of `create-bingox` for both checks and upgrades. The CLI introduced these commands in 1.3.0. For 1.3 release candidates and customized projects, follow the [manual migration](migration.md#manual-replacement). For an application that imports only the registry runtime, see [runtime upgrades](migration.md#upgrade-a-runtime-only-project).
 
+## Test the 1.9 development build
+
+For a copy of a 1.8.0 app, build the [local packages](release.md#npm-packages) in the framework checkout. Set `STARTER` to the absolute path of the resulting `create-bingox-1.9.0-dev.0.tgz`. Run the following commands in the app copy.
+
+```sh
+npm exec --offline --yes --package="$STARTER" -- create-bingox doctor
+npm exec --offline --yes --package="$STARTER" -- create-bingox upgrade --dry-run
+```
+
+A stable dependency range may exclude a development version. Resolve all reported conflicts before applying the reviewed plan with the same archive and `upgrade --apply`. Reinstall using the original link mode. To [roll back](migration.md#roll-back-an-upgrade), restore the saved project and lockfile together.
+
 ## Preview the changes
 
 Save a complete application revision first. Include the lockfile, the four vendor directories and any local configuration. Stop the dev server and any process that writes to those paths.
@@ -42,7 +53,7 @@ Run `npm ls bingox --all` to check the resolved dependency tree. Run `npm run bu
 
 ## Understand the safety checks
 
-- The CLI verifies `core`, `router`, `store` and `vite-plugin` under `vendor/` against the target snapshot or the known public starters for 1.0.0, 1.1.0, 1.2.0, 1.3.0 and 1.7.0. The unpublished 1.3.1 snapshot has its own checksums. Use manual migration for 1.4.0 through 1.6.0. It checks file paths and bytes, including extra files. It refuses mixed versions, local edits, unsupported snapshots and unexpected links.
+- The 1.9 development CLI verifies `core`, `router`, `store` and `vite-plugin` under `vendor/` against the target snapshot or the known public starters for 1.0.0, 1.1.0, 1.2.0, 1.3.0, 1.7.0 and 1.8.0. The unpublished 1.3.1 snapshot has its own checksums. Use manual migration for 1.4.0 through 1.6.0. It checks file paths and bytes, including extra files. It refuses mixed versions, local edits, unsupported snapshots and unexpected links.
 - A standalone npm project must retain all four `file:vendor/…` paths. If present, the npm lockfiles must use version 3. The CLI checks the vendor records, exact peer pins, installed copies or links and duplicate BingoX runtimes. Restore a matching lockfile and install mode before retrying. Use the [manual migration procedure](migration.md#upgrade-a-starter-project) for customized or unsupported layouts, using a fresh starter from your intended target version.
 - An npm workspace root or member needs a manual migration. Overlapping workspace patterns require a manual review when membership is ambiguous. A member can share a parent lockfile and installed modules even if both are absent in the member directory.
 - The CLI checks peer, regular and optional dependencies in local packages, installed packages and lockfiles. A private router copy can satisfy an ordinary dependency only when the corresponding tree contains a compatible version. It cannot satisfy a peer of its own parent. A linked local widget must point to the declared directory. A widget pinned to `bingox@1.7.0` blocks the upgrade. A range such as `^1.2.0` accepts both 1.7.0 and 1.8.0. A widget tested with just these versions can declare `1.7.0 || 1.8.0`. The CLI leaves third-party declarations intact.

@@ -104,6 +104,61 @@ The effect first prints 2. The two synchronous writes are batched and it then pr
 - `createRoot(dispose => ...)` manages subscriptions outside components. Save `dispose` and call it when finished.
 - `nextTick()` waits for queued updates to finish. The browser may paint later. Use `flushSync()` only when an external library needs to read the DOM synchronously.
 
+### DOM timing and transitions
+
+In the [1.9 development build](release.md#local-archives), import `onMounted`, `Transition` and `TransitionGroup` from `bingox/components`. An element `ref` still runs during setup. Use it to save the element, then read layout or start a library in `onMounted`. The callback runs once after insertion or hydration, before the usual `await nextTick()` resumes. A detached mount target stays detached. Server snapshots skip the callback, as do scopes disposed before the queue drains.
+
+```tsx
+import { onMounted, Transition, TransitionGroup } from 'bingox/components'
+
+function Panel() {
+  let panel!: HTMLDivElement
+  let color = 'navy'
+  onMounted(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      panel.style.setProperty('--width', entry.contentRect.width + 'px')
+    })
+    observer.observe(panel)
+    return () => observer.disconnect()
+  })
+  return (
+    <div ref={el => { panel = el }} style={{ color }}
+      onPointerMove={event => { panel.style.setProperty('--x', event.clientX + 'px') }}>
+      <button onClick={() => { color = 'teal' }}>Recolor</button>
+    </div>
+  )
+}
+
+function Gallery() {
+  let open = true
+  let ids = [1, 2, 3]
+  return (
+    <section>
+      <button onClick={() => { open = !open }}>Toggle</button>
+      <Transition show={open} leave={el => el.animate([{ opacity: 1 }, { opacity: 0 }], 160)}>
+        <Panel />
+      </Transition>
+      <button onClick={() => { ids = [...ids].reverse() }}>Reverse</button>
+      <ul>
+        <TransitionGroup each={ids} by={id => id} move>
+          {id => <li><button onClick={() => { ids = ids.filter(n => n !== id()) }}>Remove {id()}</button></li>}
+        </TransitionGroup>
+      </ul>
+    </section>
+  )
+}
+```
+
+Object styles update changed declarations and remove keys that disappear or become nullish. An unchanged declaration leaves an imperative edit in place. Keep a single writer for a property and its shorthand, such as `background` and `backgroundColor`. A CSS string still replaces the entire inline attribute. JSX pointer, composition, keyboard, animation and transition handlers infer native events and the specific HTML or SVG type of `currentTarget`. For example, `onCompositionEnd={event => save(event.currentTarget.value, event.data)}` on an input receives a `CompositionEvent`.
+
+Mount callbacks run in registration order and read state without subscribing. Calling `flushSync()` in setup or a ref does not force them to run before insertion. `nextTick()` includes the DOM updates they schedule. If hot replacement recreates the component, the old cleanup runs before the new mount callback. Return a synchronous disposer or call `onCleanup` to release resources. Put the callback in the component that owns the element so each new branch gets its own setup and cleanup.
+
+Both transition components require one element per child or keyed row. They add no wrapper. Client rendering, server rendering and hydration reject fragments, even if a fragment has just one element. A child component can return an element directly. Use a single container around multiple children. Keep the transition itself mounted and change `show` or `each`. Ordinary `For` still removes rows immediately. During leave the node stays in the DOM, inert, with its original scope. Restoring the same key cancels the leave and reuses that node. Its next enter hook sees the restored row data and index. Disposing the parent cancels animations and removes the subtree immediately.
+
+- The built-in fade uses `duration` in milliseconds (default 180). Set `appear` to animate the initial insertion. Enable `move` on a group for position changes. Built-in animations respect reduced motion and finish immediately when Web Animations is unavailable.
+- Custom `enter(element, signal)`, `leave(element, signal)` and `move(element, { x, y }, signal)` hooks can return an `Animation`, a promise, or nothing for immediate completion. Return a finite animation or settle the promise to finish leaving. Handle reduced motion and cancel custom asynchronous work on abort. BingoX cancels returned animations itself.
+- Failed hooks release the pending transition and call `onError(error)` or log the error. Cancellation is silent.
+
 ## 4. Shared state, routing and lazy loading
 
 The generated app resolves `bingox`, `@bingox/store`, `@bingox/router` and `@bingox/vite-plugin` from [its local packages](getting-started.md#keep-the-starter-packages-together). The [store admin example](../examples/playground/src/admin/Admin.tsx) combines the three runtime packages. In the [repository playground](../README.md#run-the-playground), try the inventory filter at `#/admin/inventory?stock=low`.

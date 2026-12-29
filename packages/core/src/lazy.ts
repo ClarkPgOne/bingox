@@ -22,7 +22,7 @@ export function lazy<P extends object = object>(
     Promise.resolve()
       .then(load)
       .then(({ default: view }) => {
-        if (typeof view !== 'function') throw new Error('BingoX: missing default component')
+        if (typeof view !== 'function') throw Error('BingoX: missing default component')
         pending = undefined
         state.value = loaded = (props) => component(view, props)
       })

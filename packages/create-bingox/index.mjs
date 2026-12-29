@@ -91,6 +91,8 @@ await run(async (target, name, template) => {
             'row-key',
             'boundary',
             'component-bindings',
+            'lifecycle',
+            'transition',
             'readonly-context',
             'draft-context',
             'error-context',

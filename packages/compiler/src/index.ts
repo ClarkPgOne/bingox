@@ -150,6 +150,8 @@ function transformState(
       let inferred: ReturnType<typeof inferCalculation> = false
       if (kind === 'let') {
         mode = 'signal'
+        // A typed ref such as let node!: HTMLElement now has an initializer.
+        path.node.definite = null
         path.node.init = t.callExpression(helper(deep ? 'deepSignal' : 'signal'), [
           init ?? t.unaryExpression('void', t.numericLiteral(0)),
         ])

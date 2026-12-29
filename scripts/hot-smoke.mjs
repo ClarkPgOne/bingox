@@ -99,7 +99,17 @@ async function exercise(page, server, changes, file, source, panelFile, leafFile
   await input.evaluate((node) => node.setSelectionRange(1, 3, 'backward'))
 
   async function check(count, cleanups, child = 1) {
+    // Vite can dispose a module before the replacement finishes loading.
+    // A same-source retry has no new heading to identify the fresh instance.
+    await page.waitForFunction((n) => Number(document.body.dataset.mounts) >= n, cleanups + 1)
     assert.equal(await page.locator('body').getAttribute('data-cleanups'), String(cleanups))
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const { mounts, disposals } = document.body.dataset
+        return [Number(mounts), Number(disposals)]
+      }),
+      [cleanups + 1, cleanups],
+    )
     assert.equal(counts.updates, cleanups)
     assert.equal(counts.saves, cleanups)
     assert.equal(await counter.innerText(), 'Clicks: ' + count)
@@ -293,7 +303,6 @@ async function exercise(page, server, changes, file, source, panelFile, leafFile
   await page.getByRole('heading', { name: 'Moved list and tree' }).waitFor()
   await check(8, 12, 9)
   save(file, source)
-  await page.waitForFunction(() => document.body.dataset.cleanups === '13')
   await check(8, 13, 9)
   assert.ok(counts.duplicates >= 2)
   assert.equal(counts.notifications, counts.saves + counts.duplicates)
@@ -364,7 +373,8 @@ export function Repeated() {
   const source = readFileSync(file, 'utf8')
     .replace(
       'function App()',
-      `import { Editor, Repeated, Draft } from './Panel'
+      `import { onMounted } from 'bingox/components'
+import { Editor, Repeated, Draft } from './Panel'
 import { Branch, RowDraft } from './Panel'
 type Item = { id: string; children?: Item[] }
 function Outline(props: { key: string; item: Item }): JSX.Element {
@@ -396,6 +406,16 @@ function App()`,
       'let count = 0',
       `let count = 0
   let enabled = false
+  onMounted(() => {
+    const data = document.body.dataset
+    if (Number(data.mounts ?? 0) !== Number(data.disposals ?? 0))
+      throw Error('Previous mount still active')
+    data.mounts = String(Number(data.mounts ?? 0) + 1)
+    data.disposals ??= '0'
+    return () => {
+      data.disposals = String(Number(data.disposals) + 1)
+    }
+  })
   onCleanup(() => {
     const data = document.body.dataset
     data.cleanups = String(Number(data.cleanups) + 1)

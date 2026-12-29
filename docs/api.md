@@ -2,6 +2,16 @@
 
 Use the runtime and JSX compiler from the same build. The current stable release is [BingoX 1.8.0](release.md). Combine the additions for each version with the 1.0 compatibility surface. For 1.2.0 packages, start at [1.2](#new-in-12) and combine its additions with the 1.1 and 1.0 tables. The [starter](getting-started.md) includes the router, store and Vite plugin under `vendor/`. Import those packages by their `@bingox/` names inside the starter. The standalone `bingox` package supplies the runtime entries and styles below. The compiler ships inside the plugin, with no separate compiler install.
 
+## New in 1.9 development builds
+
+These exports require the local 1.9 build. The 1.8.0 starter and runtime retain their original APIs.
+
+| Module | Runtime names | Type-only names |
+| --- | --- | --- |
+| `bingox/components` | `onMounted`, `Transition`, `TransitionGroup` | `TransitionHook`, `TransitionProps`, `TransitionGroupProps` |
+
+See [DOM timing and transitions](guide.md#dom-timing-and-transitions) for mounting, style updates and keyed list animation. JSX infers native event payloads for both HTML and SVG elements. The event's `currentTarget` has the element type. Existing `onClick` handlers continue to accept `MouseEvent`.
+
 ## New in 1.8
 
 The [ordered stream boundary API](server.md#recover-independent-stream-boundaries) is optional. Existing ordered sections keep their original markup. Both error handlers receive an optional public `boundary` ID in `RenderErrorContext`.

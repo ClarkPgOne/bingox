@@ -151,6 +151,11 @@ function rollback(error: unknown, task: Task): never {
   return reportErrors(errors)
 }
 
+/** @internal Detect a nested synchronous flush during setup or insertion. */
+export function hasOwner() {
+  return !!owner
+}
+
 /** @internal A reader may unmount its owner during a nested insertion. */
 export function ownerStopped() {
   return owner?.stopped
@@ -163,13 +168,11 @@ export class Scope {
   add(fn: Task) {
     ;(this.tasks ??= []).push(fn)
   }
-  // Roots and attached observers register one private handle each. Look from
-  // the front for those handles unless the tail matches. Other callbacks may
-  // repeat, so they must always remove the newest matching registration.
-  delete(fn: Task, unique?: boolean) {
+  // Remove the newest registration, including repeated cleanup callbacks.
+  delete(fn: Task) {
     const tasks = this.tasks
     if (tasks) {
-      const i = unique && tasks.at(-1) !== fn ? tasks.indexOf(fn) : tasks.lastIndexOf(fn)
+      const i = tasks.lastIndexOf(fn)
       if (i >= 0) tasks.splice(i, 1)
     }
   }
@@ -217,7 +220,7 @@ export function createRoot<T>(setup: (dispose: Cleanup) => T, detached?: boolean
   let parent = detached ? undefined : owner
   parent?.add(dispose)
   function dispose() {
-    parent?.delete(dispose, true)
+    parent?.delete(dispose)
     parent = undefined
     scope.stopped = true
     scope.clear()
@@ -313,13 +316,9 @@ export class Cell<T> extends Dependency implements Signal<T> {
     return !active && defaults ? (defaults(this) as T) : this.data
   }
   set value(next: T) {
-    this.write(next)
-  }
-  // Low-level callers can exclude an observer when forwarding a value.
-  write(next: T, except?: Reaction) {
     if (Object.is(this.data, next)) return
     this.data = next
-    this.notify(except)
+    this.notify()
   }
 }
 
@@ -377,7 +376,7 @@ export abstract class Reaction<Result = unknown> extends Scope {
     if (this.stopped) return
     this.stopped = true
     cancel(this)
-    this.parent?.delete(this, true)
+    this.parent?.delete(this)
     this.parent = this.context = undefined
     this.#reset()
   }
@@ -493,7 +492,7 @@ class Computed<T> extends Reaction implements ReadonlySignal<T> {
     // The optional draft projection decides whether this cache remains valid.
     if (this.stopped) return untrack(this.#read)
     if (!active && defaults) return defaults(this, this.#read, this.context, this.#dirty) as T
-    if (this.#dirty === null) throw new Error('BingoX: circular computed')
+    if (this.#dirty === null) throw Error('BingoX: circular computed')
     this.#dep.track()
     if (this.#dirty) this.run(true)
     // The read itself may dispose its owner. Return that result without retaining it.
