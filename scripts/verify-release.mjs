@@ -71,6 +71,7 @@ for (const [channel, names] of [
     files[file] = hash(data)
     const pkg = JSON.parse(unpack(path, 'package/package.json'))
     assert.equal(pkg.name, name)
+    assert.equal(pkg.homepage, 'https://bingox.tech/')
     assert.equal(pkg.version, version)
     if (channel === 'npm') {
       assert.equal(pkg.private, undefined)

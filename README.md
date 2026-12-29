@@ -1,5 +1,9 @@
 # BingoX 1.9.0-dev.0
 
+[BingoX](https://bingox.tech/) · [Documentation](https://bingox.tech/docs/) · [Playground](https://play.bingox.tech/) · [BingoX UI](https://ui.bingox.tech/) · [Motion](https://motion.bingox.tech/) · [Icons](https://icons.bingox.tech/) · [Admin](https://admin.bingox.tech/)
+
+The project domains are assigned. Public launch is pending.
+
 This checkout contains the [1.9 development build](docs/guide.md#dom-timing-and-transitions). The registry commands below install the stable 1.8.0 release. Use the [local starter](docs/release.md#local-archives) for the new lifecycle and event types.
 
 **Write state with `let`. Update the DOM where the value changes.**

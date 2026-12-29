@@ -2,6 +2,12 @@
 
 > BingoX compiles TypeScript and JSX components to direct DOM updates. Each binding tracks the values it reads.
 
+## Project addresses
+
+[BingoX](https://bingox.tech/) · [Documentation](https://bingox.tech/docs/) · [Playground](https://play.bingox.tech/)
+
+Public launch is pending. The versioned source links below remain available independently.
+
 ## Setup
 
 Use Node.js 22.18 or newer. Run `npm create bingox@1.8.0 my-app` with a new lowercase folder name, then `cd my-app`, `npm install` and `npm run dev`. Edit `src/main.tsx` and run `npm run build` for production.

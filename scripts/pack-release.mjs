@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { buildStable } from './stable.mjs'
 
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'))
-const { version, engines } = json('package.json')
+const { version, engines, homepage } = json('package.json')
 const registry = process.argv.includes('--npm')
 const output = resolve('dist/development', registry ? 'npm' : 'release', version)
 const temp = mkdtempSync(join(tmpdir(), 'bingox-pack-'))
@@ -57,7 +57,7 @@ function assemble(packages) {
       url: 'git+https://github.com/ClarkPgOne/bingox.git',
       directory: 'packages/' + dir,
     }
-    pkg.homepage = 'https://github.com/ClarkPgOne/bingox#readme'
+    pkg.homepage = homepage
     if (dir === 'create-bingox') {
       // Assemble the starter once. npm ignores nested .gitignore files.
       execFileSync(process.execPath, [join(src, 'index.mjs'), join(dest, 'template')])
@@ -137,7 +137,7 @@ function publishable(
     url: 'git+https://github.com/ClarkPgOne/bingox.git',
     directory: 'packages/' + dir,
   }
-  pkg.homepage = 'https://github.com/ClarkPgOne/bingox#readme'
+  pkg.homepage = homepage
   pkg.bugs = { url: 'https://github.com/ClarkPgOne/bingox/issues' }
   pkg.publishConfig = { registry: 'https://registry.npmjs.org/', access: 'public' }
   copyFileSync(join('packages', dir, 'README.md'), join(dest, 'README.md'))
