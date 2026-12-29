@@ -54,6 +54,7 @@ type Helper =
   | 'signal'
   | 'branch'
   | 'branchGuard'
+  | 'childSlots'
   | 'selectSource'
   | 'traceList'
   | 'computed'
@@ -791,7 +792,6 @@ function plugin({
                 )
                 continue
               }
-              if (name && !native && branches) branches.guard(expr, path, tracked)
               children.push(
                 (!name || native) && !built.has(expr)
                   ? (branches?.reader(expr) ?? lazy(expr))
@@ -859,11 +859,14 @@ function plugin({
               args,
             )
           } else {
+            if (children.length === 1) branches?.guard(children[0], path, tracked)
             if (children.length)
               props.push(
                 getter(
                   'children',
-                  children.length === 1 ? children[0] : t.arrayExpression(children),
+                  children.length === 1
+                    ? children[0]
+                    : (branches?.siblings(children) ?? t.arrayExpression(children)),
                 ),
               )
             // Evaluate only the selector in the surrounding binding. Component setup
@@ -969,7 +972,10 @@ function plugin({
           const source =
             key === 'traceList'
               ? 'bingox/debug'
-              : key === 'branch' || key === 'branchGuard' || key === 'selectSource'
+              : key === 'branch' ||
+                  key === 'branchGuard' ||
+                  key === 'childSlots' ||
+                  key === 'selectSource'
                 ? 'bingox/components'
                 : key === 'smartInput' || key === 'formElement'
                   ? 'bingox/forms'

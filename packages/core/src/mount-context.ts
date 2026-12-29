@@ -1,6 +1,6 @@
 // The portable starter bundles this private bridge with the main entry.
 // Both paths share the same mounted roots and active dependency observer.
-export { beforeMountClear, releaseMount } from '@bingox/runtime-dom'
+export { beforeMountClear, childReaders, releaseMount } from '@bingox/runtime-dom'
 export {
   Reaction,
   canSelectChild,

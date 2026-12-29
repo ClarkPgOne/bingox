@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import ts from 'typescript'
 import { expect, it, vi } from 'vitest'
 import { compile, type CompilerDiagnostic } from '@bingox/compiler'
@@ -23,6 +26,47 @@ it('reports structured TypeScript and BingoX diagnostics from an in-memory TSX f
     ]),
   )
   service.dispose()
+})
+
+it('uses the TypeScript project path for linked dependency types without losing overlays', () => {
+  const root = mkdtempSync(join(tmpdir(), 'bingox-linked-ui-'))
+  const pkg = join(root, 'vendor')
+  const linked = join(root, 'node_modules', 'widget')
+  const source = "import type { Item } from 'widget'; const x: Item = 'overlay'"
+  const options = {
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    module: ts.ModuleKind.ESNext,
+  }
+  try {
+    mkdirSync(pkg)
+    mkdirSync(join(root, 'node_modules'))
+    writeFileSync(join(pkg, 'index.d.ts'), 'export type Item = number')
+    symlinkSync(pkg, linked, 'junction')
+    const file = join(root, 'Entry.tsx')
+    writeFileSync(file, source)
+    const project = ts.createProgram([file], options)
+    const service = createBingoLanguageService(file, source, {
+      currentDirectory: root,
+      compilerOptions: options,
+    })
+    try {
+      const dependency = (program: ts.Program) =>
+        program
+          .getSourceFiles()
+          .find(
+            (f) => f.fileName.endsWith('/index.d.ts') && f.fileName.includes('bingox-linked-ui-'),
+          )?.fileName
+      const expected = dependency(project)
+      expect(expected).toBeTruthy()
+      expect(dependency(service.languageService.getProgram()!)).toBe(expected)
+      service.updateFile(join(linked, 'index.d.ts'), 'export type Item = string')
+      expect(service.getDiagnostics(file)).toEqual([])
+    } finally {
+      service.dispose()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 it('updates a file and keeps language-service diagnostics in memory', () => {

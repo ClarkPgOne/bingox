@@ -23,7 +23,11 @@ const fixture = componentFixture(
     function App() {
       window.edit = { draft, nextTick, events }
       return <section>
-        <Dialog>{draft.value && <div><Field name={draft.value.name}/></div>}</Dialog>
+        <Dialog>{draft.value && <Dialog>
+          <Field name={draft.value.name}/>
+          {!!draft.value.name.length && <b>{draft.value.name}</b>}
+          {draft.value.name.length > 3 ? <i>long</i> : null}
+        </Dialog>}</Dialog>
         {open.value && <Field name={draft.value.name}/>}
       </section>
     }
@@ -78,6 +82,13 @@ for (const engine of [chromium, firefox, webkit]) {
           }),
           [true, true, name.length, name, name, name],
         )
+        assert.equal(await page.locator('b').textContent(), name)
+        assert.equal(await page.locator('i').count(), 1)
+        await input.selectText()
+        await page.keyboard.press('Backspace')
+        await page.evaluate(() => window.edit.nextTick())
+        assert.equal(await page.locator('b, i').count(), 0)
+        assert.ok(await node.evaluate((el) => el === document.activeElement))
       }
       const lifecycle = await page.evaluate(async () => {
         const { draft, nextTick, events } = window.edit

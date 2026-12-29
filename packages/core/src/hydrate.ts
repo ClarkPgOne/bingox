@@ -23,7 +23,7 @@ import {
   transitionSource,
   type TransitionGroupProps,
 } from './transition.js'
-import { beforeMountClear, releaseMount } from './mount-context.js'
+import { beforeMountClear, childReaders, releaseMount } from './mount-context.js'
 import { inject, provide } from './components.js'
 import { boundaryAttribute, boundaryEnd, checkBoundaryId } from './boundary.js'
 import { claimPreedits, observePreedits, preedit } from './preedit.js'
@@ -264,7 +264,8 @@ function scalar(value: unknown): value is number | string | bigint {
 function consume(pos: Position, value: unknown) {
   if (value == null || typeof value === 'boolean') return
   if (value instanceof Claim) value.run(pos)
-  else if (Array.isArray(value)) for (const item of value) consume(pos, item)
+  else if (Array.isArray(value))
+    for (const item of childReaders.get(value)?.() ?? value) consume(pos, item)
   else if (typeof value === 'function') dynamic(pos, value as () => unknown)
   else if (scalar(value)) pos.text(String(value))
   else if (value instanceof Node) {

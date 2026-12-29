@@ -38,6 +38,89 @@ describe('selected JSX branch ownership', () => {
     }
   })
 
+  it('updates only conditional siblings of a field, including nested choices and keys', async () => {
+    const draft = signal({ name: '', count: 0, key: 1 })
+    const removed: number[] = []
+    function Pair(p: { children: Child }) {
+      return (
+        <aside>
+          {p.children}
+          {p.children}
+        </aside>
+      )
+    }
+    function Item(p: { key: number }) {
+      const key = p.key
+      onCleanup(() => removed.push(key))
+      return <b>{p.key}</b>
+    }
+    const root = document.createElement('main')
+    const stop = mount(
+      () => (
+        <Pair>
+          <input value={draft.value.name} />
+          {draft.value.count &&
+            (draft.value.count > 1 ? <Item key={draft.value.key} /> : <i>one</i>)}
+          {!draft.value.count && <em>empty</em>}
+        </Pair>
+      ),
+      root,
+    )
+    try {
+      const fields = [...root.querySelectorAll('input')]
+      const empty = root.querySelector('em')
+      expect(root.textContent).toBe('0empty0empty')
+      for (const count of [0, 1, 2, 3, 4, 0]) {
+        const first = root.querySelector('b')
+        draft.value = { name: 'N' + count, count, key: count >= 4 ? 2 : 1 }
+        await nextTick()
+        fields.forEach((field, i) => {
+          expect(root.querySelectorAll('input')[i]).toBe(field)
+          expect(field.value).toBe('N' + count)
+        })
+        if (!count && !removed.length) expect(root.querySelector('em')).toBe(empty)
+        if (count === 3) expect(root.querySelector('b')).toBe(first)
+        if (count === 4) expect(root.querySelector('b')).not.toBe(first)
+        expect(root.textContent).toBe(
+          (!count ? '0empty' : count === 1 ? 'one' : count < 4 ? '1' : '2').repeat(2),
+        )
+      }
+      expect(removed).toEqual([1, 1, 2, 2])
+    } finally {
+      stop()
+    }
+  })
+
+  it('keeps ordinary child array inspection synchronous and free of internal readers', async () => {
+    const count = signal(0)
+    let read!: () => Child
+    function Inspect(p: { children: Child }) {
+      const value = computed(() => (p.children as Child[])[1])
+      read = () => value.value
+      return <aside>{(p.children as Child[]).map((child) => typeof child)}</aside>
+    }
+    const root = document.createElement('main')
+    const stop = mount(
+      () => (
+        <Inspect>
+          <i />
+          {count.value && <b />}
+        </Inspect>
+      ),
+      root,
+    )
+    try {
+      expect(read()).toBe(0)
+      expect(root.textContent).toBe('objectnumber')
+      count.value = 1
+      expect(read()).toBeInstanceOf(HTMLElement)
+      await nextTick()
+      expect(root.textContent).toBe('objectobject')
+    } finally {
+      stop()
+    }
+  })
+
   it('retains independently rendered children and returns the original falsy operand', async () => {
     const draft = signal<{ name: string } | 0 | null>({ name: 'Ana' })
     const name = () => (draft.value || { name: '' }).name

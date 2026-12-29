@@ -10,7 +10,7 @@ import {
 
 import { append, Binding, fragment, type Child } from './children.js'
 export { For, listBlock } from './list.js'
-export { fragment, type Child } from './children.js'
+export { childReaders, fragment, type Child } from './children.js'
 export type { ForProps } from './list.js'
 export type { DOMAttributes } from './jsx.js'
 

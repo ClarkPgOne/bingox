@@ -20,6 +20,9 @@ export class Block {
   }
 }
 
+/** @internal Only direct DOM consumption unfolds compiled sibling readers. */
+export const childReaders = new WeakMap<readonly Child[], () => Child[]>()
+
 // Sequential scalar writes often share an edit format. After a same-width
 // edit, check the live string first. The hint never caches a node or value,
 // and either branch still verifies the current DOM contents.
@@ -131,7 +134,7 @@ export class Binding<Row extends object = never> extends Reaction<Child> {
 export function append(parent: Node, child: Child, before: Node | null = null) {
   // Arrays and callable proxies can be consumed without probing their prototypes.
   if (Array.isArray(child)) {
-    for (const item of child) {
+    for (const item of childReaders.get(child)?.() ?? child) {
       if (ownerStopped()) break
       append(parent, item, before)
     }

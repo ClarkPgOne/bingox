@@ -1,5 +1,5 @@
 import { Dependency, effect, type Child } from './index.js'
-import { canSelectChild, selectSource } from './mount-context.js'
+import { canSelectChild, childReaders, selectSource } from './mount-context.js'
 
 // The compiler creates one slot per child, shared by mounting and hydration.
 // Reconcile at the selector's queue position. Enqueuing a second job here
@@ -29,6 +29,64 @@ export function branchGuard(source: { readonly value: unknown }) {
     () => source.value,
     () => true,
   )()
+}
+
+// Inspecting children must preserve the actual JS value (including 0), and
+// must not install render effects in setup, computed reads or array methods.
+function evaluate(...[test, yes, no, yesKey, noKey]: Parameters<typeof branch>): Child {
+  const value = test()
+  return value ? yes(yesKey?.()) : no ? no(noKey?.()) : (value as Child)
+}
+
+type Choice = (select: typeof evaluate) => Child
+
+/** @internal Give each conditional sibling its own DOM reader. The public
+ * children array still exposes values, never internal reader functions.
+ */
+export function childSlots(values: (Child | Choice)[], ...indexes: number[]): Child[] {
+  const children = values as Child[]
+  const direct = canSelectChild()
+  let projecting = false
+  for (const index of indexes) {
+    const choose = values[index] as Choice
+    if (!direct) {
+      children[index] = choose(evaluate)
+      continue
+    }
+    // Access before insertion (e.g. filtering or inspecting the children)
+    // materializes this slot normally, preserving identity on repeated reads.
+    function set(value: Child) {
+      Object.defineProperty(children, index, {
+        value,
+        writable: true,
+        configurable: true,
+        enumerable: true,
+      })
+    }
+    Object.defineProperty(children, index, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        if (projecting) return () => choose(branch)
+        const value = choose(evaluate)
+        set(value)
+        return value
+      },
+      set,
+    })
+  }
+  // Copy on insertion so edits to the public array are respected. No marker
+  // is added to ordinary arrays or exposed to component iteration.
+  if (direct)
+    childReaders.set(children, () => {
+      projecting = true
+      try {
+        return Array.prototype.slice.call(children)
+      } finally {
+        projecting = false
+      }
+    })
+  return children
 }
 
 /** @internal Compiled JSX selection. Keep child effects outside the selector. */

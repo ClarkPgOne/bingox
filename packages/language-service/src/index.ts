@@ -136,6 +136,12 @@ export function createBingoLanguageService(
       const path = filePath(filename, currentDirectory)
       return files.get(path)?.text ?? ts.sys.readFile(path)
     },
+    // Match createProgram for workspace links. An editor may have an
+    // in-memory file at the linked path that must win over the disk file.
+    realpath: (filename) => {
+      const path = filePath(filename, currentDirectory)
+      return files.has(path) ? path : (ts.sys.realpath?.(path) ?? path)
+    },
     readDirectory: ts.sys.readDirectory,
     getNewLine: () => ts.sys.newLine,
     getProjectVersion: () => String(projectVersion),

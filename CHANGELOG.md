@@ -1,5 +1,10 @@
 # Changelog
 
+## BingoX 1.9.0-dev.2
+
+- Preserve input focus and selection when conditional JSX siblings change inside a component. Direct rendering and hydration update each conditional independently.
+- Resolve linked dependency types consistently in the editor and TypeScript projects while honoring in-memory files.
+
 ## BingoX 1.9.0-dev.1
 
 - Keep DOM events fired during rendering from subscribing the parent layout to form values. Moving a focused input no longer causes later edits to re-render the surrounding layout.

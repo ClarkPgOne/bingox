@@ -4,7 +4,7 @@ Use the **target** version of `create-bingox` for both checks and upgrades. The 
 
 ## Test the 1.9 development build
 
-For a copy of a 1.8.0 app, build the [local packages](release.md#npm-packages) in the framework checkout. Set `STARTER` to the absolute path of the resulting `create-bingox-1.9.0-dev.1.tgz`. Run the following commands in the app copy.
+For a copy of a 1.8.0 app, build the [local packages](release.md#npm-packages) in the framework checkout. Set `STARTER` to the absolute path of the resulting `create-bingox-1.9.0-dev.2.tgz`. Run the following commands in the app copy.
 
 ```sh
 npm exec --offline --yes --package="$STARTER" -- create-bingox doctor

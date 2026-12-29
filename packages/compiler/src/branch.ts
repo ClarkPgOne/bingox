@@ -5,7 +5,7 @@ import { reactiveOrigin, unwrap } from './automatic.js'
 export function branchReaders(
   program: NodePath<t.Program>,
   built: WeakSet<t.Expression>,
-  helper: (name: 'branch' | 'branchGuard') => t.Identifier,
+  helper: (name: 'branch' | 'branchGuard' | 'childSlots') => t.Identifier,
 ) {
   const candidates = new WeakSet<t.ArrowFunctionExpression>()
   const keys = new WeakMap<t.Expression, t.ReturnStatement>()
@@ -26,15 +26,15 @@ export function branchReaders(
     return { view: t.arrowFunctionExpression([], expr), key: undefined }
   }
 
-  function lower(expr: t.Expression): t.CallExpression | undefined {
+  function lower(expr: t.Expression, select?: t.Identifier): t.CallExpression | undefined {
     const node = unwrap(expr)
     const ternary = t.isConditionalExpression(node)
     if (!ternary && !t.isLogicalExpression(node, { operator: '&&' })) return
     const yes = ternary ? node.consequent : node.right
     const no = ternary ? node.alternate : undefined
     // Each nested choice starts observing only after the outer arm is selected.
-    const innerYes = lower(yes)
-    const innerNo = no && lower(no)
+    const innerYes = lower(yes, select)
+    const innerNo = no && lower(no, select)
     if (
       !innerYes &&
       !innerNo &&
@@ -51,13 +51,28 @@ export function branchReaders(
     if (b || a.key) args.push(b?.view ?? t.nullLiteral())
     if (a.key || b?.key) args.push(a.key ?? t.nullLiteral())
     if (b?.key) args.push(b.key)
-    return t.callExpression(helper('branch'), args)
+    return t.callExpression(select ?? helper('branch'), args)
   }
 
   return {
     key(node: t.Expression, method: t.ObjectMethod) {
       const statement = method.body.body[0]
       if (t.isReturnStatement(statement)) keys.set(node, statement)
+    },
+    siblings(children: t.Expression[]) {
+      const indexes: t.Expression[] = []
+      const values = children.map((child, index) => {
+        const node = unwrap(child)
+        if (!t.isConditionalExpression(node) && !t.isLogicalExpression(node, { operator: '&&' }))
+          return child
+        const select = program.scope.generateUidIdentifier('select')
+        const choice = lower(child, select)
+        if (!choice) return child
+        indexes.push(t.numericLiteral(index))
+        return t.arrowFunctionExpression([select], choice)
+      })
+      const array = t.arrayExpression(values)
+      return indexes.length ? t.callExpression(helper('childSlots'), [array, ...indexes]) : array
     },
     // A component may inspect, return or render its children more than once.
     // Keep the getter lazy and only project a known signal test, never an arbitrary
