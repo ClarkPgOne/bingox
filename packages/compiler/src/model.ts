@@ -151,6 +151,13 @@ export function checkBinding(
     throw compilerError(path, 'BINGO_DERIVED_BINDING')
 }
 
+export function isModelName(name: string) {
+  return (
+    /^[a-z][a-zA-Z0-9_$]*$/.test(name) &&
+    !/^(children|ref|key|constructor|prototype)$|^onUpdate[A-Z]/.test(name)
+  )
+}
+
 export function componentModel(
   path: NodePath,
   name: string,
@@ -159,8 +166,7 @@ export function componentModel(
 ) {
   const event = 'onUpdate' + name.charAt(0).toUpperCase() + name.slice(1)
   if (
-    !/^[a-z][a-zA-Z0-9_$]*$/.test(name) ||
-    /^(children|ref|key|constructor|prototype)$|^onUpdate[A-Z]/.test(name) ||
+    !isModelName(name) ||
     !t.isMemberExpression(expr) ||
     attrs.some((attr) => {
       if (attr === path.node || !t.isJSXAttribute(attr)) return false

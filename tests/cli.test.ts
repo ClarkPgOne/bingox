@@ -189,7 +189,7 @@ it('shares core across starter packages and resolves their declarations', () => 
     `
     import { createRoot, effect, flushSync } from 'bingox'
     import { createRef } from 'bingox/components'
-    import { formElement, queryParam } from 'bingox/forms'
+    import { createNestedForm, formElement, queryParam, type NestedSnapshot } from 'bingox/forms'
     import { action } from 'bingox/async'
     import { sumBy, avgBy, countBy, groupBy } from 'bingox/compute'
     import { remember, type RememberProps } from 'bingox/memory'
@@ -207,6 +207,9 @@ it('shares core across starter packages and resolves their declarations', () => 
       location: new URL('https://example.test/#/'),
     })
     const scope: RememberProps = { id: 'line', account: 'demo', version: 2, children: null }
+    const editor = createNestedForm(() => ({ tags: ['first'] }), () => {})
+    const sent: NestedSnapshot<{tags: string[]}> = editor.snapshot()
+    if (sent.tags[0] !== 'first') throw Error('Invalid nested form snapshot')
     const candidate = createRoot(dispose => {
       // URL values can differ from their literal defaults.
       const page = queryParam.cell('page', 1)

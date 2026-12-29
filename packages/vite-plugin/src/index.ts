@@ -190,6 +190,14 @@ export default function bingo(options: BingoPluginOptions = {}): BingoPlugin {
               : options.hydrate === true),
           hot: hot && !context?.ssr && !compiled,
           hotRuntime: hotId,
+          onWarning:
+            dev && !context?.ssr && !compiled
+              ? (d) =>
+                  this?.warn?.(
+                    { message: '[' + d.code + '] ' + d.message + '\n' + d.hint },
+                    d.line === undefined ? undefined : { line: d.line, column: d.column ?? 0 },
+                  )
+              : undefined,
         })
         if (output.map && moduleName !== filename)
           output.map.sources = output.map.sources.map((source) =>

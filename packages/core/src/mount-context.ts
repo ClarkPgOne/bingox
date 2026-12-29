@@ -1,5 +1,5 @@
 // The portable starter bundles this private bridge with the main entry.
 // Both paths share the same mounted roots and active dependency observer.
 export { beforeMountClear, releaseMount } from '@bingox/runtime-dom'
-export { Reaction, hasOwner, draftValue, withDefaults } from '@bingox/reactivity'
+export { Reaction, selectSource, hasOwner, draftValue, withDefaults } from '@bingox/reactivity'
 export { deferMount } from '@bingox/scheduler'

@@ -1,5 +1,6 @@
 import { template, type NodePath } from '@babel/core'
 import * as t from '@babel/types'
+import { keyedComponentRows } from './keyed.js'
 
 // Only a standalone entry can accept its own replacement without leaving importers
 // pointing at stale exports. Other modules continue to use Vite's normal propagation.
@@ -353,7 +354,10 @@ function sites(root: t.Node, helpers: Helpers, path: NodePath) {
     if (!t.isIdentifier(node.callee)) return
     const name = node.callee.name
     if (name === helpers.get('component')?.name && t.isIdentifier(view)) {
-      const key = instanceKey(props)
+      const key =
+        row && keyedComponentRows.has(row.render) && row.render.body === node
+          ? null
+          : instanceKey(props)
       if (key === undefined || (branch && key === null)) return
       add(view.name, node, { key, branch, row })
       return

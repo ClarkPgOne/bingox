@@ -82,3 +82,7 @@ The extension declares no host permissions, background worker or content script.
 Run `npm run test:devtools` to check the built panel with a real playground and a test adapter for Chromium's Developer Tools transport. Unit tests cover snapshot limits, redaction and cleanup.
 
 For a full end-to-end check, install the full Chromium build for this workspace with `pnpm exec playwright install --no-shell chromium` and run `npm run test:extension`. Alternatively, set `BINGO_TEST_CHROMIUM` to the matching Chromium executable. The check loads the unpacked extension in a temporary browser profile, opens the BingoX tab and verifies two subtotal changes, their nested input path and the connection filter. Switching to Counter verifies removal of the old cart events. Only this test relies on the pinned Chromium version's internal tab selector. The extension uses the public DevTools APIs.
+
+## List rebuilds
+
+In 1.9 development builds, enable compiler debugging and connect the trace as described above. Search the Computed timeline for `List rebuild`. A recognized keyed map that fell back to ordinary JSX reports its filename and source position when its reader runs again. The first render does not count as a rebuild. Inputs list named traced dependencies when available. Row values and keys are never captured by this event. This view does not instrument unkeyed JavaScript or count keyed DOM moves.

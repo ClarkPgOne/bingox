@@ -90,7 +90,7 @@ const plugin = bingo({
 
 | Code                      | Suggested repair                                                                                                                                                         |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `BINGO_FORM_BINDING`      | Use one [extended form binding](forms.md) on a compatible control without a competing value.                                                                             |
+| `BINGO_FORM_BINDING`      | Use one compatible binding. For [committed text](forms.md#committed-text), check the input type and remove competing value writes.                                                                             |
 | `BINGO_COMPONENT_BINDING` | Bind a writable target to one model name and remove competing props or update listeners.                                                                                 |
 | `BINGO_PROP_BINDING`      | Treat props as read-only. Emit an update or use a writable signal.                                                                                                       |
 | `BINGO_CONTEXT_READ`      | Declare a read as `const value = Token.use()` and request updates with `Token.useSetter()` when the provider grants them.                                                |
@@ -119,6 +119,10 @@ These codes cover compilation. A runtime exception from a component, a failed re
 The compiler checks native controls and component models for read-only targets. For example, `<input bind:value={total.value} />` fails when `total` is a `computed` handle. Use `value={total.value}` to display the result or bind a writable input to the calculation.
 
 A locally defined context also protects nested fields. With `const profile = Profile.use()`, bind a writable draft or call the authorized setter from an event handler. A target such as `<Field bind:value={profile.name} />` reports `BINGO_CONTEXT_READ` when the compiler can resolve the context in that module. The check follows constant aliases, nested object and array destructuring, and optional property reads. Rest copies can replace their own fields, but their nested records still belong to the context. Defaults and other expressions that can supply a separate writable draft may require a runtime check. Unknown imports can expose unrelated methods called `use()`. Runtime checks still protect read-only context views across modules.
+
+### Keyed map warnings
+
+The 1.9 development compiler reports `BINGO_KEYED_MAP` for a recognizable keyed map that must keep ordinary mapping behavior. Vite shows the warning during development. Direct callers can supply `compile(source, { onWarning: diagnostic => console.warn(diagnostic.hint) })`. Use a [stable row key](automatic.md#reusing-rows) or an explicit `For` for complex row renderers. This warning leaves JavaScript evaluation intact.
 
 ## Describe component exports
 
@@ -158,7 +162,7 @@ const cards = describeComponents(file.text, {
 })
 ```
 
-Reuse the same program for multiple files. An absent file or a stale source string raises a diagnostic. The project path prints each prop's type using the checker, so optional values can include `undefined` under strict null checks. A union of prop shapes, a free type parameter or an index signature produces `null`. Check the project's own TypeScript diagnostics before consuming the metadata. Discovery still covers only JSX functions defined and exported by the supplied file.
+Reuse the same program for multiple files. An absent file or a stale source string raises a diagnostic. The project path prints each prop's type using the checker, so optional values can include `undefined` under strict null checks. The 1.9 development compiler describes finite unions with a combined prop list and optional `branches` arrays. Inspect each branch for conditional requirements. Free type parameters and open index signatures can still produce `null`. A statically known literal default appears as source text in `defaultValue`. Check the project's own TypeScript diagnostics before consuming the metadata. Discovery still covers only JSX functions defined and exported by the supplied file.
 
 ### Communication metadata
 
@@ -169,6 +173,8 @@ const [field] = describeComponents(source, { filename: 'Field.tsx', communicatio
 const events = field.communication?.events
 ```
 
-The arrays list literal names in source order, without duplicates. `events` lists calls to `emit`, including `update:value`. `models` contains their update keys such as `value`. `slots` lists named `Slot` outlets. `exposes` lists explicit fields and methods on an object passed to `expose`. The arrays `provides`, `consumes` and `setters` identify context variables used with `provide`, `use` and `useSetter` respectively.
+Source-only descriptions list literal names in source order, without duplicates. `events` lists calls to `emit`, including `update:value`. `models` contains their update keys such as `value`. `slots` lists named `Slot` outlets. `exposes` lists explicit fields and methods on an object passed to `expose`. The arrays `provides`, `consumes` and `setters` identify context variables used with `provide`, `use` and `useSetter` respectively.
 
 The compiler follows named macro imports, aliases and locally created tokens. For an imported context, pass a TypeScript project so the checker can verify the token type. Dynamic names, spreads and arbitrary helper calls may be absent. The report describes usage sites. Refer to the type-checked props for payload contracts.
+
+In 1.9 project mode, enable `communication: true` to infer compatible prop and update-listener pairs within the same alternative. For example, `value: string` and `onUpdateValue(next: string)` imply the `value` model. A change event alone is insufficient. `communication.modelDetails` distinguishes declared and inferred pairs. Optional zero-based `branches` identify the alternatives that accept a binding. `eventSignatures` records listener parameters and optional branch indices. The language service exposes the same data through `getComponentDescriptions(filename)`. Continue to run TypeScript for actual call-site errors.

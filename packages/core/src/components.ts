@@ -2,6 +2,9 @@ import { draftContext } from './draft-context.js'
 import { onCleanup, scopeContext, untrack } from './index.js'
 import { contextValue, type ContextValue, ProviderViews, proposal } from './readonly-context.js'
 export type { ContextValue } from './readonly-context.js'
+export { selectSource } from './mount-context.js'
+export { branch } from './branch.js'
+export { createElementRef, onDOMUpdate, type ElementRef, type DOMScope } from './dom-effects.js'
 export { onMounted } from './lifecycle.js'
 export {
   Transition,

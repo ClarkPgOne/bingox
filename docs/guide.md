@@ -78,7 +78,20 @@ export function List() {
 
 Dynamic props use getters. Read `props.title` to get the current value. In 1.0.0, destructuring captures the initial value. Since 1.1 the [compiler](communication.md#live-props-and-defaults) tracks simple destructured props, aliases and literal defaults. To keep 1.0 snapshots during an upgrade, [set `reactiveProps: false`](migration.md#check-prop-reads). Access child content through `props.children`. The 1.8.0 compiler requires explicit props. The [1.9 development compiler](communication.md#forwarding-jsx-attributes) can forward known attributes and component rest props.
 
-The `by` function on `For` must return a stable key unique within the list. The row callback receives two readers, `row()` and `index()`, for the latest values. A new object with the same key replaces the row data and preserves the mounted DOM. Duplicate keys throw an error. Plain `array.map()` can render nodes too, but replacing the array rebuilds the entire expression.
+The `by` function on `For` must return a stable key unique within the list. The row callback receives two readers, `row()` and `index()`, for the latest values. A new object with the same key replaces the row data and preserves the mounted DOM. Duplicate keys throw an error. An unkeyed `array.map()` rebuilds its output. The [1.9 development compiler](automatic.md#reusing-rows) also recognizes direct component rows with a stable key.
+
+### Keeping an editor mounted
+
+In 1.9 development builds, an `&&` or ternary expression that selects JSX directly inside an HTML element or a fragment keeps the active branch while the choice stays the same. Removing one of three tabs leaves the two remaining editors and their drafts intact.
+
+```tsx
+<section>
+  {tabs.length > 0 && <Toolbar count={tabs.length} />}
+  {tabs.map(tab => <Editor key={tab.id} tab={tab} />)}
+</section>
+```
+
+A component at the root of a conditional arm can opt into replacement with a changing key, for example `{open && <Editor key={record.id} tab={record} />}`. The component receives the sampled key. The other props remain live. A real branch change still runs cleanup. To preserve a draft while a panel is closed, move its state to the parent or keep the panel mounted and hide it. Use `length > 0` when an empty list should render nothing. The expression `length && ...` renders zero.
 
 See [Component communication](communication.md) for custom two-way bindings, events, context, instance refs and named slots in BingoX 1.1 and later.
 
@@ -158,6 +171,28 @@ Both transition components require one element per child or keyed row. They add 
 - The built-in fade uses `duration` in milliseconds (default 180). Set `appear` to animate the initial insertion. Enable `move` on a group for position changes. Built-in animations respect reduced motion and finish immediately when Web Animations is unavailable.
 - Custom `enter(element, signal)`, `leave(element, signal)` and `move(element, { x, y }, signal)` hooks can return an `Animation`, a promise, or nothing for immediate completion. Return a finite animation or settle the promise to finish leaving. Handle reduced motion and cancel custom asynchronous work on abort. BingoX cancels returned animations itself.
 - Failed hooks release the pending transition and call `onError(error)` or log the error. Cancellation is silent.
+
+### Watching a mounted element
+
+Use the optional 1.9 helpers in `bingox/components` for work that depends on a particular element or value. A callback ref clears its `current` element when its owning branch goes away. Pass a different ref to each simultaneously mounted element.
+
+```tsx
+import { createElementRef, onDOMUpdate } from 'bingox/components'
+
+function Search(props: { active: boolean }) {
+  const input = createElementRef<HTMLInputElement>()
+  onDOMUpdate(() => [input.current, props.active] as const, ([node, active], scope) => {
+    if (!node || !active) return
+    node.focus()
+    scope.listen(node, 'keydown', event => {
+      if (event.key === 'Escape') node.blur()
+    })
+  })
+  return <input ref={input} />
+}
+```
+
+The first callback runs after mounting or hydration. Only the reader subscribes to changes. A rerun or disposal aborts `scope.signal`, removes `scope.listen` handlers, disconnects `scope.resize(element, callback)` observers and cancels outstanding `scope.timeout(callback, ms)` work. You can also return a cleanup. Server rendering skips the reader and callback. Use `nextTick()` to wait for an entire queued batch and a frame callback to wait for a browser frame.
 
 ## 4. Shared state, routing and lazy loading
 

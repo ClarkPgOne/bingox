@@ -169,6 +169,8 @@ When a local such as `const panel = <props.View />` is used only for rendering, 
 
 ## Models and events
 
+In 1.9 development builds, use [component models](forms.md#component-models) to bridge a read-only prop and its update callback to a writable native binding. This also supports a local default when the parent omits the value.
+
 The child declares `ModelProps<'value', number>`, which provides a read-only `value` and an `onUpdateValue(next)` callback. In a parent with a writable `count`, these calls have the same meaning.
 
 ```tsx

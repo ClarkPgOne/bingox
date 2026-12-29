@@ -8,9 +8,13 @@ These exports require the local 1.9 build. The 1.8.0 starter and runtime retain 
 
 | Module | Runtime names | Type-only names |
 | --- | --- | --- |
-| `bingox/components` | `onMounted`, `Transition`, `TransitionGroup` | `TransitionHook`, `TransitionProps`, `TransitionGroupProps` |
+| `bingox/forms` | `useModel`, `createNestedForm` | `ComponentModel`, `NestedFormOptions`, `NestedFormState`, `NestedSnapshot` |
+| `bingox/debug` | `traceList` | None |
+| `bingox/components` | `branch`, `selectSource`, `onMounted`, `createElementRef`, `onDOMUpdate`, `Transition`, `TransitionGroup` | `DOMScope`, `ElementRef`, `TransitionHook`, `TransitionProps`, `TransitionGroupProps` |
 
-The compiler supports [JSX attribute forwarding](communication.md#forwarding-jsx-attributes) without adding runtime exports.
+See [mounted element effects](guide.md#watching-a-mounted-element) and [nested forms](forms.md#nested-records-and-arrays). The compiler uses `branch`, `selectSource` and the debug-only `traceList` helper internally.
+
+Use [component models](forms.md#component-models) for native bindings inside controlled and uncontrolled components. The compiler supports [JSX attribute forwarding](communication.md#forwarding-jsx-attributes) without adding runtime exports.
 
 See [DOM timing and transitions](guide.md#dom-timing-and-transitions) for mounting, style updates and keyed list animation. JSX infers native event payloads for both HTML and SVG elements. The event's `currentTarget` has the element type. Existing `onClick` handlers continue to accept `MouseEvent`.
 

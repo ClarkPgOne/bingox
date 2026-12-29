@@ -54,15 +54,20 @@ The development compiler now supports [known attribute keys and live component r
 
 #### Phase 3 · Bridge component models to forms (P0)
 
-- Keep [parent models](communication.md) and read-only props intact. Prototype a writable adapter in `bingox/forms`. Specify controlled and uncontrolled initialization, reset, accepted, transformed and refused edits.
+- Keep [parent models](communication.md) and read-only props intact. Use the [writable adapter](forms.md#component-models) in `bingox/forms`. Cover controlled and uncontrolled initialization, reset, accepted, transformed and refused edits.
 - After a refused write, the visible control and FormData must agree with the parent by the next flush. Do not disturb active composition or apply late writes to a replacement record.
 - Reuse committed text handling and require exactly one update for composition end followed by input. Restrict dynamic committed input types to supported text controls. Keep incompatible types and competing writes diagnostic.
-- Test Input, Checkbox, Switch and late-loading Select in all three engines.
+- Run `npm run test:model` for Input, Checkbox, Switch and late-loading Select in all three engines. Check mounting, hydration and edits before activation.
+
+#### Editor identity and submission checks (P0)
+
+- Run `npm run test:identity` in three engines. Preserve drafts, focus, selection and the active component when a guard remains true or a keyed sibling disappears. Replace an explicitly rekeyed conditional editor once and clean up removed owners.
+- Check refused and transformed values against submitted FormData. Simulate composition followed by an input echo and require one proposal. Repeat against the independently packaged UI. Keep physical mobile input checks separate.
 
 #### Phase 4 · Describe real component APIs (P1)
 
 - Use the TypeScript project to report union alternatives, conditional requirements, event argument types and statically known defaults. Recognize compatible value and update pairs without requiring an explicit emit.
-- Distinguish inferred and declared models. Exclude ordinary change handlers and incompatible pairs. Keep legacy consumers working. Target 95 usable descriptions and 32 verified model relationships on the pinned UI snapshot.
+- Distinguish inferred and declared models. Exclude ordinary change handlers and incompatible pairs. Keep legacy consumers working. Target 95 usable descriptions and 32 verified value model relationships on the pinned UI snapshot.
 - Check compiler and language-service agreement.
 
 #### Phase 5 · Test overlays and package boundaries (P1)

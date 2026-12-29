@@ -116,3 +116,33 @@ export function nextTick(): Promise<void> {
   return pending ?? resolved
 }
 export { flush as flushSync }
+
+type Selector = Job & { order?: number }
+let nextOrder = 0
+
+// A retained child can subscribe before its parent when a guard reruns.
+// Keep selectors in creation order ahead of regular jobs. Never move work
+// across an executing job, or shift a job without updating its cancel slot.
+function scheduleSelector(this: Selector) {
+  if (this.slot) return
+  enqueue(this)
+  let i = this.slot! - 1
+  while (i > 0) {
+    const prior: Selector | undefined = queue[i - 1]
+    if (prior) {
+      if (prior.slot !== i || (prior.order && prior.order < this.order!)) break
+      prior.slot = i + 1
+    }
+    queue[i--] = prior
+  }
+  queue[i] = this
+  this.slot = i + 1
+}
+
+/** @internal Opt in only for compiled selectors that retain active child observers. */
+export function prioritize(job: Selector & { invalidate(): void }) {
+  if (!job.order) {
+    job.order = ++nextOrder
+    job.invalidate = scheduleSelector
+  }
+}

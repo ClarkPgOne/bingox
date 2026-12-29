@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { compile } from '@bingox/compiler'
 import bingo from '@bingox/vite-plugin'
 import * as core from 'bingox'
+import * as components from 'bingox/components'
 import * as store from '@bingox/store'
 
 const entry = `
@@ -298,14 +299,21 @@ function edits() {
     stop()
     const js = compile(source, { hot: true, automatic })
       .code.replace(
-        /import \{([^}]+)\} from ["'](bingox|@bingox\/store)["'];/g,
+        /import \{([^}]+)\} from ["'](bingox|bingox\/components|@bingox\/store)["'];/g,
         (_, fields: string, library: string) => {
-          const local = library === 'bingox' ? 'core' : 'store'
+          const local =
+            library === 'bingox' ? 'core' : library === 'bingox/components' ? 'components' : 'store'
           return 'const {' + fields.replaceAll(' as ', ':') + '}=' + local + ';'
         },
       )
       .replaceAll('import.meta.hot', 'hot')
-    new Function('hot', 'core', 'store', 'rows', js)(hot, core, store, rows)
+    new Function('hot', 'core', 'components', 'store', 'rows', js)(
+      hot,
+      core,
+      components,
+      store,
+      rows,
+    )
     expect(dispose).toBeTypeOf('function')
     return [...document.querySelectorAll('input')]
   }

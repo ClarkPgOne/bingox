@@ -1,24 +1,8 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { compile } from '@bingox/compiler'
-import { build } from 'esbuild'
 import { chromium, firefox, webkit } from 'playwright'
 import { launchPinned } from './pinned-browsers.mjs'
+import { componentFixture } from './component-fixture.mjs'
 
-// Point at an installed starter to exercise its packaged compiler and runtime together.
-const root = process.env.BINGOX_FORWARDING_ROOT
-const resolveDir = resolve(root || '.')
-const plugin =
-  root &&
-  (
-    await import(
-      pathToFileURL(
-        createRequire(resolve(resolveDir, 'package.json')).resolve('@bingox/vite-plugin'),
-      )
-    )
-  ).default
 const label = 'Save " data-extra="unexpected"><i>&'
 const source = `
   function Button({ variant, loading, children, ...attrs }) {
@@ -56,30 +40,7 @@ const source = `
   }
 `
 
-async function bundle(options, entry) {
-  const file = 'forwarding.tsx'
-  const result = plugin
-    ? plugin(options).transform.call(
-        {
-          error(error) {
-            throw new Error(error.message)
-          },
-        },
-        source,
-        file,
-        { ssr: !!options.server },
-      )
-    : compile(source, { filename: file, ...options })
-  const { outputFiles } = await build({
-    stdin: { contents: result.code + '\n' + entry, resolveDir },
-    bundle: true,
-    write: false,
-    format: 'iife',
-    target: 'es2022',
-  })
-  return outputFiles[0].text
-}
-
+const bundle = componentFixture('forwarding.tsx', source)
 const mount = await bundle(
   {},
   `

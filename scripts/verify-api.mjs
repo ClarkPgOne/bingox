@@ -132,7 +132,11 @@ try {
   // Check the latest JSX contracts outside the workspace, including the
   // published declaration paths. Never require new APIs of an older baseline.
   if (!baseline) {
-    for (const name of ['motion.types.tsx', 'native-events.types.tsx']) {
+    for (const name of [
+      'motion.types.tsx',
+      'native-events.types.tsx',
+      'component-model.types.tsx',
+    ]) {
       const target = join(dir, name)
       copyFileSync(join('tests', name), target)
       roots.push(target)

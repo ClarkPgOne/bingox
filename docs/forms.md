@@ -54,6 +54,41 @@ In BingoX 1.8.0, a compiled binding such as `bind:committed={row.value.name}` ch
 
 For a deferred editor, [start the island observer](./server.md#replay-interactions-while-loading) before users can edit. An unfinished composition can then continue across hydration. A standalone `hydrate()` call cannot distinguish an ordinary early edit from a composition whose events it missed.
 
+## Component models
+
+In **1.9 development builds**, import `useModel` from `bingox/forms` to connect a component's [parent model](communication.md#models-and-events) to a native field. Keep the original props object so the adapter can see new values and listeners.
+
+```tsx
+import { useModel } from 'bingox/forms'
+
+type InputProps = {
+  recordId: string
+  type?: 'text' | 'search' | 'email'
+  onUpdateValue?: (next: string) => void
+} & (
+  | { value: string; defaultValue?: never }
+  | { value?: never; defaultValue?: string }
+)
+
+function Input(props: InputProps) {
+  const model = useModel(props, 'value', {
+    defaultValue: '',
+    key: () => props.recordId,
+  })
+  return <input name="title" type={props.type} bind:committed={model.value} />
+}
+```
+
+- **Controlled** — `<Input recordId="a" bind:value={title} />` supplies a value and an update listener. Passing `value` and `onUpdateValue` separately lets the parent transform or reject an edit. After `await nextTick()`, the field and `FormData` reflect the accepted value. An active composition keeps its draft until it ends.
+- **Uncontrolled** — `<Input recordId="b" defaultValue="First" />` starts with local state. An optional listener observes changes. Later changes to the default leave the current draft alone.
+- **Ownership** — `model.controlled` is fixed at setup by the presence of an own `value` prop, even for `false`, `''` or explicit `undefined`. Omit the prop for local state. The option `defaultValue` supplies a fallback for an undefined value or a missing initial default. A controlled field ignores the component's `defaultValue` prop.
+- **Record changes** — if a component can edit different records without remounting, pass a stable identity getter as `key`. A changed key samples a fresh local default and invalidates pending committed or delayed edits, even if both records have identical text.
+- **Reset** — call `model.reset()` in your reset handler. This silently restores the current record's initial local value or rereads the parent value. To reset controlled data, update the parent too. The adapter does not register a native form reset handler.
+
+Use `bind:checked={model.value}` for a checkbox or switch and `bind:value={model.value}` for a select whose options arrive later. A model named `checked` uses `checked`, `defaultChecked` and `onUpdateChecked`. Binding to a prop directly remains a compile error.
+
+A dynamic `type={props.type}` on a committed input accepts the [supported text types](#committed-text) and a nullish default. The compiler rejects known incompatible types and competing writes. Other unsupported values fail at runtime. Use a fixed non-password type for automatic draft persistence. Keep credentials out of serialized data and server HTML.
+
 ## Track form state
 
 Starting with the 1.3.1 fixes included in 1.5.0, inserting or removing a required control or changing its form owner refreshes validity and errors after the DOM changes. This includes external controls linked with `form`. On 1.3.0, check native validity at submission and avoid relying solely on the disabled state of a Save button for dynamic fields.
@@ -121,6 +156,34 @@ Changing a bound value through the model updates rendered validity and errors ev
 BingoX settles smart controls in the submitting form before a bubbling JSX submit handler runs. A delayed edit that changes another field's `min`, `max` or `step` can block submission even when the dependent control comes first. This also works without a form controller. Use a submit button or `requestSubmit()` to run submission checks. Direct calls to the native `HTMLFormElement.submit()` bypass the submit event.
 
 For a draft, set `novalidate` on the form or `formnovalidate` on the submit button. Delayed writes still settle before submission, but native checks such as a missing required field are skipped. Unfinished composition, rejected smart edits and errors set on the controller still block submission. An explicit `form.validate()` always runs native validation.
+
+## Nested records and arrays
+
+In 1.9 development builds, `createNestedForm` from `bingox/forms` projects a JSON record onto ordinary named controls. A nested field such as `address.city` or `members.0.name` uses that exact dotted name for editing, native validity and server errors.
+
+```tsx
+import { createNestedForm } from 'bingox/forms'
+import { signal } from 'bingox'
+
+function Address() {
+  const data = signal({ address: { country: 'US', city: '' }, roles: ['editor'] })
+  const form = createNestedForm(() => data.value, saved => { data.value = saved }, {
+    validate: ({ address }) => address.country === 'US' && !address.city
+      ? { 'address.city': 'Enter a city' }
+      : {},
+  })
+  return <form ref={form.ref}>
+    <input name="address.city" value={data.value.address.city} onInput={e => {
+      data.value = { ...data.value, address: { ...data.value.address, city: e.currentTarget.value } }
+    }} />
+    <span>{form.errors['address.city']}</span>
+  </form>
+}
+```
+
+Use plain records and dense arrays of JSON values. Replace immutable data or use a reactive store for in-place edits. Empty and dotted keys, reserved prototype keys, cycles and non-JSON values are rejected. A snapshot is deeply frozen. Pass that same snapshot to `markSaved` after success. Reset restores a fresh mutable copy. Supply `options.initial` if the reader starts with a restored draft.
+
+Use a pure synchronous `validate` function for cross-field errors. Use `action` with `mode: 'latest'` for remote validation and check `this.isCurrent()` before calling `form.setError`. Cancel work on reset or row removal. Array paths address positions. Clear an error explicitly when assigning an identical value to a different record at that position. Use stable row IDs for independently running requests, as in the repeatable order editor.
 
 ## Validate repeatable order lines
 

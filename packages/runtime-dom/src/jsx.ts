@@ -107,6 +107,7 @@ type Bindings<P, K extends keyof P & string = BindingKey<P>> = [K] extends [neve
 
 type ComponentAttributes<P> = P extends unknown
   ? Bindings<P> &
+      ('key' extends keyof P ? unknown : { key?: PropertyKey }) &
       ('ref' extends keyof P ? unknown : { ref?: { current: any } | ((instance: any) => void) })
   : never
 

@@ -1,4 +1,4 @@
-import { cancel, enqueue, reportErrors } from '@bingox/scheduler'
+import { cancel, enqueue, prioritize, reportErrors } from '@bingox/scheduler'
 
 export interface ReadonlySignal<T> {
   readonly value: T
@@ -246,7 +246,7 @@ export class Dependency {
   // A third reader promotes the group until it empties, avoiding churn on reruns.
   // Only signal cells reserve the first reader slot during construction.
   declare protected first?: Reaction | Set<Reaction> | undefined
-  declare private second?: Reaction
+  declare protected second?: Reaction
   track(observer = active) {
     if (!observer) return
     const current = this.first
@@ -444,6 +444,12 @@ class Effect extends Reaction {
     super.stop()
   }
 }
+/** @internal Mark a compiled selector before reading its live children. */
+export function selectSource<T>(value: T): T {
+  if (active instanceof Effect) prioritize(active)
+  return value
+}
+
 export function effect(fn: () => void): Cleanup {
   const watcher = new Effect(fn)
   watcher.start()

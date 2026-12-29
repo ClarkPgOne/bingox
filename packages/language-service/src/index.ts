@@ -2,6 +2,8 @@ import { resolve } from 'node:path'
 import ts from 'typescript'
 import {
   compile,
+  describeComponents,
+  type ComponentDescription,
   toDiagnostic,
   type CompileOptions,
   type CompilerDiagnostic,
@@ -44,6 +46,8 @@ export interface BingoLanguageService {
   getDiagnostics(filename: string): readonly BingoLanguageDiagnostic[]
   /** Return only BingoX compiler diagnostics for one source. */
   getBingoDiagnostics(filename: string): readonly CompilerDiagnostic[]
+  /** Inspect exported JSX components using the current project snapshot. */
+  getComponentDescriptions(filename: string): readonly ComponentDescription[]
   /** Release the TypeScript language-service and in-memory host state. */
   dispose(): void
 }
@@ -165,6 +169,17 @@ export function createBingoLanguageService(
       projectVersion++
     },
     getBingoDiagnostics,
+    getComponentDescriptions(filename) {
+      requireLive()
+      const program = languageService.getProgram()
+      const file = program?.getSourceFile(resolveFile(filename))
+      if (!program || !file) return []
+      return describeComponents(file.text, {
+        filename: file.fileName,
+        communication: true,
+        project: { ts, program },
+      })
+    },
     getDiagnostics(filename) {
       requireLive()
       const path = resolveFile(filename)

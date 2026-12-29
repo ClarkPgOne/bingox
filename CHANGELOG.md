@@ -2,6 +2,11 @@
 
 ## BingoX 1.9.0-dev.0
 
+- Preserve the active JSX branch and keyed component rows. Report ambiguous map keys and show traced rebuilds in development.
+- Add typed element refs, scoped DOM effects and nested form snapshots with field validation.
+- Describe finite prop alternatives, defaults and compatible model listeners in the TypeScript project and language service.
+
+- Connect controlled and uncontrolled components to native fields with `useModel` from `bingox/forms`. Guard dynamic committed text types and cancel pending edits when a record changes.
 - Forward known JSX attributes and live component rest props in client, server and hydration builds. Keep ownership of refs, children and bindings explicit.
 - Add optional mount callbacks, element transitions and keyed group transitions in `bingox/components`. Apply the same root rule to client mounting, server rendering and hydration.
 - Infer native event payloads and HTML or SVG targets in TSX. Keep existing click handlers compatible with MouseEvent.

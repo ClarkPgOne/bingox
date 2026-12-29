@@ -1,6 +1,7 @@
 import { transformSync, type NodePath, type PluginObj } from '@babel/core'
 import * as t from '@babel/types'
-import { passwordBinding } from './features.js'
+import { branchReaders } from './branch.js'
+import { committedInputs, passwordBinding } from './features.js'
 import { actionButton, fieldKey, smartControl, stateMacro } from './features.js'
 import { transformCommunication } from './communication.js'
 import { planContexts } from './context.js'
@@ -21,8 +22,8 @@ import {
   type AutomaticSource,
 } from './automatic.js'
 import { hotEntry } from './hot.js'
-import { lowerKeyedMaps } from './keyed.js'
-import { withDiagnostic, compilerError } from './diagnostics.js'
+import { keyedSources, lowerKeyedMaps } from './keyed.js'
+import { withDiagnostic, compilerError, type CompilerDiagnostic } from './diagnostics.js'
 export {
   describeComponents,
   type CommunicationDescription,
@@ -44,11 +45,16 @@ export interface CompileOptions {
   server?: boolean
   hydrate?: boolean
   debug?: boolean
+  /** Non-fatal guidance for keyed maps that retain ordinary JavaScript semantics. */
+  onWarning?: (warning: CompilerDiagnostic) => void
 }
 type Helper =
   | 'reactive'
   | 'deepSignal'
   | 'signal'
+  | 'branch'
+  | 'selectSource'
+  | 'traceList'
   | 'computed'
   | 'component'
   | 'element'
@@ -416,6 +422,7 @@ function plugin({
   reactiveProps = true,
   hot = false,
   hotRuntime,
+  onWarning,
 }: CompileOptions): PluginObj {
   return {
     name: 'bingo',
@@ -433,8 +440,10 @@ function plugin({
         // Direct eval can call or reassign a component without leaving a binding reference.
         const dynamicScope = program.scope.hasGlobal('eval')
         let expanded = false
+        const checkCommitted = committedInputs(program)
         program.traverse({
           JSXElement(path) {
+            checkCommitted(path)
             if (path.node.openingElement.attributes.some((a) => t.isJSXSpreadAttribute(a))) {
               expandSpreads(path, isSvg(path), jsxText)
               expanded = true
@@ -447,9 +456,16 @@ function plugin({
         const forward = createForwarder(program)
         transformCommunication(program, server)
         const enabled = automaticMode(program, automatic)
-        const keyedImport = lowerKeyedMaps(program, enabled)
-        if (!dynamicScope) inlineComponents(program)
         const trace = debug && !server
+        const fallback = trace ? new WeakSet<t.Expression>() : undefined
+        const keyedImport = lowerKeyedMaps(
+          program,
+          enabled,
+          filename,
+          onWarning,
+          fallback && ((node) => fallback.add(node)),
+        )
+        if (!dynamicScope) inlineComponents(program)
         const debugStore = trace && store === '@bingox/store'
         const { tracked, sensitiveFields, sources, contexts } = transformState(
           program,
@@ -476,6 +492,10 @@ function plugin({
             : transformDestructuredProps(program, projected?.specialized)
         const lazy = (expr: t.Expression) => t.arrowFunctionExpression([], expr)
         const built = new WeakSet<t.Expression>()
+        const branches =
+          !server && (runtime === 'bingox' || runtime === 'bingox/hydrate') && !dynamicScope
+            ? branchReaders(program, built, helper)
+            : undefined
         const hoisted: t.VariableDeclaration[] = []
         // A shell contains only ordinary HTML and literal attributes. Each dynamic
         // region owns all children of its host, so earlier bindings can never shift
@@ -572,6 +592,7 @@ function plugin({
           const native = t.isJSXIdentifier(name) && /^[a-z]/.test(name.name)
           let props: (t.ObjectMethod | t.ObjectProperty)[] = []
           let parts: t.Expression[] | undefined
+          let identity: t.ObjectMethod | undefined
           function forwarded(svg: boolean) {
             if (props.length) parts!.push(t.objectExpression(props))
             return forward(native, svg, native ? name.name : '', parts!)
@@ -615,11 +636,17 @@ function plugin({
                   source.constant &&
                   source.scope.path.isFunction() &&
                   !!path.find((p) => p.key === 'body' && p.parentPath === source.scope.path))
-              props.push(
+              const field =
                 fixed && key !== '__proto__'
                   ? t.objectProperty(t.stringLiteral(key), expr)
-                  : getter(key, expr),
-              )
+                  : getter(
+                      key,
+                      branches && keyedSources.has(attr)
+                        ? t.callExpression(helper('selectSource'), [expr])
+                        : expr,
+                    )
+              if (key === 'key' && t.isObjectMethod(field)) identity = field
+              props.push(field)
               continue
             }
             if (
@@ -652,7 +679,6 @@ function plugin({
                 )
                 const find = (key: string) => attrs.find((a) => jsxName(a.name) === key)
                 const multiple = find('multiple')
-                const type = find('type')?.value
                 const compatible =
                   key === 'bind:values'
                     ? tag === 'select' &&
@@ -661,11 +687,7 @@ function plugin({
                         t.isStringLiteral(multiple.value) ||
                         (t.isJSXExpressionContainer(multiple.value) &&
                           t.isBooleanLiteral(multiple.value.expression, { value: true })))
-                    : tag === 'textarea' ||
-                      (tag === 'input' &&
-                        (type === undefined ||
-                          (t.isStringLiteral(type) &&
-                            /^(text|search|tel|url|email|password)$/i.test(type.value))))
+                    : tag === 'textarea' || tag === 'input'
                 if (
                   !compatible ||
                   find('value') ||
@@ -728,7 +750,24 @@ function plugin({
             } else if (t.isJSXExpressionContainer(child)) {
               const expr = child.expression
               if (t.isJSXEmptyExpression(expr)) continue
-              children.push((!name || native) && !built.has(expr) ? lazy(expr) : expr)
+              if ((!name || native) && fallback?.has(expr)) {
+                const file = filename.split(/[\\/]/).pop()!
+                const at = expr.loc?.start
+                children.push(
+                  t.callExpression(helper('traceList'), [
+                    t.stringLiteral(
+                      'List rebuild ' + file + (at ? ':' + at.line + ':' + (at.column + 1) : ''),
+                    ),
+                    lazy(expr),
+                  ]),
+                )
+                continue
+              }
+              children.push(
+                (!name || native) && !built.has(expr)
+                  ? (branches?.reader(expr) ?? lazy(expr))
+                  : expr,
+              )
             } else {
               throw compilerError(path, 'BINGO_CHILD')
             }
@@ -879,6 +918,7 @@ function plugin({
                 ? read
                 : t.callExpression(helper('fragment'), [t.arrayExpression([read])])
           }
+          if (identity) branches?.key(result, identity)
           built.add(result)
           t.inherits(result, node)
           path.replaceWith(
@@ -894,18 +934,23 @@ function plugin({
           hotEntry(program, runtime, tracked, helpers, hotRuntime)
         }
         if (hoisted.length) program.unshiftContainer('body', hoisted)
+        branches?.finish()
         const imports = new Map<string, t.ImportSpecifier[]>()
         for (const [key, id] of helpers) {
           const source =
-            key === 'smartInput' || key === 'formElement'
-              ? 'bingox/forms'
-              : key === 'deepSignal' || key === 'reactive'
-                ? debugStore
-                  ? '@bingox/store/debug'
-                  : store
-                : trace && (key === 'signal' || key === 'computed')
-                  ? 'bingox/debug'
-                  : runtime
+            key === 'traceList'
+              ? 'bingox/debug'
+              : key === 'branch' || key === 'selectSource'
+                ? 'bingox/components'
+                : key === 'smartInput' || key === 'formElement'
+                  ? 'bingox/forms'
+                  : key === 'deepSignal' || key === 'reactive'
+                    ? debugStore
+                      ? '@bingox/store/debug'
+                      : store
+                    : trace && (key === 'signal' || key === 'computed')
+                      ? 'bingox/debug'
+                      : runtime
           const specifiers = imports.get(source) ?? []
           specifiers.push(t.importSpecifier(id, t.identifier(key)))
           imports.set(source, specifiers)
