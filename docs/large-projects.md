@@ -90,7 +90,7 @@ npm run test:ui -- --project=../bingox-ui
 
 The UI suite installs locked dependencies, rebuilds the library and documentation, checks the packed localized examples and visits the component routes in Chromium, Firefox and WebKit. A separate order editor imports the newly packed UI and the candidate store. Each engine verifies provider context, restores a two-line draft after a reload, rejects a fractional quantity and checks that later edits leave the saved snapshot intact. This runs with both a linked core and an installed runtime archive.
 
-On pushes to `main` or `codex/dev` and pull requests to `main`, the framework CI pins [the public UI revision](https://github.com/ClarkPgOne/bingox-ui/commit/3bd3c05f4aa4860162865de755939b4d773ede8a). To update that baseline, verify the new UI commit locally with `test:ui`, then change the full checkout SHA and this link together. The order editor is a public fixture. It contains no private Admin source or data.
+On pushes to `main` or `codex/dev` and pull requests to `main`, the framework CI pins [the public UI revision](https://github.com/ClarkPgOne/bingox-ui/commit/b7166cb4138e0dac7b6f904865a6e7eb16aa20ee). To update that baseline, verify the new UI commit locally with `test:ui`, then change the full checkout SHA and this link together. The order editor is a public fixture. It contains no private Admin source or data.
 
 ### Testing an independent Admin checkout
 
