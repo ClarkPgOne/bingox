@@ -24,6 +24,8 @@ For quick feedback, run `npm run typecheck`, `npm test` or `npm run size` separa
 - `npm run check` covers types, automated tests, memory retention, core size, archived benchmark data and playground interactions.
 - `npm run test:delivery` builds the distribution and checks the installer, generated application, documentation site, editor snippets, static pages, forms, routing, hot updates and server rendering.
 
+CI also runs [UI and order compatibility](docs/large-projects.md#compatibility-with-ui-and-admin) with the pinned public UI checkout. Maintainers run `npm run test:ecosystem` with both trusted sibling projects before release. The standalone suite works without them.
+
 When a base revision is available, CI also compares production builds in Chromium, Firefox and WebKit. For a performance change, follow the [paired benchmark guide](docs/performance-checks.md) and include the workload, environment and before-and-after measurements in your pull request.
 
 List the commands you ran and their results. Mention any relevant checks you skipped and why. The [README](README.md#development-and-verification) lists additional checks for individual features.

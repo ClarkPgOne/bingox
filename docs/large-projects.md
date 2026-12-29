@@ -74,7 +74,25 @@ If `provide` fails, first check that it runs during root or component setup. In 
 - Capture a [snapshot](deep.md#snapshotting-an-edit) at submission time. Use a [draft receipt](interactive-state.md#save-or-discard-a-draft) to acknowledge those edits. Include the account and record identity in storage scope. A server revision is separate from the draft schema version.
 - Use [navigation guards](router.md#guards-and-redirects) for save, stay and discard decisions. Handle cancellation while a confirmation is open. Use [actions](interactive-state.md#run-an-action) for pending work. The service must enforce order revisions and idempotency when retrying a write or approving a shipment.
 
-## Testing an independent Admin checkout
+## Compatibility with UI and Admin
+
+From a framework checkout, install the locked dependencies and pinned Playwright browsers. Place trusted checkouts of `bingox-ui` and `bingox-admin` beside `bingox`. The following command packs the framework once, runs the UI suite and then runs Admin twice. It fails if a project is missing or a browser was skipped. It executes code from the selected projects in disposable directories.
+
+```sh
+npm run test:ecosystem
+```
+
+### UI and the public order scenario
+
+```sh
+npm run test:ui -- --project=../bingox-ui
+```
+
+The UI suite installs locked dependencies, rebuilds the library and documentation, checks the packed localized examples and visits the component routes in Chromium, Firefox and WebKit. A separate order editor imports the newly packed UI and the candidate store. Each engine verifies provider context, restores a two-line draft after a reload, rejects a fractional quantity and checks that later edits leave the saved snapshot intact. This runs with both a linked core and an installed runtime archive.
+
+On pushes to `main` or `codex/dev` and pull requests to `main`, the framework CI pins [the public UI revision](https://github.com/ClarkPgOne/bingox-ui/commit/3bd3c05f4aa4860162865de755939b4d773ede8a). To update that baseline, verify the new UI commit locally with `test:ui`, then change the full checkout SHA and this link together. The order editor is a public fixture. It contains no private Admin source or data.
+
+### Testing an independent Admin checkout
 
 The framework browser suite exercises a small ESM provider in both linked and installed layouts. For the full team integration run the following commands from the framework checkout with a trusted sibling Admin checkout and its UI tarball. Install the project's pinned browsers first.
 
@@ -83,4 +101,4 @@ npm run test:admin -- --project=../bingox-admin
 npm run test:admin -- --project=../bingox-admin --installed
 ```
 
-Both runs use a temporary app, the packaged CLI's vendor modules, the UI archive referenced by Admin and a minimal Vite configuration. The second installs the standalone runtime archive. The test runs the Admin unit, development and production browser suites. For prerelease testing only, the temporary npm manifest explicitly selects the candidate for the UI peer. It leaves the Admin manifest, lockfile and stable peer range untouched.
+Admin is a separate local release check. Its UI archive may differ from the UI source under development. Both runs check the archive against its lockfile and use a temporary app, the packaged CLI's vendor modules, the UI archive referenced by Admin and a minimal Vite configuration. The second installs the standalone runtime archive. The test runs the Admin unit, development and production browser suites. The scripts ignore browser filters such as `ENGINE` and `BROWSER`. For prerelease testing only, the temporary UI peer range also accepts the exact candidate and the temporary Admin manifest selects that candidate for the UI peer. It leaves the Admin manifest, lockfile and stable peer range untouched.

@@ -14,6 +14,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ui:
+    name: Verify UI and order compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ClarkPgOne/bingox-ui
+          ref: 3bd3c05f4aa4860162865de755939b4d773ede8a # UI 0.1.0
+          path: test-results/bingox-ui
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked dependencies and browsers
+        run: |
+          npx --yes pnpm@11.25.0 install --frozen-lockfile
+          ./node_modules/.bin/playwright install --with-deps chromium firefox webkit
+      - name: Build UI, compile its examples and test the public order scenario
+        run: npm run test:ui -- --project=test-results/bingox-ui
+
   verify:
     name: Verify BingoX
     runs-on: ubuntu-24.04

@@ -354,7 +354,9 @@ function installedCopies(root: string) {
   return { packages, save }
 }
 
-it('checks installed widget pins and runtime aliases missing from stale npm locks', () => {
+// Keep each installed manifest independent. Each refusal starts two CLI processes
+// and compares the complete project inventory after each one.
+function installedWidget() {
   const root = project()
   const { packages, save } = installedCopies(root)
   const widget = 'node_modules/@team/widget'
@@ -363,13 +365,26 @@ it('checks installed widget pins and runtime aliases missing from stale npm lock
   packages[widget] = { version: '1.0.0', peerDependencies: compatible }
   save()
   const file = join(root, widget, 'package.json')
+  return { root, file, compatible }
+}
+
+it('checks installed widget pins missing from stale npm locks', () => {
+  const { root, file } = installedWidget()
   writeFileSync(
     file,
     JSON.stringify({ name: '@team/widget', peerDependencies: { bingox: '1.6.0' } }),
   )
   expectRefusal(root, /widget.*peer bingox@1\.6\.0/)
+})
+
+it('rejects an installed runtime alias missing from a stale npm lock', () => {
+  const { root, file } = installedWidget()
   writeFileSync(file, JSON.stringify({ name: 'bingox', version: '1.7.0' }))
   expectRefusal(root, /Duplicate BingoX runtime.*widget/)
+})
+
+it('accepts a compatible installed widget when the lock agrees', () => {
+  const { root, file, compatible } = installedWidget()
   writeFileSync(file, JSON.stringify({ name: '@team/widget', peerDependencies: compatible }))
   expect(command(root, 'doctor').issues).toEqual([])
 })
