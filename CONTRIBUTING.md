@@ -10,6 +10,12 @@ BingoX is a public project under the MIT License. To report a suspected vulnerab
 
 External contributors submit changes through forks and do not receive write access to the upstream repository. The owner, [@ClarkPgOne](https://github.com/ClarkPgOne), reviews pull requests and merges accepted changes.
 
+## README language
+
+Write every BingoX README entirely in English. This requirement applies to all existing projects and to new projects from their first commit. It covers packages, example projects, starter templates and the READMEs they generate.
+
+Before submitting a change, check that all new and edited READMEs use English for headings, prose, tables, image descriptions and code comments. Put translations in separate documentation or on the multilingual website.
+
 ## Verify your work
 
 Use Node.js 22.18 or newer. From the repository root, install the workspace dependencies and test browsers.
