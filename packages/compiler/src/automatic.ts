@@ -66,7 +66,7 @@ function simplePatternNames(pattern: t.Node): string[] | undefined {
 
 // Direct overrides can turn a normally pure array operation into a setup
 // side effect. Do not move those calls into a lazy calculation.
-function methodWrite(ref: NodePath, method: string) {
+export function methodWrite(ref: NodePath, method: string) {
   const member = ref.parentPath
   if (ref.key !== 'object' || !member?.isMemberExpression()) return false
   const { property, computed } = member.node
@@ -110,6 +110,7 @@ function reactiveFactory(path: NodePath, fn: t.Node) {
   }
   if (!spec.parentPath.isImportDeclaration()) return
   const source = spec.parentPath.node.source.value
+  if (source === 'bingox/forms' && name === 'useModel') return 'handle'
   if (source === 'bingox' || source === 'bingox/debug') {
     if (name === 'signal' || name === 'computed') return 'handle'
   } else if (source === '@bingox/store' || source === '@bingox/store/debug') {

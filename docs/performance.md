@@ -46,7 +46,7 @@ Each group had 5 memory samples. Median counts of extra nodes and listeners retu
 | Vue | 0.675 | 4.575 | 1.075 | 1.090 | 4.83 |
 | Solid | 0.600 | 5.605 | 1.240 | 1.585 | 5.33 |
 
-Bingo used a `Map` for string keys and took longer to create the list than React and Vue in this run. Sequential integer keys allow a compact array. Use stable, unique IDs from the data. Switching to array indices just to trigger this optimization can break row identity.
+Bingo used a `Map` for string keys and took longer to create the list than React and Vue in this run. That build used a compact array for sequential integer keys. The current runtime [indexes every key type by map and display order](architecture.md#lists). Use stable, unique IDs from the data. Using array indices as keys can break row identity when rows move.
 
 ## Method and reproduction
 

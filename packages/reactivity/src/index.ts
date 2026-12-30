@@ -1,4 +1,4 @@
-import { cancel, enqueue, reportErrors } from '@bingox/scheduler'
+import { cancel, enqueue, prioritize, reportErrors } from '@bingox/scheduler'
 
 export interface ReadonlySignal<T> {
   readonly value: T
@@ -151,6 +151,11 @@ function rollback(error: unknown, task: Task): never {
   return reportErrors(errors)
 }
 
+/** @internal Detect a nested synchronous flush during setup or insertion. */
+export function hasOwner() {
+  return !!owner
+}
+
 /** @internal A reader may unmount its owner during a nested insertion. */
 export function ownerStopped() {
   return owner?.stopped
@@ -163,13 +168,11 @@ export class Scope {
   add(fn: Task) {
     ;(this.tasks ??= []).push(fn)
   }
-  // Roots and attached observers register one private handle each. Look from
-  // the front for those handles unless the tail matches. Other callbacks may
-  // repeat, so they must always remove the newest matching registration.
-  delete(fn: Task, unique?: boolean) {
+  // Remove the newest registration, including repeated cleanup callbacks.
+  delete(fn: Task) {
     const tasks = this.tasks
     if (tasks) {
-      const i = unique && tasks.at(-1) !== fn ? tasks.indexOf(fn) : tasks.lastIndexOf(fn)
+      const i = tasks.lastIndexOf(fn)
       if (i >= 0) tasks.splice(i, 1)
     }
   }
@@ -182,8 +185,9 @@ export class Scope {
     this.tasks = undefined
     untrack(() => {
       const errors: unknown[] = []
-      for (let i = tasks.length; i;) disposeTask(tasks[--i], errors)
-      reportErrors(errors, tasks.length > 1)
+      const many = tasks.length > 1
+      while (tasks.length) disposeTask(tasks.pop()!, errors)
+      reportErrors(errors, many)
     })
   }
   // Used by detached rows and roots. Restore both contexts even if user setup fails.
@@ -217,12 +221,17 @@ export function createRoot<T>(setup: (dispose: Cleanup) => T, detached?: boolean
   let parent = detached ? undefined : owner
   parent?.add(dispose)
   function dispose() {
-    parent?.delete(dispose, true)
+    parent?.delete(dispose)
     parent = undefined
     scope.stopped = true
     scope.clear()
   }
   return scope.setup(setup, dispose)
+}
+
+/** @internal Identify the observer reading an optional component model. */
+export function currentReaction() {
+  return active
 }
 
 export function isTracking() {
@@ -243,7 +252,7 @@ export class Dependency {
   // A third reader promotes the group until it empties, avoiding churn on reruns.
   // Only signal cells reserve the first reader slot during construction.
   declare protected first?: Reaction | Set<Reaction> | undefined
-  declare private second?: Reaction
+  declare protected second?: Reaction
   track(observer = active) {
     if (!observer) return
     const current = this.first
@@ -294,7 +303,7 @@ export function draftValue<T>(cell: Signal<T>): T {
     if (!dep) adapters.set(cell, (dep = new AdapterDependency(cell)))
     dep.track()
   }
-  return defaults && (!active || active instanceof DraftProbe) ? (defaults(cell) as T) : cell.value
+  return defaults && !active ? (defaults(cell) as T) : cell.value
 }
 
 export class Cell<T> extends Dependency implements Signal<T> {
@@ -313,13 +322,9 @@ export class Cell<T> extends Dependency implements Signal<T> {
     return !active && defaults ? (defaults(this) as T) : this.data
   }
   set value(next: T) {
-    this.write(next)
-  }
-  // Low-level callers can exclude an observer when forwarding a value.
-  write(next: T, except?: Reaction) {
     if (Object.is(this.data, next)) return
     this.data = next
-    this.notify(except)
+    this.notify()
   }
 }
 
@@ -377,7 +382,7 @@ export abstract class Reaction<Result = unknown> extends Scope {
     if (this.stopped) return
     this.stopped = true
     cancel(this)
-    this.parent?.delete(this, true)
+    this.parent?.delete(this)
     this.parent = this.context = undefined
     this.#reset()
   }
@@ -445,6 +450,19 @@ class Effect extends Reaction {
     super.stop()
   }
 }
+/** @internal Only DOM readers and ordinary effects can reconcile synchronously.
+ * Computeds must continue to observe their sources directly, including before a flush.
+ */
+export function canSelectChild() {
+  return active?.invalidate === Reaction.prototype.invalidate
+}
+
+/** @internal Mark a compiled selector before reading its live children. */
+export function selectSource<T>(value: T): T {
+  if (active instanceof Effect) prioritize(active)
+  return value
+}
+
 export function effect(fn: () => void): Cleanup {
   const watcher = new Effect(fn)
   watcher.start()
@@ -493,7 +511,7 @@ class Computed<T> extends Reaction implements ReadonlySignal<T> {
     // The optional draft projection decides whether this cache remains valid.
     if (this.stopped) return untrack(this.#read)
     if (!active && defaults) return defaults(this, this.#read, this.context, this.#dirty) as T
-    if (this.#dirty === null) throw new Error('BingoX: circular computed')
+    if (this.#dirty === null) throw Error('BingoX: circular computed')
     this.#dep.track()
     if (this.#dirty) this.run(true)
     // The read itself may dispose its owner. Return that result without retaining it.
@@ -504,38 +522,4 @@ class Computed<T> extends Reaction implements ReadonlySignal<T> {
 }
 export function computed<T>(read: () => T): ReadonlySignal<T> {
   return new Computed(read)
-}
-
-// A draft reader can produce exactly the same scalar as a raw form field.
-// Observe the raw source independently, projecting wrapped reads through
-// draftValue so they cannot supply evidence for their own raw alias.
-class DraftProbe extends Reaction {
-  constructor(private read: () => unknown) {
-    super(false)
-  }
-  protected execute() {
-    this.read()
-  }
-  override invalidate() {}
-}
-
-/** @internal Only called for ambiguous scalar transitions during discard. */
-export function readsRaw(cell: Signal<unknown>, read: () => unknown) {
-  const source = new DraftProbe(() => cell.value)
-  const model = new DraftProbe(read)
-  try {
-    source.start()
-    if (!source.firstDep) return false
-    model.start()
-    const has = (dep: Dependency) =>
-      dep === model.firstDep || dep === model.second || !!model.rest?.includes(dep)
-    return (
-      has(source.firstDep) &&
-      (!source.second || has(source.second)) &&
-      (source.rest?.every(has) ?? true)
-    )
-  } finally {
-    model.stop()
-    source.stop()
-  }
 }

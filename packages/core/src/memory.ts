@@ -1,6 +1,7 @@
 import {
   draftContext,
   formRebases,
+  resetReads,
   formSaves,
   formTickets,
   type AdapterResets,
@@ -14,7 +15,7 @@ import {
   type Child,
   type Signal,
 } from './index.js'
-import { Reaction, draftValue, readsRaw, withDefaults } from './mount-context.js'
+import { Reaction, draftValue, withDefaults } from './mount-context.js'
 import { provide } from './components.js'
 
 type Lifetime = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`
@@ -403,12 +404,140 @@ class Rebase extends Reaction {
   }
 }
 
+// A raw restore bypasses DraftReader. For an exact alias collision, hold the
+// reader view fixed and replay only the raw accessor. Sharing a dependency
+// with the named field, or changing a different projection, proves nothing.
+function readsRawField(cell: Signal<unknown>, name: string, prior: unknown, read: () => object) {
+  let descriptor: PropertyDescriptor | undefined
+  let project: (() => unknown) | undefined
+  function get(this: unknown) {
+    return project ? project() : descriptor?.get ? descriptor.get.call(this) : descriptor?.value
+  }
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(cell, 'value')
+    if (!descriptor?.configurable || (!descriptor.writable && !descriptor.set)) return false
+    if (!Reflect.defineProperty(cell, 'value', { get })) return false
+  } catch {
+    // A proxy can refuse descriptor inspection or changes.
+    return false
+  }
+  let restored = false
+  let matches: boolean
+  try {
+    project = () => prior
+    const record = read()
+    matches = Object.hasOwn(record, name) && Object.is(Reflect.get(record, name), prior)
+  } finally {
+    // Never leave an old projection in a cached getter, even if the reader
+    // sealed the adapter. Preserve application replacements and deletions.
+    project = undefined
+    const live = Object.getOwnPropertyDescriptor(cell, 'value')
+    if (live?.configurable && live.get === get && live.set === descriptor.set)
+      restored = Reflect.defineProperty(cell, 'value', {
+        ...descriptor,
+        enumerable: live.enumerable,
+      })
+  }
+  return restored && matches
+}
+
+// Observe the leaves the application actually restores. Flattening a nested
+// record or reading an unrelated field is not evidence of a competing owner.
+let writing: ((cell: Signal<unknown>, value: unknown) => void) | undefined
+function resetForm(form?: { reset(): void }) {
+  if (!form || !formRebases.has(form)) {
+    form?.reset()
+    return
+  }
+  const reads = new Map<string, { index: number; value: unknown }>()
+  const writes = new Map<Signal<unknown>, { end: number; value: unknown } | undefined>()
+  resetReads.set(form, (values, restore) => {
+    resetReads.delete(form)
+    const release: (() => void)[] = []
+    function observe(record: object, prefix: string) {
+      for (const [key, initial] of Object.entries(record)) {
+        const name = prefix + key
+        if (initial && typeof initial === 'object') {
+          observe(initial, name + '.')
+          continue
+        }
+        let current = initial
+        const get = () => {
+          if (!reads.has(name)) reads.set(name, { index: reads.size, value: current })
+          return current
+        }
+        Object.defineProperty(record, key, {
+          get,
+          set(next) {
+            current = next
+          },
+        })
+        // The callback may keep, mutate, delete or redefine a snapshot field.
+        release.push(() => {
+          const descriptor = Object.getOwnPropertyDescriptor(record, key)
+          if (descriptor?.configurable && descriptor.get === get)
+            Object.defineProperty(record, key, { value: current, writable: true })
+        })
+      }
+    }
+    const previous = writing
+    try {
+      observe(values, '')
+      writing = (cell, value) => {
+        writes.set(cell, writes.has(cell) ? undefined : { end: reads.size, value })
+      }
+      restore()
+    } finally {
+      writing = previous
+      for (const restoreField of release) restoreField()
+    }
+  })
+  try {
+    form.reset()
+  } finally {
+    resetReads.delete(form)
+  }
+  return (
+    cell: Signal<unknown>,
+    name: string,
+    prior: unknown,
+    value: unknown,
+    original: Map<Signal<unknown>, unknown>,
+  ) => {
+    const write = writes.get(cell)
+    const source = reads.get(name)
+    const direct =
+      write && source && source.index < write.end && Object.is(source.value, write.value)
+    return (read: () => object, current: object) => {
+      // Replay this reader alone to identify transformed aliases even when
+      // neither raw scalar matches. Unrelated reads do not compete for ownership.
+      const projected = withDefaults(new Map(original).set(cell, value), read)
+      let duplicate = false
+      const conflict = Object.entries(current).some(([other, before]) => {
+        if (other === name) return false
+        const after = Reflect.get(projected, other)
+        if (Object.is(before, after)) return false
+        const alias = reads.get(other)
+        if (write) return !direct || (!!alias && alias.index < write.end)
+        if (Object.is(before, prior) && Object.is(after, value)) duplicate = true
+        return writes.has(cell) || !!alias
+      })
+      return (
+        conflict ||
+        (duplicate &&
+          (!source || !Object.is(source.value, prior) || !readsRawField(cell, name, prior, read)))
+      )
+    }
+  }
+}
+
 class DraftReader<T> implements Signal<T> {
   constructor(private cell: Signal<T>) {}
   get value() {
     return draftValue(this.cell)
   }
   set value(value: T) {
+    writing?.(this.cell, value)
     this.cell.value = value
   }
 }
@@ -685,7 +814,7 @@ export function useDraft<T>(form?: {
         }
         scope.discarding = reset
         try {
-          form?.reset()
+          const conflictCheck = resetForm(form)
           // Capture the cells read by the form while its original owners are known.
           const capture = form && formRebases.get(form)
           const values = new Map<Signal<unknown>, unknown>()
@@ -718,9 +847,8 @@ export function useDraft<T>(form?: {
                   adapters.set(name, {
                     previous: prior,
                     value,
-                    readsRaw: (read) => readsRaw(cell, read),
-                    project: readers.has(cell)
-                      ? (read) => withDefaults(new Map(original).set(cell, value), read)
+                    conflicts: readers.has(cell)
+                      ? conflictCheck?.(cell, name, prior, value, original)
                       : undefined,
                   })
               }

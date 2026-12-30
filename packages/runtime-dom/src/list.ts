@@ -117,6 +117,7 @@ function stationary<T>(next: Entry<T>[], seen: Uint8Array) {
     if (position < 0) continue
     let lo = 0,
       hi = tails.length
+    if (position > tails[hi - 1]) lo = hi
     while (lo < hi) {
       const mid = (lo + hi) >>> 1
       if (tails[mid] < position) lo = mid + 1
@@ -148,30 +149,20 @@ export function listBlock<T>(
     const read = props.children
     const spec = tag && { tag, attrs, indexed, read: read as Projection<T>['read'] }
     const tail = document.createComment('')
-    // Sequential integer IDs fit a compact array. Migrate once to a Map if the key space changes.
+    // A single key table covers both numeric and sparse keys. Cache the last
+    // validated display order separately so stable edits need no map probes.
     const rows = new Map<PropertyKey, Entry<T>>()
-    // A sparse list keeps the last validated order for unchanged keys. Dense
-    // lists use the same initial array for direct lookup by integer offset.
-    let order: Entry<T>[] | undefined
-    let packed: Entry<T>[] | undefined
-    let base: number
+    let order: Entry<T>[] = []
     let stopped: boolean
-    // On the first out-of-range key, migrate the original rows, including any
-    // already matched prefix. Keep using the same seen table for rollback.
-    function promote() {
-      for (const row of packed!) rows.set((row.key = base++), row)
-      packed = undefined
-    }
     function clear(remove?: boolean, errors: unknown[] = []) {
       // Failed initial construction rolls back its rows without stopping the list.
       if (!remove) stopped = true
-      for (const row of packed ?? rows.values()) {
-        if (!row) break // The packed array can be partially filled after an exception.
+      for (const row of rows.values()) {
         disposeTask(row, errors)
         if (remove) move(row)
       }
       rows.clear()
-      order = packed = undefined
+      order = []
       reportErrors(errors)
     }
     onCleanup(clear)
@@ -183,19 +174,16 @@ export function listBlock<T>(
       if (stopped) return
       untrack(() => {
         const length = items.length
-        // The old order is dense even for sparse keys. One temporary byte per
-        // previous index avoids a permanent marker on every mounted row.
-        const seen = new Uint8Array(packed?.length ?? rows.size)
+        // Validate the full key sequence before publishing any item. A
+        // replacement with the same key must still update its live props.
+        if (length && length === order.length && order.every((row, i) => row.key === keys[i])) {
+          for (let i = length; i-- && !stopped;) order[i].update(items[i], i)
+          return
+        }
+        const seen = new Uint8Array(rows.size)
         const fresh = !seen.length
         const next: Entry<T>[] = Array(length)
         const host = tail.parentNode
-        if (fresh) {
-          base = keys[0] as number
-          if (length && keys.every((key, i) => Number.isSafeInteger(key) && key === base + i))
-            packed = next
-        } else if (packed && length !== packed.length) {
-          promote()
-        }
         const failures: unknown[] = []
         let reordered = false,
           displaced = 0,
@@ -203,28 +191,15 @@ export function listBlock<T>(
         try {
           for (let i = 0; i < length; i++) {
             const key = keys[i]
-            // Sequential keys are unique on the first pass. Sparse keys still
-            // need a map lookup to detect duplicates during setup.
-            let row: Entry<T> | undefined
-            if (!packed) {
-              // A missing or moved key falls back to the map, including NaN.
-              row = order?.[i]
-              row = row && row.key === key ? row : rows.get(key)
-            } else if (!fresh) {
-              // Validate while looking up the row. An invalid dense key cannot
-              // match a row in the old array, so it starts a new map entry.
-              if (Number.isInteger(key)) row = packed[(key as number) - base]
-              if (!row) promote()
-            }
+            let row: Entry<T> | undefined = order[i]
+            if (!row || row.key !== key) row = rows.get(key)
             if (!row) {
               row = spec
                 ? new ProjectedRow(items[i], i, spec)
                 : new Row(items[i], i, read as ForProps<T>['children'])
               // A ref can unmount the list before this row enters either lookup table.
               if (stopped) return row.stop()
-              if (!packed) {
-                rows.set((row.key = key), row)
-              }
+              rows.set((row.key = key), row)
               // Fresh rows can be inserted immediately, including a fragment row
               // between existing siblings when a list is refilled after being empty.
               if (fresh) {
@@ -240,7 +215,7 @@ export function listBlock<T>(
               const position = row.position
               // Only an unseen old row has a zero slot. Fresh and tentative rows
               // are outside the table, so reusing their keys also fails this check.
-              if (seen[position] !== 0) throw new Error('BingoX: duplicate key')
+              if (seen[position] !== 0) throw Error('BingoX: duplicate key')
               seen[position] = 1
               if (position !== i) displaced++
               reordered ||= position < previous
@@ -249,7 +224,7 @@ export function listBlock<T>(
             next[i] = row
           }
           // Publish the new order only after every key passes validation.
-          if (!packed) order = next
+          order = next
           if (fresh) {
             if (!host) parent.insertBefore(tail, before)
             return
@@ -259,23 +234,22 @@ export function listBlock<T>(
           if (fresh) clear(true, failures)
           // Tentative entries have negative positions. Scan only on failure to
           // avoid allocating a separate log of insertions on every update.
-          for (const [key, row] of rows)
+          for (const row of rows.values())
             if (row.position < 0) {
-              rows.delete(key)
+              rows.delete(row.key!)
               disposeTask(row, failures)
             }
           reportErrors(failures)
         }
-        // Packed lists have an empty map. Otherwise it holds the union of
-        // previous and current keys, so a larger map implies a key change.
+        // The map now contains the union of previous and current keys.
         const swap = displaced === 2 && seen.length === length && rows.size <= length
 
         // Finish assigning dense positions even when user teardown throws.
         if (rows.size > length)
-          for (const [key, row] of rows) {
+          for (const row of rows.values()) {
             // New entries have position -1, outside the previous order.
             if (seen[row.position] === 0) {
-              rows.delete(key)
+              rows.delete(row.key!)
               disposeTask(row, failures)
               move(row)
             }

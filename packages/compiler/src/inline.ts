@@ -91,6 +91,8 @@ function expand(view: View, path: NodePath<t.JSXElement>) {
   for (const attr of path.node.openingElement.attributes) {
     if (!t.isJSXAttribute(attr) || !t.isJSXIdentifier(attr.name)) return
     const name = attr.name.name
+    // A keyed component is an identity boundary, even for a pure text view.
+    if (name === 'key') return
     const value = t.isJSXExpressionContainer(attr.value) ? attr.value.expression : attr.value
     if (
       !view.fields.has(name) ||

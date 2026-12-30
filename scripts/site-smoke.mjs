@@ -31,7 +31,7 @@ for (const file of await readdir(root)) {
   docs.set(file, document)
 }
 const { version } = JSON.parse(await readFile('package.json', 'utf8'))
-const sourceRef = version.includes('-') ? 'codex/dev' : 'v' + version
+const sourceRef = version.includes('-') ? 'dev' : 'v' + version
 const github = 'https://github.com/ClarkPgOne/bingox/blob/' + sourceRef + '/'
 for (const [page, file] of [
   ['migration', 'tests/fixtures/upgrade/Invoice.tsx'],

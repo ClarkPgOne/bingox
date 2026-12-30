@@ -1,5 +1,6 @@
 import { template, type NodePath } from '@babel/core'
 import * as t from '@babel/types'
+import { keyedComponentRows } from './keyed.js'
 
 // Only a standalone entry can accept its own replacement without leaving importers
 // pointing at stale exports. Other modules continue to use Vite's normal propagation.
@@ -98,9 +99,19 @@ const localKeys = template.statements(
 )
 
 type Helpers = {
+  indirect?: t.Identifier
   get(
     key: 'listBlock' | 'component' | 'element' | 'formElement' | 'fragment',
   ): t.Identifier | undefined
+}
+
+// Indirect list candidates still invoke ordinary components with the same
+// argument layout. Recognize only the exact generated helper at those sites.
+function componentCallee(node: t.Node, helpers: Helpers) {
+  return (
+    t.isIdentifier(node) &&
+    (node.name === helpers.get('component')?.name || node.name === helpers.indirect?.name)
+  )
 }
 
 // A literal key is available without evaluating a prop getter. Keep number and
@@ -268,7 +279,7 @@ function rowSite(node: t.CallExpression, path: NodePath, helpers: Helpers) {
   let props: t.Node | undefined
   if (node.callee.name === helpers.get('listBlock')?.name && node.arguments.length === 1)
     props = first
-  if (node.callee.name === helpers.get('component')?.name && t.isIdentifier(first)) {
+  if (componentCallee(node.callee, helpers) && t.isIdentifier(first)) {
     const binding = path.scope.getBinding(first.name)?.path
     if (
       binding?.isImportSpecifier() &&
@@ -333,7 +344,7 @@ function sites(root: t.Node, helpers: Helpers, path: NodePath) {
         const call = returned(view.body)
         if (
           t.isCallExpression(call) &&
-          t.isIdentifier(call.callee, { name: helpers.get('component')?.name }) &&
+          componentCallee(call.callee, helpers) &&
           t.isIdentifier(call.arguments[0])
         ) {
           const keys = mapPath(call.arguments[1], view)
@@ -352,8 +363,11 @@ function sites(root: t.Node, helpers: Helpers, path: NodePath) {
     }
     if (!t.isIdentifier(node.callee)) return
     const name = node.callee.name
-    if (name === helpers.get('component')?.name && t.isIdentifier(view)) {
-      const key = instanceKey(props)
+    if (componentCallee(node.callee, helpers) && t.isIdentifier(view)) {
+      const key =
+        row && keyedComponentRows.has(row.render) && row.render.body === node
+          ? null
+          : instanceKey(props)
       if (key === undefined || (branch && key === null)) return
       add(view.name, node, { key, branch, row })
       return
@@ -387,7 +401,7 @@ function references(binding: Binding, helpers: Helpers) {
       !ref.parentPath?.isJSXClosingElement() &&
       !(
         ref.parentPath?.isCallExpression() &&
-        t.isIdentifier(ref.parentPath.node.callee, { name: helpers.get('component')?.name }) &&
+        componentCallee(ref.parentPath.node.callee, helpers) &&
         ref.parentPath.node.arguments[0] === ref.node
       ),
   )

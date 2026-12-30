@@ -10,7 +10,7 @@ import {
 
 import { append, Binding, fragment, type Child } from './children.js'
 export { For, listBlock } from './list.js'
-export { fragment, type Child } from './children.js'
+export { childReaders, fragment, type Child } from './children.js'
 export type { ForProps } from './list.js'
 export type { DOMAttributes } from './jsx.js'
 
@@ -44,12 +44,12 @@ export function beforeMountClear(host: Element, dispose: () => void, inspect: ()
 /** Mount owns the target's contents. Replacing a root disposes the old one first. */
 export function mount(view: () => Child, target: string | Element) {
   const host = typeof target === 'string' ? document.querySelector(target) : target
-  if (!host) throw new Error('BingoX: missing target ' + target)
+  if (!host) throw Error('BingoX: missing target ' + target)
   mounts.get(host)?.()
   return createRoot((dispose) => {
     const result = view()
     // A view or its nested readers can dispose the parent during construction.
-    const node = result === host || result instanceof Node ? result : fragment([result])
+    const node = result instanceof Node ? result : fragment([result])
     if (ownerStopped()) return dispose
     mounts.set(host, dispose)
     onCleanup(() => {
@@ -67,25 +67,34 @@ export function mount(view: () => Child, target: string | Element) {
 /** Component setup is isolated from the surrounding dynamic expression. */
 export const component: <P extends object>(view: Component<P>, props: P) => Child = untrack
 
-function attribute(node: Element, key: string, value: unknown) {
+type Styles = Record<string, unknown>
+function attribute(node: Element, key: string, value: unknown, previous?: Styles) {
   if (key === 'className') key = 'class'
   if (key === 'htmlFor') key = 'for'
-  if (key === 'style' && value && typeof value === 'object') {
+  if (key === 'style') {
     const style = (node as HTMLElement).style
-    style.cssText = ''
-    for (const [name, v] of Object.entries(value)) {
-      if (/-/.test(name)) style.setProperty(name, String(v))
-      else Reflect.set(style, name, v)
+    const next: Styles = Object.create(null)
+    if (typeof value === 'string') {
+      node.setAttribute(key, value)
+      // A later object or null can drop the raw declarations without touching new ones.
+      for (const name of Array.from(style)) next[name] = style
+    } else {
+      // Snapshot mutable sources and treat both JS and CSS spellings as one declaration.
+      for (const [name, v] of Object.entries(value ?? {}))
+        next[/^--/.test(name) ? name : name.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())] = v
+      for (const name in { ...previous, ...next })
+        if (next[name] !== previous?.[name]) style.setProperty(name, (next[name] ?? '') as string)
     }
-    return
+    return next
   }
   if ((key === 'value' || key === 'checked' || key === 'selected') && key in node) {
-    return setControl(node, key, value)
+    setControl(node, key, value)
+    return
   }
   if (typeof value === 'boolean' && !/^(aria-|data-|contenteditable$|draggable$)/.test(key))
     value = value ? '' : null
   if (value == null) node.removeAttribute(key)
-  else node.setAttribute(key, String(value))
+  else node.setAttribute(key, value as string)
 }
 
 function setControl(node: Element, key: string, value: unknown) {
@@ -106,58 +115,55 @@ function readField(src: FieldSource) {
   return Array.isArray(src) ? src[0]() : src.value
 }
 
-// One object owns observation, input dispatch and teardown. Member expressions can change
-// their target, so the compiler keeps the getter/setter pair for those bindings.
-class FieldBinding extends Reaction implements EventListenerObject {
+function listen(node: Element, event: string, handler: EventListener, capture?: boolean) {
+  // Moving a focused node can fire blur inside a rendering reaction. Keep
+  // synchronous event reads out of that reaction's dependencies.
+  const dispatch = (e: Event) => untrack(handler, e)
+  node.addEventListener(event, dispatch, capture)
+  onCleanup(() => node.removeEventListener(event, dispatch, capture))
+}
+
+// A notification after an input edit invalidates its echo, including a
+// write from another control before the first one has flushed.
+/** @internal A native control can be bound to an optional keyed model. */
+export class Field extends Reaction {
+  declare stale?: () => boolean
   override slot = 0
-  readonly #event: string
-  readonly #node: HTMLInputElement
-  readonly #key: 'value' | 'checked'
-  readonly #source: FieldSource
-  constructor(node: HTMLInputElement, key: 'value' | 'checked', source: FieldSource) {
-    super()
-    this.#node = node
-    this.#key = key
-    this.#source = source
-    this.#event = key === 'checked' || node.localName === 'select' ? 'change' : 'input'
-    this.start()
-    // Commit before bubble handlers, independently of JSX attribute order.
-    if (!this.stopped) node.addEventListener(this.#event, this, true)
-  }
-
-  protected execute() {
-    const echo = this.#echo
-    this.#echo = undefined
-    const value = readField(this.#source)
-    // Recheck empty values even after input. An empty select may have no selection.
-    if (!echo || value !== echo) setControl(this.#node, this.#key, value)
-  }
-  // Recheck the committed model during the flush. A later notification
-  // invalidates this shortcut, including edits from another control.
-  #echo?: string | boolean
-
+  declare echo?: string | boolean
+  declare execute: () => void
   override invalidate() {
-    this.#echo = undefined
+    this.echo = undefined
     super.invalidate()
   }
-  handleEvent() {
-    const src = this.#source
-    const value = this.#node[this.#key]
-    const next =
-      typeof value === 'string' && typeof untrack(readField, src) === 'number' ? +value : value
-    if (Array.isArray(src)) src[1](next)
-    else {
-      // Always use the public setter, including on wrapped signals.
-      const pending = this.slot
-      src.value = next
-      // Never mask an earlier update or assume what a forwarding setter displayed.
-      if (!pending && this.slot && (this.firstDep as unknown) === src) this.#echo = value
-    }
+}
+function bindField(node: HTMLInputElement, key: 'value' | 'checked', src: FieldSource) {
+  const field = new Field()
+  field.execute = () => {
+    field.stale = undefined
+    const value = readField(src)
+    // Empty selects and numeric inputs still need normalization.
+    if (!value || value !== field.echo) setControl(node, key, value)
   }
-  override stop() {
-    this.#node.removeEventListener(this.#event, this, true)
-    super.stop()
-  }
+  field.start()
+  if (!field.stopped)
+    listen(
+      node,
+      key === 'checked' || node.localName === 'select' ? 'change' : 'input',
+      () => {
+        if (field.stale?.()) return field.invalidate()
+        const value = node[key]
+        const next =
+          typeof value === 'string' && typeof readField(src) === 'number' ? +value : value
+        if (Array.isArray(src)) src[1](next)
+        else {
+          // Preserve outstanding writes and always honor a wrapped signal's public setter.
+          const pending = field.slot
+          src.value = next
+          if (!pending && (field.firstDep as unknown) === src) field.echo = value
+        }
+      },
+      true,
+    )
 }
 
 /** @internal The guard already read a property on this non-null branch input. */
@@ -203,23 +209,21 @@ export function element(
 function bindProps(node: Element, props: Props) {
   for (const [key, value] of Object.entries(props)) {
     if (/^bind:/.test(key)) {
-      new FieldBinding(
-        node as HTMLInputElement,
-        key.slice(5) as 'checked' | 'value',
-        value as FieldSource,
-      )
+      bindField(node as HTMLInputElement, key.slice(5) as 'checked' | 'value', value as FieldSource)
     } else if (/^on[A-Z]/.test(key)) {
       const event = key === 'onDoubleClick' ? 'dblclick' : key.slice(2).toLowerCase()
       const dispatch = (e: Event) => {
         const handler = (value as () => EventListener)()
         if (handler) handler.call(node, e)
       }
-      node.addEventListener(event, dispatch)
-      onCleanup(() => node.removeEventListener(event, dispatch))
+      listen(node, event, dispatch)
     } else if (key === 'ref') {
       untrack((value as () => (el: Element) => void)(), node)
     } else if (typeof value === 'function') {
-      effect(() => attribute(node, key, value()))
+      let previous: Styles | undefined
+      effect(() => {
+        previous = attribute(node, key, value(), previous)
+      })
     } else {
       attribute(node, key, value)
     }

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { deepSignal, reactive } from '@bingox/store'
 import { computed, createDependency, effect, flushSync, mount, signal, untrack } from 'bingox'
-import { createForm } from 'bingox/forms'
+import { createForm, createNestedForm, type FormState, type NestedFormState } from 'bingox/forms'
 import { Remember, remember, useDraft, type DraftController } from 'bingox/memory'
 
 afterEach(() => {
@@ -253,13 +253,294 @@ it.each(['external', 'reactive', 'signal'])(
 )
 
 for (const storage of ['memory', 'session', 'local'] as const) {
+  it.each(['throw', 'replace', 'sealed', 'refused', 'sibling'])(
+    'protects the ' + storage + ' raw accessor during a conflicting projection (%s)',
+    (mode) => {
+      const start = () => {
+        const name = signal('base')
+        const set = vi.fn((value: string) => (name.value = value))
+        const target = external('base', set)
+        const source =
+          mode === 'refused' ? new Proxy(target, { defineProperty: () => false }) : target
+        if (mode === 'sealed') Object.seal(source)
+        const original = Object.getOwnPropertyDescriptor(source, 'value')!
+        const replacement = () => original.get!.call(source)
+        let checked = false
+        let form!: ReturnType<typeof createForm<{ text: string; label: string; size: number }>>
+        let draft!: DraftController
+        function Editor() {
+          const reader = remember.cell(source, 'text')
+          form = createForm(
+            () => {
+              const text = mode === 'sibling' ? name.value : source.value
+              if (
+                Object.getOwnPropertyDescriptor(source, 'value')!.get !== original.get &&
+                !checked
+              ) {
+                checked = true
+                if (mode === 'throw') throw new Error('model read failed')
+                if (mode === 'replace') Object.defineProperty(source, 'value', { get: replacement })
+              }
+              return { text, label: reader.value.trim(), size: source.value.length }
+            },
+            ({ text }) => {
+              if (mode === 'sibling') name.value = text
+              else source.value = text
+            },
+          )
+          draft = useDraft(form)
+          return <form ref={form.ref} />
+        }
+        const stop = mount(
+          () => (
+            <Remember id={'raw-guard-' + mode} storage={storage}>
+              <Editor />
+            </Remember>
+          ),
+          document.body,
+        )
+        return { source, draft, form, stop, set, original, replacement, checked: () => checked }
+      }
+      const seed = start()
+      seed.source.value = 'edited'
+      flushSync()
+      seed.stop()
+      const editor = start()
+      try {
+        editor.set.mockClear()
+        if (mode === 'throw') expect(() => editor.draft.discard()).toThrow('model read failed')
+        else editor.draft.discard()
+        expect(editor.checked()).toBe(!['sealed', 'refused'].includes(mode))
+        expect(editor.set).toHaveBeenCalledTimes(1)
+        expect(editor.source.value).toBe('base')
+        expect(Object.getOwnPropertyDescriptor(editor.source, 'value')).toEqual({
+          ...editor.original,
+          get: mode === 'replace' ? editor.replacement : editor.original.get,
+        })
+        if (mode !== 'throw') expect(editor.form.edited).toContain('text')
+        if (mode === 'sibling') {
+          editor.form.reset()
+          expect(editor.form.snapshot().text).toBe('edited')
+        }
+      } finally {
+        editor.stop()
+      }
+    },
+  )
+
+  it.each([
+    ...['row', 'notification', 'length'].flatMap((kind) =>
+      [false, true].map((writeLabel) => ({ kind, writeLabel })),
+    ),
+    { kind: 'formatted', writeLabel: true },
+    { kind: 'formatted name first', writeLabel: true },
+  ])(
+    'keeps the ' + storage + ' contact dirty on a shared $kind read (restore label: $writeLabel)',
+    ({ kind, writeLabel }) => {
+      const formatted = kind.startsWith('formatted')
+      const shared = formatted || kind === 'row'
+      const open = () => {
+        const row = signal({ name: 'Carol', display: 'Alice' })
+        const raw = row.value
+        const changes = createDependency()
+        const contact = reactive({ value: raw.name })
+        const display = {
+          get value() {
+            if (shared) return row.value.display
+            changes.track()
+            return raw.display
+          },
+          set value(value: string) {
+            if (this.value === value) return
+            if (shared) row.value = { name: value, display: value }
+            else {
+              raw.display = raw.name = contact.value = value
+              changes.notify()
+            }
+          },
+        }
+        let restored!: object
+        let form!: ReturnType<typeof createForm<{ name: string; label: string; size: number }>>
+        let draft!: DraftController
+        function Editor() {
+          const label = remember.cell(display, 'name')
+          form = createForm(
+            () => {
+              let name: string
+              if (shared) name = row.value.name
+              else if (kind === 'notification') {
+                changes.track()
+                name = raw.name
+              } else name = contact.value
+              return {
+                name,
+                label: formatted ? '@' + label.value : label.value,
+                size: kind === 'length' ? display.value.length : 0,
+              }
+            },
+            (values) => {
+              restored = values
+              const first = kind === 'formatted name first' ? values.name : undefined
+              if (writeLabel) label.value = formatted ? values.label.slice(1) : values.label
+              if (shared) row.value = { ...row.value, name: first ?? values.name }
+              else if (kind === 'notification') {
+                raw.name = values.name
+                changes.notify()
+              } else contact.value = values.name
+            },
+          )
+          draft = useDraft(form)
+          return <form ref={form.ref} />
+        }
+        const stop = mount(
+          () => (
+            <Remember id={'shared-' + storage + kind} storage={storage}>
+              <Editor />
+            </Remember>
+          ),
+          document.body,
+        )
+        return { display, form, draft, stop, restored: () => restored }
+      }
+      const seed = open()
+      seed.display.value = 'Carol'
+      flushSync()
+      seed.stop()
+      const current = open()
+      try {
+        const size = kind === 'length' ? 5 : 0
+        expect(current.form.snapshot()).toEqual({
+          name: 'Carol',
+          label: formatted ? '@Carol' : 'Carol',
+          size,
+        })
+        current.draft.discard()
+        expect(Object.getOwnPropertyDescriptor(current.restored(), 'label')).toEqual({
+          value: formatted ? '@Carol' : 'Carol',
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        })
+        expect(current.form.snapshot()).toEqual({
+          name: 'Alice',
+          label: formatted ? '@Alice' : 'Alice',
+          size,
+        })
+        expect(current.form.edited).toEqual(['name'])
+        expect(current.form.dirty).toBe(true)
+        current.form.reset()
+        expect(current.form.snapshot()).toEqual({
+          name: 'Carol',
+          label: formatted ? '@Alice' : 'Alice',
+          size,
+        })
+        expect(current.form.dirty).toBe(false)
+      } finally {
+        current.stop()
+      }
+    },
+  )
+
   it.each(
-    ['reactive', 'external'].flatMap((kind) => [false, true].map((derived) => ({ kind, derived }))),
+    ['flat', 'nested', 'array'].flatMap((shape) =>
+      ['raw', 'reader'].map((target) => ({ shape, target })),
+    ),
+  )(
+    'keeps discarded ' +
+      storage +
+      ' text out of reset after an unrelated leaf read ($shape, $target)',
+    ({ shape, target }) => {
+      type Row = { text: string; label: string; status: string }
+      const open = () => {
+        const source = reactive({ value: 'base' })
+        // Even matching scalar values do not mean these fields share an owner.
+        const status = signal('rejected')
+        let form!: FormState<Row> | NestedFormState<Row> | NestedFormState<{ members: Row[] }>
+        let draft!: DraftController
+        let retained!: Row
+        function Editor() {
+          const reader = remember.cell(source, shape === 'array' ? 'members.0.text' : 'text')
+          const read = () => ({
+            text: source.value,
+            label: reader.value.trim(),
+            status: status.value,
+          })
+          const restore = (saved: Row) => {
+            retained = saved
+            if (target === 'raw') {
+              const { status: flag, text } = saved
+              status.value = flag
+              source.value = text
+            } else {
+              status.value = saved.status
+              reader.value = saved.text
+            }
+          }
+          if (shape === 'array') {
+            form = createNestedForm(
+              () => ({ members: [read()] }),
+              (saved) => restore(saved.members[0]!),
+            )
+            draft = useDraft(form)
+          } else {
+            form = shape === 'nested' ? createNestedForm(read, restore) : createForm(read, restore)
+            draft = useDraft(form)
+          }
+          return <form ref={form.ref} />
+        }
+        const stop = mount(
+          () => (
+            <Remember id={'restore-path-' + storage + shape + target} storage={storage}>
+              <Editor />
+            </Remember>
+          ),
+          document.body,
+        )
+        return { source, form, draft, stop, retained: () => retained }
+      }
+      const seed = open()
+      seed.source.value = 'rejected'
+      flushSync()
+      seed.stop()
+      const current = open()
+      try {
+        expect(current.source.value).toBe('rejected')
+        current.draft.discard()
+        expect(current.source.value).toBe('base')
+        expect(current.form.dirty).toBe(false)
+        expect(current.form.edited).toEqual([])
+        expect(Object.getOwnPropertyDescriptor(current.retained(), 'text')).toEqual({
+          value: 'rejected',
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        })
+        current.form.reset()
+        expect(current.source.value).toBe('base')
+        expect(current.form.dirty).toBe(false)
+      } finally {
+        current.stop()
+      }
+      const next = open()
+      try {
+        expect(next.source.value).toBe('base')
+      } finally {
+        next.stop()
+      }
+    },
+  )
+
+  it.each(
+    ['reactive', 'external'].flatMap((kind) =>
+      [false, true].flatMap((derived) =>
+        ['raw', 'reader'].map((restore) => ({ kind, derived, restore })),
+      ),
+    ),
   )(
     'keeps a discarded ' +
       storage +
-      ' raw field clean when trim is an identity ($kind, computed: $derived)',
-    ({ kind, derived }) => {
+      ' raw field clean when trim is an identity ($kind, computed: $derived, $restore)',
+    ({ kind, derived, restore }) => {
       const start = () => {
         const source = kind === 'reactive' ? reactive({ value: 'base' }) : external('base')
         let form!: ReturnType<typeof createForm<{ text: string; label: string }>>
@@ -270,7 +551,8 @@ for (const storage of ['memory', 'session', 'local'] as const) {
           form = createForm(
             () => ({ text: source.value, label: derived ? label.value : reader.value.trim() }),
             (saved) => {
-              reader.value = saved.text
+              if (restore === 'raw') source.value = saved.text
+              else reader.value = saved.text
             },
           )
           draft = useDraft(form)
@@ -282,7 +564,7 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         }
         const stop = mount(
           () => (
-            <Remember id={'trim-' + kind + derived} storage={storage}>
+            <Remember id={'trim-' + kind + derived + restore} storage={storage}>
               <Editor />
             </Remember>
           ),

@@ -119,7 +119,7 @@ it('reads a dynamic getter once per use, preserving calls and update isolation',
 it('keeps callbacks, complex patterns and effectful defaults as ordinary JavaScript', () => {
   for (const pattern of [
     '{title = start()}',
-    '{title, ...rest}',
+    '{title, ...rest} = start()',
     '{[key]:title}',
     '{data:{title}}',
   ]) {

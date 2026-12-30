@@ -33,7 +33,7 @@ const archives = baseline || resolve('dist/development/npm', version)
 const consumers = baseline ? consumersThrough(version) : Object.values(baselines)
 // API additions are independent of the starter versions in the upgrade matrix.
 // The 1.7 starter includes the 1.5 and 1.6 additions even without those fixtures.
-const surfaces = ['1.8', '1.7', '1.6', '1.5', '1.3', '1.2', '1.1', '1.0']
+const surfaces = ['1.9', '1.8', '1.7', '1.6', '1.5', '1.3', '1.2', '1.1', '1.0']
 const tables = marked
   .lexer(readFileSync('docs/api.md', 'utf8'))
   .filter((t) => t.type === 'table' && t.header[0].text === 'Module')
@@ -124,11 +124,24 @@ try {
     .map((name, i) => 'import * as entry' + i + ' from ' + JSON.stringify(name))
     .join('\n')
   writeFileSync(file, source)
-  const consumers = fixtures.map((name) => {
+  const roots = fixtures.map((name) => {
     const path = join(dir, name)
     copyFileSync(join('scripts/fixtures', name), path)
     return path
   })
+  // Check the latest JSX contracts outside the workspace, including the
+  // published declaration paths. Never require new APIs of an older baseline.
+  if (!baseline) {
+    for (const name of [
+      'motion.types.tsx',
+      'native-events.types.tsx',
+      'component-model.types.tsx',
+    ]) {
+      const target = join(dir, name)
+      copyFileSync(join('tests', name), target)
+      roots.push(target)
+    }
+  }
   const probe = join(dir, 'probe.mjs')
   writeFileSync(probe, 'export const load = name => import(name)')
   const { load } = await import(pathToFileURL(probe))
@@ -186,10 +199,10 @@ try {
     )
     return program
   }
-  const program = checkTypes([file, ...consumers], false)
+  const program = checkTypes([file, ...roots], false)
   // Check all packaged declarations and consumer fixtures in both modes.
   // Older releases keep the compiler settings under which they shipped.
-  if (!baseline) checkTypes([file, ...consumers], true)
+  if (!baseline) checkTypes([file, ...roots], true)
   const checker = program.getTypeChecker()
   for (const statement of program.getSourceFile(file).statements) {
     const name = statement.moduleSpecifier.text

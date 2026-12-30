@@ -1,6 +1,6 @@
-import type { NodePath } from '@babel/core'
+import { template, type NodePath } from '@babel/core'
 import * as t from '@babel/types'
-import { collection } from './automatic.js'
+import { collection, unwrap } from './automatic.js'
 import { compilerError } from './diagnostics.js'
 
 function named(path: NodePath, name: string, module: string) {
@@ -39,27 +39,104 @@ export function fieldKey(path: NodePath<t.VariableDeclarator>, field: string, fi
   return [moduleName, component, field].join(':')
 }
 
-function passwordType(
-  type: t.Expression,
-  scope: NodePath['scope'],
-  seen = new Set<t.Node>(),
-): boolean {
-  if (seen.has(type)) return false
-  seen.add(type)
-  if (t.isConditionalExpression(type))
-    return passwordType(type.consequent, scope, seen) || passwordType(type.alternate, scope, seen)
-  if (t.isTSAsExpression(type) || t.isTSSatisfiesExpression(type) || t.isTSNonNullExpression(type))
-    return passwordType(type.expression, scope, seen)
-  if (t.isIdentifier(type)) {
-    const binding = scope.getBinding(type.name)
-    if (binding?.constant && binding.path.isVariableDeclarator()) {
-      const init = binding.path.node.init
-      if (t.isExpression(init)) return passwordType(init, binding.path.scope, seen)
+const textTypes = /^(text|search|tel|url|email|password)$/i
+// Follow both branches of an explicit choice and each constant alias once.
+// A dynamic type can still resolve to a password, even in a different branch.
+function inputTypes(expression: t.Expression, scope: NodePath['scope']) {
+  const found = new Set<'password' | 'dynamic' | 'invalid'>()
+  const seen = new Set<t.Node>()
+  function visit(node: t.Expression, scope: NodePath['scope']): void {
+    const type = unwrap(node)
+    if (seen.has(type)) return
+    seen.add(type)
+    if (t.isConditionalExpression(type)) {
+      visit(type.consequent, scope)
+      visit(type.alternate, scope)
+      return
     }
+    if (t.isLogicalExpression(type)) {
+      visit(type.left, scope)
+      visit(type.right, scope)
+      return
+    }
+    if (t.isIdentifier(type)) {
+      const binding = scope.getBinding(type.name)
+      if (!binding && type.name === 'undefined') return
+      if (
+        binding?.constant &&
+        binding.path.isVariableDeclarator() &&
+        binding.path.node.id === binding.identifier &&
+        binding.path.node.init
+      )
+        return visit(binding.path.node.init, binding.path.scope)
+    }
+    if (t.isNullLiteral(type)) return
+    const name = t.isStringLiteral(type)
+      ? type.value
+      : t.isTemplateLiteral(type) && !type.expressions.length
+        ? type.quasis[0].value.cooked
+        : undefined
+    if (name != null) {
+      if (!textTypes.test(name)) found.add('invalid')
+      if (name.toLowerCase() === 'password') found.add('password')
+    } else if (
+      (t.isLiteral(type) && !t.isTemplateLiteral(type)) ||
+      t.isObjectExpression(type) ||
+      t.isArrayExpression(type) ||
+      t.isFunction(type)
+    )
+      found.add('invalid')
+    else found.add('dynamic')
   }
-  if (t.isTemplateLiteral(type) && !type.expressions.length)
-    return type.quasis[0].value.cooked?.toLowerCase() === 'password'
-  return t.isStringLiteral(type) && type.value.toLowerCase() === 'password'
+  visit(expression, scope)
+  return found
+}
+
+const checkType = template.statement(`
+  function %%check%%(type) {
+    if (type === null || type === void 0 || typeof type === 'string' && ${textTypes}.test(type)) return type
+    throw new globalThis.TypeError('BingoX: bind:committed requires a supported text input type')
+  }
+`)
+
+// Check this before spread lowering can remove duplicate attributes. Wrapping
+// only the type expression preserves the binding's original receiver and key.
+export function committedInputs(program: NodePath<t.Program>) {
+  let check: t.Identifier | undefined
+  return (path: NodePath<t.JSXElement>) => {
+    const { name, attributes } = path.node.openingElement
+    if (
+      !t.isJSXIdentifier(name, { name: 'input' }) ||
+      !attributes.some(
+        (attr) =>
+          t.isJSXAttribute(attr) &&
+          t.isJSXNamespacedName(attr.name) &&
+          attr.name.namespace.name === 'bind' &&
+          attr.name.name.name === 'committed',
+      )
+    )
+      return
+    let type: t.JSXAttribute | undefined
+    for (const attr of attributes) {
+      if (!t.isJSXAttribute(attr) || !t.isJSXIdentifier(attr.name)) continue
+      const key = attr.name.name
+      if (/^(value|checked)$/i.test(key)) throw compilerError(path, 'BINGO_FORM_BINDING')
+      if (!/^type$/i.test(key)) continue
+      if (key !== 'type' || type) throw compilerError(path, 'BINGO_FORM_BINDING')
+      type = attr
+    }
+    if (!type) return
+    const source = value(type)
+    const types = inputTypes(source, path.scope)
+    if (types.has('invalid')) throw compilerError(path, 'BINGO_FORM_BINDING')
+    if (!types.has('dynamic')) return
+    if (!check) {
+      if (program.scope.hasOwnBinding('globalThis')) program.scope.rename('globalThis')
+      check = program.scope.generateUidIdentifier('bg_committedType')
+      program.unshiftContainer('body', checkType({ check: t.cloneNode(check) }))
+    }
+    type.value = t.jsxExpressionContainer(t.callExpression(t.cloneNode(check), [source]))
+  }
 }
 
 // Inspect references before rewriting local reads. Only follow the object
@@ -81,7 +158,9 @@ export function passwordBinding(path: NodePath<t.VariableDeclarator>, name: stri
       )
         return false
       const type = attribute(input, 'type')
-      return type && passwordType(value(type), attr.scope)
+      if (!type) return false
+      const types = inputTypes(value(type), attr.scope)
+      return types.has('password') || (binding.name.name === 'committed' && types.has('dynamic'))
     }) ?? false
   )
 }

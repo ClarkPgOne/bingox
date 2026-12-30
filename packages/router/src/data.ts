@@ -31,26 +31,34 @@ function assertPayload(value: unknown): asserts value is LoaderPayload {
   localURL(payload.url)
 }
 
+function checkPayloadSize(source: string) {
+  // Each UTF-16 code unit needs one to three UTF-8 bytes. Only encode near the limit.
+  if (
+    typeof source !== 'string' ||
+    source.length > MAX_LOADER_PAYLOAD ||
+    (source.length * 3 > MAX_LOADER_PAYLOAD &&
+      new TextEncoder().encode(source).byteLength > MAX_LOADER_PAYLOAD)
+  )
+    throw new RangeError('BingoX router: loader payload exceeds 64 KiB')
+}
+
 /** Serialize a server result for an application-owned script element. */
 export function serializeLoaderPayload(payload: LoaderPayload): string {
   assertPayload(payload)
   const json = JSON.stringify(payload)
-  if (!json || json.length > MAX_LOADER_PAYLOAD)
-    throw new RangeError('BingoX router: loader payload exceeds 64 KiB')
+  checkPayloadSize(json)
   // Keep JSON inert when it is embedded in HTML. JSON.parse restores these bytes.
   const safe = json.replace(/[<>&\u2028\u2029]/g, (char) => {
     const code = char.charCodeAt(0).toString(16).padStart(4, '0')
     return '\\u' + code
   })
-  if (safe.length > MAX_LOADER_PAYLOAD)
-    throw new RangeError('BingoX router: loader payload exceeds 64 KiB')
+  if (safe !== json) checkPayloadSize(safe)
   return safe
 }
 
 /** Parse and validate data emitted by serializeLoaderPayload. */
 export function parseLoaderPayload(source: string): LoaderPayload {
-  if (typeof source !== 'string' || source.length > MAX_LOADER_PAYLOAD)
-    throw new RangeError('BingoX router: loader payload exceeds 64 KiB')
+  checkPayloadSize(source)
   let value: unknown
   try {
     value = JSON.parse(source)

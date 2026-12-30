@@ -36,11 +36,10 @@ export function emit<Events extends { [K in keyof Events]: unknown[] } = Record<
 export function emit(props: unknown, ...args: unknown[]) {
   if (typeof props === 'string') throw new Error('BingoX: compile emit() inside a component')
   const event = args.shift()
-  if (typeof event !== 'string' || !/^(?:update:)?[a-zA-Z][\w$]*$/.test(event))
-    throw new TypeError('BingoX: invalid component event')
-  const model = event.startsWith('update:')
-  const key = model ? event.slice(7) : event
-  const name = (model ? 'onUpdate' : 'on') + key.charAt(0).toUpperCase() + key.slice(1)
+  const parts = typeof event === 'string' && /^(update:)?([a-zA-Z][\w$]*)$/.exec(event)
+  if (!parts) throw new TypeError('BingoX: invalid component event')
+  const [, model, key] = parts
+  const name = (model ? 'onUpdate' : 'on') + key[0].toUpperCase() + key.slice(1)
   untrack(() => {
     const listener = (props as Record<string, unknown> | undefined)?.[name]
     if (listener != null) {

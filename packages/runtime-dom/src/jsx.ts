@@ -1,11 +1,64 @@
 import type { Child } from './index.js'
 
 type Handler<E extends Element, T extends Event> = (event: T & { currentTarget: E }) => void
-export type DOMAttributes<E extends Element> = {
+// Keep 1.8 click handlers callable with MouseEvent. Some DOM libraries
+// narrow click to PointerEvent but expose pointerrawupdate as just Event.
+type EventMap = Omit<GlobalEventHandlersEventMap, 'click' | 'pointerrawupdate'> & {
+  click: MouseEvent
+  pointerrawupdate: PointerEvent
+}
+
+// The DOM renderer lowercases the entire name after "on". Allow the
+// customary JSX word boundaries in addition to the literal DOM spelling.
+type EventName =
+  | Capitalize<keyof EventMap & string>
+  | `Pointer${'Down' | 'Up' | 'Move' | 'Enter' | 'Leave' | 'Over' | 'Out' | 'Cancel' | 'RawUpdate'}`
+  | `${'Got' | 'Lost'}PointerCapture`
+  | `Animation${'Start' | 'End' | 'Iteration' | 'Cancel'}`
+  | `Transition${'Run' | 'Start' | 'End' | 'Cancel'}`
+  | `Mouse${'Down' | 'Up' | 'Move' | 'Enter' | 'Leave' | 'Over' | 'Out'}`
+  | `Touch${'Start' | 'End' | 'Move' | 'Cancel'}`
+  | `Key${'Down' | 'Up' | 'Press'}`
+  | `Composition${'Start' | 'End' | 'Update'}`
+  | `Drag${'Start' | 'End' | 'Enter' | 'Leave' | 'Over'}`
+  | `Before${'Input' | 'Match' | 'Toggle'}`
+  | `Context${'Menu' | 'Lost' | 'Restored'}`
+  | `Focus${'In' | 'Out'}`
+  | 'AuxClick'
+  | 'DblClick'
+  | 'FormData'
+  | 'ScrollEnd'
+  | 'SelectionChange'
+  | 'SelectStart'
+  | 'SlotChange'
+  | 'SecurityPolicyViolation'
+  | 'CanPlay'
+  | 'CanPlayThrough'
+  | 'CueChange'
+  | 'DurationChange'
+  | 'LoadedData'
+  | 'LoadedMetadata'
+  | 'LoadStart'
+  | 'RateChange'
+  | 'TimeUpdate'
+  | 'VolumeChange'
+
+type Events<E extends Element> = {
+  [Name in EventName as Lowercase<Name> extends keyof EventMap ? `on${Name}` : never]?: Handler<
+    E,
+    EventMap[Lowercase<Name> & keyof EventMap]
+  >
+}
+
+export type DOMAttributes<E extends Element> = Events<E> & {
   children?: Child
   class?: string | null
   className?: string | null
-  style?: string | Partial<CSSStyleDeclaration> | Record<string, string | number>
+  style?:
+    | string
+    | null
+    | Partial<CSSStyleDeclaration>
+    | Record<string, string | number | null | undefined>
   ref?: (el: E) => void
   'bind:value'?: string | number
   'bind:checked'?: boolean
@@ -18,17 +71,7 @@ export type DOMAttributes<E extends Element> = {
   pending?: E extends HTMLButtonElement ? Child : unknown
   'bind:values'?: E extends HTMLSelectElement ? string[] : never
   'bind:committed'?: E extends HTMLInputElement | HTMLTextAreaElement ? string : never
-  onClick?: Handler<E, MouseEvent>
   onDoubleClick?: Handler<E, MouseEvent>
-  onSubmit?: Handler<E, SubmitEvent>
-  onInput?: Handler<E, Event>
-  onChange?: Handler<E, Event>
-  onKeyDown?: Handler<E, KeyboardEvent>
-  onKeyUp?: Handler<E, KeyboardEvent>
-  onFocus?: Handler<E, FocusEvent>
-  onBlur?: Handler<E, FocusEvent>
-  onPointerDown?: Handler<E, PointerEvent>
-  onPointerUp?: Handler<E, PointerEvent>
   [attr: string]: unknown
 }
 type Tags = HTMLElementTagNameMap & Omit<SVGElementTagNameMap, keyof HTMLElementTagNameMap>
@@ -64,6 +107,7 @@ type Bindings<P, K extends keyof P & string = BindingKey<P>> = [K] extends [neve
 
 type ComponentAttributes<P> = P extends unknown
   ? Bindings<P> &
+      ('key' extends keyof P ? unknown : { key?: PropertyKey }) &
       ('ref' extends keyof P ? unknown : { ref?: { current: any } | ((instance: any) => void) })
   : never
 

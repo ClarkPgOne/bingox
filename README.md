@@ -1,4 +1,8 @@
-# BingoX 1.8.1
+# BingoX 1.9.0
+
+[BingoX](https://bingox.tech/) · [Documentation](https://bingox.tech/docs/) · [Playground](https://play.bingox.tech/) · [BingoX UI](https://ui.bingox.tech/) · [Motion](https://motion.bingox.tech/) · [Icons](https://icons.bingox.tech/) · [Admin](https://admin.bingox.tech/)
+
+The project domains are assigned. Public launch is pending.
 
 **Write state with `let`. Update the DOM where the value changes.**
 
@@ -6,24 +10,19 @@ BingoX is a TypeScript UI framework. Its JSX compiler turns components into DOM 
 
 [Getting started](docs/getting-started.md) · [Components and APIs](docs/guide.md) · [Runtime on npm](https://www.npmjs.com/package/bingox) · [Starter on npm](https://www.npmjs.com/package/create-bingox) · [Release guide](docs/release.md)
 
-**[New in 1.8.1](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.1)**
+**[New in 1.9.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.9.0)**
 
-- After you [discard a restored draft](docs/interactive-state.md#save-or-discard-a-draft), `form.reset()` keeps the accepted text. This also works when the form reads `source.value` directly and uses `reader.value.trim()` for a label that happens to match it.
-- When a [keyed list](docs/guide.md) reorders, `For` reads each array entry once per update. The key and the displayed row now use the same value even when an index getter returns a different value on its next read.
-
-**Also in the 1.8 series**
-
-- [Hydrate a finished section](docs/server.md#recover-independent-stream-boundaries) while the server prepares the rest of an ordered stream. Retry one section without restarting its neighbors.
-- [Cancel a route preload](docs/router.md#route-preloading) or a shared cache read without interrupting other callers. With `restoreState`, the router captures scroll and selection just before an accepted push.
-- [Edit order lines](docs/forms.md#validate-repeatable-order-lines) while product checks run. The example reuses pending checks for unchanged rows.
-- [Recover a draft](docs/interactive-state.md#save-or-discard-a-draft) after a failed storage write. Discarding the in-memory fallback leaves a newer draft from another tab intact.
+- [Forward live JSX attributes](docs/communication.md#forwarding-jsx-attributes) to a wrapped element without listing every property.
+- Use [component models](docs/forms.md#component-models) for controlled inputs and local defaults. Manage [nested records and arrays](docs/forms.md#nested-records-and-arrays) with `createNestedForm`.
+- Set up a DOM integration after insertion with [onMounted](docs/guide.md#dom-timing-and-transitions). Animate one element with `Transition` or a keyed list with `TransitionGroup`.
+- Before upgrading SSR, check [route data size](docs/server.md#hand-off-route-loader-data). Escaped JSON must fit in 65,536 UTF-8 bytes.
 
 ## Start here
 
 Use Node.js 22.18 or newer with npm. Choose a new lowercase project directory.
 
 ```sh
-npm create bingox@1.8.1 my-app
+npm create bingox@1.9.0 my-app
 cd my-app
 npm install
 npm run dev
@@ -31,7 +30,7 @@ npm run dev
 
 Open the URL printed by Vite and click the counter twice. You should see **Clicks: 2** and **Double the count is 4**. The starter includes the runtime, router, store and Vite plugin with the JSX compiler. Commit `vendor/` and `package-lock.json` with your app.
 
-For separate public and admin pages, run `npm create bingox@1.8.1 my-dashboard -- --template large` from the parent directory to create the [large starter](docs/large-projects.md).
+For separate public and admin pages, run `npm create bingox@1.9.0 my-dashboard -- --template large` from the parent directory to create the [large starter](docs/large-projects.md).
 
 To try explicit derived state in the default starter, replace `src/main.tsx` with this component.
 
@@ -57,7 +56,7 @@ Click twice to see **2 × 2 = 4**. Run `npm run build` to check types and create
 ### Add the runtime to an existing project
 
 ```sh
-npm install bingox@1.8.1
+npm install bingox@1.9.0
 ```
 
 Use [explicit signals and effects](docs/getting-started.md#install-the-runtime) in plain JavaScript or TypeScript. The [starter](https://www.npmjs.com/package/create-bingox) supplies the Vite plugin for JSX and reactive `let` declarations.
@@ -86,14 +85,14 @@ The runtime and starter include four optional modules. The [order editor](docs/i
 
 ## Upgrade an existing starter
 
-Save a complete copy of your app, including `vendor/` and the lockfile, and back up important drafts. Stop the dev server. For an unmodified 1.0.0, 1.1.0, 1.2.0, 1.3.0, 1.7.0 or 1.8.0 starter, run these two read-only checks from the app directory.
+Save a complete copy of your app, including `vendor/` and the lockfile, and back up important drafts. Stop the dev server. For an unmodified 1.0.0, 1.1.0, 1.2.0, 1.3.0, 1.7.0, 1.8.0 or 1.8.1 starter, run these two read-only checks from the app directory.
 
 ```sh
-npx create-bingox@1.8.1 doctor
-npx create-bingox@1.8.1 upgrade --dry-run
+npx create-bingox@1.9.0 doctor
+npx create-bingox@1.9.0 upgrade --dry-run
 ```
 
-Review the plan and the [starter upgrade guide](docs/starter-upgrade.md) before running `npx create-bingox@1.8.1 upgrade --apply`. Repeat `doctor`, reinstall dependencies in the original npm install mode and test your app. The [upgrade checks](docs/migration.md#what-the-upgrade-test-covers) cover both 1.7.0 starter templates with linked and copied dependencies.
+Review the plan and the [starter upgrade guide](docs/starter-upgrade.md) before running `npx create-bingox@1.9.0 upgrade --apply`. Repeat `doctor`, reinstall dependencies in the original npm install mode and test your app. The [upgrade checks](docs/migration.md#what-the-upgrade-test-covers) cover both starter templates from 1.7.0, 1.8.0 and 1.8.1 with linked and copied dependencies.
 
 For 1.4.0 through 1.6.0 starters, workspaces, locally edited vendor packages or unknown prereleases, follow the [manual migration steps](docs/migration.md#manual-replacement). The [migration guide](docs/migration.md) also covers runtime-only apps and rollback.
 
@@ -125,10 +124,10 @@ Read the [component and API guide](docs/guide.md), [compiler diagnostics and com
 
 ## Run the playground
 
-Check out the release tag to run the 1.8.1 playground. The workspace uses pnpm for installation and npm for scripts.
+Check out the release tag to run the 1.9.0 playground. The workspace uses pnpm for installation and npm for scripts.
 
 ```sh
-git clone --branch v1.8.1 https://github.com/ClarkPgOne/bingox.git
+git clone --branch v1.9.0 https://github.com/ClarkPgOne/bingox.git
 cd bingox
 npx pnpm@11.25.0 install --frozen-lockfile
 npm run dev
@@ -181,7 +180,7 @@ Run the following scripts from the repository root. Build the [documentation sit
 | Command | Purpose |
 | --- | --- |
 | `npm run test:candidate` | Run the full release checks, including offline installation, upgrades and the extended application workload. |
-| `npm run test:upgrade` | Upgrade and restore published 1.0.0, 1.1.0, 1.2.0, 1.3.0, 1.7.0 and 1.8.0 apps with linked and copied dependencies in three browsers. Use `-- --from=1.8.0` to run only the latest baseline. |
+| `npm run test:upgrade` | Upgrade and restore published 1.0.0, 1.1.0, 1.2.0, 1.3.0, 1.7.0, 1.8.0 and 1.8.1 apps with linked and copied dependencies in three browsers. Use `-- --from=1.8.1` to run only the latest baseline. |
 | `npm run test:application` | Check production bundles, a lazy route and lifecycle cleanup in a warehouse app. |
 | `npm run test:orders` | On Node.js 24, check concurrent orders, inventory conflicts and receipt retries with HTTP, SQLite and three browsers. |
 | `npm run verify:api` | Check the packed exports and TypeScript declarations against the reference tables. |

@@ -176,7 +176,15 @@ it('resolves imported, inherited and instantiated props using an existing TypeSc
     { name: 'id', type: 'string', required: true },
     { name: 'note', type: 'string | undefined', required: false },
   ])
-  expect([union.props, dict.props, unknown.props, empty.props]).toEqual([null, null, null, []])
+  expect(union.props).toEqual([
+    { name: 'name', type: 'string', required: false },
+    { name: 'id', type: 'string', required: false },
+  ])
+  expect(union.branches).toEqual([
+    [{ name: 'name', type: 'string', required: true }],
+    [{ name: 'id', type: 'string', required: true }],
+  ])
+  expect([dict.props, unknown.props, empty.props]).toEqual([null, null, []])
   expect(() => describeComponents(source + ' ', { filename, project })).toThrow(/current source/)
   expect(() => describeComponents(source, { filename: '/Missing.tsx', project })).toThrow(
     /current source/,

@@ -3,6 +3,7 @@ import { posix, win32 } from 'node:path'
 import type { Plugin } from 'vite'
 import { compile, toDiagnostic } from '@bingox/compiler'
 import { hotId, hotSource } from './hot.js'
+import { runtimeVersions, watchRuntime } from './runtime-versions.js'
 
 /** Stable major version for the Vite plugin extension surface. */
 export const BINGO_PLUGIN_API_VERSION = 1 as const
@@ -96,6 +97,9 @@ function draftFilename(root: string, filename: string) {
 
 /** Run before Vite's TS transform. Preserve raw imports for source viewers. */
 export default function bingo(options: BingoPluginOptions = {}): BingoPlugin {
+  // Vite creates the replacement server before closing the old one. A shared
+  // plugin instance must only dispose the closing environment's watcher.
+  const watchers = new WeakMap<object, () => void>()
   let hot = false
   let dev = false
   let projectRoot = ''
@@ -111,6 +115,34 @@ export default function bingo(options: BingoPluginOptions = {}): BingoPlugin {
     })
   return {
     apiVersion: BINGO_PLUGIN_API_VERSION,
+    config(config, env) {
+      // A prebundled UI can capture its own copy of the linked runtime's component context.
+      // Vite merges arrays, so only contribute entries the app hasn't already configured.
+      const packages = ['bingox', '@bingox/ui', '@bingox/router', '@bingox/store']
+      return {
+        // A guarded constant also works in plain scripts built without Vite.
+        define: {
+          __BINGOX_DEV_CONTEXTS__:
+            config.define?.__BINGOX_DEV_CONTEXTS__ ??
+            (env.command === 'serve' && env.mode !== 'production' && env.mode !== 'test'),
+        },
+        resolve: { dedupe: config.resolve?.dedupe?.includes('bingox') ? [] : ['bingox'] },
+        optimizeDeps: {
+          exclude: packages.filter((id) => !config.optimizeDeps?.exclude?.includes(id)),
+          // Vite includes optimizer options in its cache key. Linked vendor upgrades
+          // can leave the lockfile unchanged.
+          ...(env.command === 'serve' && {
+            esbuildOptions: {
+              define: {
+                __BINGOX_OPTIMIZER_VERSION__: JSON.stringify(
+                  runtimeVersions(config.root || process.cwd()).key,
+                ),
+              },
+            },
+          }),
+        },
+      }
+    },
     configResolved(config) {
       if (
         options.expectedApiVersion !== undefined &&
@@ -126,6 +158,13 @@ export default function bingo(options: BingoPluginOptions = {}): BingoPlugin {
       hot = dev && options.hot === true && config.server.hmr !== false
     },
     name: 'bingo:jsx',
+    configureServer(server) {
+      watchers.set(server.environments.client, watchRuntime(server))
+    },
+    closeBundle() {
+      watchers.get(this.environment)?.()
+      watchers.delete(this.environment)
+    },
     enforce: 'pre',
     buildStart() {
       try {
@@ -190,6 +229,14 @@ export default function bingo(options: BingoPluginOptions = {}): BingoPlugin {
               : options.hydrate === true),
           hot: hot && !context?.ssr && !compiled,
           hotRuntime: hotId,
+          onWarning:
+            dev && !context?.ssr && !compiled
+              ? (d) =>
+                  this?.warn?.(
+                    { message: '[' + d.code + '] ' + d.message + '\n' + d.hint },
+                    d.line === undefined ? undefined : { line: d.line, column: d.column ?? 0 },
+                  )
+              : undefined,
         })
         if (output.map && moduleName !== filename)
           output.map.sources = output.map.sources.map((source) =>

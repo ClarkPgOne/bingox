@@ -1,7 +1,8 @@
-import { formRebases, formTickets, revokeFormSave } from './draft-context.js'
+import { formRebases, formTickets, resetReads, revokeFormSave } from './draft-context.js'
 import { preedit } from './preedit.js'
-import { Reaction } from './mount-context.js'
+import { ControlField, currentReaction, hasOwner, Reaction } from './mount-context.js'
 import {
+  createDependency,
   effect,
   element,
   flushSync,
@@ -279,35 +280,33 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   const opaque = !target && Array.isArray(binding)
   const observer = new InputEffect(sync, node, () => completion)
   const fullRevision = () => observer.revision
-  let revision = opaque ? fullRevision : queryRevision.get(binding)
+  let revision = opaque ? fullRevision : bindingRevision.get(binding)
+  const currentRevision = () => revision && untrack(revision)
   function captureRevision() {
     // A pending branch change can replace the getter's dependencies. Track the
     // new branch now, without flushing unrelated jobs or replacing a preedit.
     if (opaque && observer.slot) observer.run(true)
-    return revision ? untrack(revision) : undefined
+    return currentRevision()
   }
   // A keyboard may omit the trailing input. Do not retain the previous record
   // while waiting to check a conversion delivered after compositionend.
   function capture(receiver = target && untrack(target)) {
     if (!receiver) return
-    const [record, key] = receiver
-    return { record: new WeakRef(record), key: property(key) }
+    return [new WeakRef(receiver[0]), property(receiver[1])] as const
   }
   let owner = composing ? capture() : undefined
   let generation: number | undefined
   let completion: Completion | undefined
-  let before: { owner: typeof owner; generation: typeof generation } | undefined
+  let before: [owner: typeof owner, generation: typeof generation] | undefined
   let displayed: typeof before
   const render = textEdits(
     node,
     observer,
     (event, selected) => {
       if (composing || (before && event?.type !== 'beforeinput')) return
-      if (event?.type === 'beforeinput') untrack(sync)
+      if (event?.type === 'beforeinput') restore()
       before =
-        completion && selected && event?.isComposing
-          ? { owner: capture(), generation: revision && untrack(revision) }
-          : displayed
+        completion && selected && event?.isComposing ? [capture(), currentRevision()] : displayed
     },
     () => (before = undefined),
   )
@@ -316,21 +315,20 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
   }
   function commit() {
     if (read(binding) !== node.value) write(binding, node.value)
-    if (displayed && opaque) displayed.generation = observer.revision
+    if (displayed && opaque) displayed[1] = observer.revision
     notify(node)
   }
   function start(mode: 'implicit' | 'explicit') {
     // A canceled second session must not commit the previous record's text.
     // An implicit start already carries the keyboard's first edit.
-    if (mode === 'explicit') untrack(sync)
+    if (mode === 'explicit') restore()
     completion = undefined
     composing = mode
     if (mode === 'explicit' || !before) {
       owner = capture()
       generation = captureRevision()
     } else {
-      owner = before.owner
-      generation = before.generation
+      ;[owner, generation] = before
       if (opaque && observer.slot) observer.run(true)
     }
     before = undefined
@@ -344,10 +342,11 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       observer.watchSelectors()
     }
     composing = undefined
-    const next = owner && target ? untrack(target) : undefined
+    const captured = owner
+    const next = captured && target && untrack(target)
     if (
-      (owner && next && (next[0] !== owner.record.deref() || property(next[1]) !== owner.key)) ||
-      (revision && generation !== untrack(revision))
+      (next && (next[0] !== captured[0].deref() || property(next[1]) !== captured[1])) ||
+      generation !== currentRevision()
     ) {
       if (completion) completion.stale = true
       restore()
@@ -358,7 +357,9 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       // Assign to the checked receiver even if the source uses a getter.
       const [record, key] = next
       if (record[key] !== node.value) record[key] = node.value
-      generation = revision?.()
+      // A model listener can synchronously reset or select another record.
+      // The keyboard's trailing conversion still belongs to the original one.
+      if (!bindingRevision.has(record)) generation = currentRevision()
       notify(node)
     } else {
       commit()
@@ -423,8 +424,7 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
     else if (!composing) {
       const edit = before ?? displayed
       if (!edit) return commit()
-      owner = edit.owner
-      generation = edit.generation
+      ;[owner, generation] = edit
       before = undefined
       finish()
     }
@@ -440,20 +440,21 @@ function committed(node: HTMLInputElement | HTMLTextAreaElement, binding: Bindin
       // A proxy can expose the same descriptor and read a second reactive
       // selector in its get trap. Guard its writes like an opaque binding.
       revision =
-        'value' in (Object.getOwnPropertyDescriptor(...receiver) ?? {})
+        bindingRevision.get(receiver[0]) ??
+        ('value' in (Object.getOwnPropertyDescriptor(...receiver) ?? {})
           ? observer.selector
             ? fullRevision
             : undefined
-          : () => observer.captureRevision
+          : () => observer.captureRevision)
     }
     if (typeof value !== 'string') throw new TypeError('BingoX: bind:committed expects a string')
     if (!composing) {
-      if (receiver || revision) displayed = { owner: capture(receiver), generation: revision?.() }
+      if (receiver || revision) displayed = [capture(receiver), revision?.()]
       render(value)
     }
   }
   observer.start()
-  if (composing && revision) generation = untrack(revision)
+  if (composing) generation = currentRevision()
 }
 
 function values(binding: Binding) {
@@ -482,16 +483,22 @@ function multiple(node: HTMLSelectElement, binding: Binding, draft?: Set<string>
     write(binding, [...next])
   }
   if (draft) untrack(() => commit(draft))
-  listen(node, 'change', () => commit())
-  function update() {
+  const field: SelectField = new ControlField()
+  field.select = node
+  listen(node, 'change', (event) => {
+    if (field.stale?.(event)) return field.invalidate()
+    commit()
+  })
+  field.execute = () => {
+    field.stale = undefined
     const model = values(binding)
     for (const option of node.options) {
       const selected = model.has(option.value)
       if (option.selected !== selected) option.selected = selected
     }
   }
-  effect(update)
-  watchOptions(node, update)
+  field.start()
+  watchOptions(node, () => field.run())
 }
 
 // A browser can auto-select an option without changing the model. Keep the
@@ -1186,11 +1193,16 @@ export function smartInput(
   server: boolean,
 ): Props {
   const { ['bind:' + name]: source, debounce, currency, ...ordinary } = props
-  const revision = queryRevision.get(source as object)
+  const revision = bindingRevision.get(source as object)
   function current() {
     if (typeof source === 'function') {
       const [record, key] = source() as Target
-      return { record, key: property(key), value: record[key] }
+      return {
+        record,
+        key: property(key),
+        value: record[key],
+        stamp: bindingRevision.get(record)?.(),
+      }
     }
     return {
       record: undefined,
@@ -1274,12 +1286,18 @@ export function smartInput(
       if (composing) return false
       if (
         next.record === previous.record &&
+        next.stamp === previous.stamp &&
         Object.is(next.key, previous.key) &&
         Object.is(next.value, previous.value)
       )
         return false
       cancel()
-      if (completion && (next.record !== previous.record || !Object.is(next.key, previous.key)))
+      if (
+        completion &&
+        (next.record !== previous.record ||
+          next.stamp !== previous.stamp ||
+          !Object.is(next.key, previous.key))
+      )
         completion.stale = true
       previous = next
       display(next.value)
@@ -1658,7 +1676,10 @@ export function createForm<
     accepted = ++issued
     revokeFormSave(state)
     messages.clear()
-    restore({ ...baseline.value })
+    const values = { ...baseline.value }
+    const observe = resetReads.get(state)
+    if (observe) observe(values, () => restore(values))
+    else restore(values)
     if (form) for (const node of Array.from(controlsOf(form))) edits.get(node)?.reset()
     refresh()
     flushSync()
@@ -1769,22 +1790,7 @@ export function createForm<
               Object.is(before[key], reset.previous) &&
               Object.is(current[key], reset.value)
             ) {
-              // A matching reader can be an alias for a different field, or
-              // a projection such as trim() that happens to preserve the value.
-              // Only accept the latter when the form also reads the raw source.
-              if (reset.project) {
-                const projected = reset.project(() => ({ ...read() }))
-                if (
-                  (Object.keys(current) as Field<T>[]).some(
-                    (other) =>
-                      other !== key &&
-                      Object.is(current[other], reset.previous) &&
-                      Object.is(projected[other], reset.value),
-                  ) &&
-                  !reset.readsRaw(() => ({ ...read() }))
-                )
-                  continue
-              }
+              if (reset.conflicts?.(() => ({ ...read() }), current)) continue
               direct ??= {} as T
               Object.defineProperty(direct, key, Object.getOwnPropertyDescriptor(current, key)!)
             }
@@ -1830,9 +1836,169 @@ export function createForm<
   return state
 }
 
-// Delayed and composing URL controls must distinguish records with the same value.
+type SelectField = ControlField & {
+  select?: HTMLSelectElement
+  rendered?: number
+  skip?: (event: Event) => boolean
+  release?: () => void
+  stale?: (event: Event) => boolean
+}
+
+// A synchronous re-render can run anywhere inside an earlier change, even
+// under another event or in a closed shadow root. During this turn accept
+// only changes seen at root capture *after* the switch. A nested change has
+// its own capture pass, unlike the event still travelling to the target.
+function guardSelect(field: SelectField, generation: number) {
+  const node = field.select
+  if (!node) return
+  if (field.rendered !== undefined && field.rendered !== generation) {
+    field.release?.()
+    const root = node.getRootNode()
+    const target = (root as Document).defaultView || root
+    const fresh = new WeakSet<Event>()
+    const capture = (event: Event) => fresh.add(event)
+    target.addEventListener('change', capture, true)
+    field.skip = (event) => node.getRootNode() === root && !fresh.has(event)
+    const timer = setTimeout(release)
+    function release() {
+      clearTimeout(timer)
+      target.removeEventListener('change', capture, true)
+      field.skip = field.release = undefined
+    }
+    field.release = release
+  }
+  field.rendered = generation
+  // A nested accepted edit can re-render the same owner during dispatch.
+  // Keep its guard until the end of this turn, but release it on disposal.
+  if (field.release)
+    onCleanup(() => {
+      if (field.stopped) field.release?.()
+    })
+}
+
+// Delayed and composing controls must distinguish records with the same value.
 // Do not add routing metadata to ordinary signals or their public interface.
-const queryRevision = new WeakMap<object, () => number>()
+const bindingRevision = new WeakMap<object, () => number>()
+
+/** A writable view of one component model. Ownership is fixed during setup. */
+export interface ComponentModel<T> {
+  value: T
+  readonly controlled: boolean
+  reset(): void
+}
+
+type DefaultKey<K extends string> = `default${Capitalize<K>}`
+type ModelOptions<T> = { defaultValue?: T; key?: () => unknown }
+type FieldValue<P, K extends string> = P[K extends keyof P ? K : DefaultKey<K> & keyof P]
+type ModelValue<P, K extends string> = Exclude<FieldValue<P, K>, undefined>
+type ModelPropsFor<P, K extends string> = {
+  [F in `onUpdate${Capitalize<K>}`]?: (value: ModelValue<P, K>) => void
+} & { [F in DefaultKey<K>]?: ModelValue<P, K> }
+type ModelKey<P, K extends string> = K &
+  (K extends keyof P ? unknown : DefaultKey<K> extends keyof P ? unknown : never)
+
+/** Bridge a component's value/defaultValue/onUpdateValue contract to native controls. */
+export function useModel<P extends object, K extends string>(
+  props: P & ModelPropsFor<NoInfer<P>, K>,
+  name: ModelKey<P, K>,
+  options: ModelOptions<ModelValue<P, K>> & { defaultValue: ModelValue<P, K> },
+): ComponentModel<ModelValue<P, K>>
+export function useModel<P extends object, K extends string>(
+  props: P & ModelPropsFor<NoInfer<P>, K>,
+  name: ModelKey<P, K>,
+  options?: ModelOptions<ModelValue<P, K>>,
+): ComponentModel<FieldValue<P, K>>
+export function useModel(
+  props: Record<string, unknown>,
+  name: string,
+  options: ModelOptions<unknown> = {},
+): ComponentModel<unknown> {
+  if (
+    !/^[a-z][\w$]*$/.test(name) ||
+    /^(?:children$|ref$|key$|constructor$|prototype$|onUpdate[A-Z])/.test(name)
+  )
+    throw new TypeError('BingoX: invalid component model name')
+  const suffix = name[0].toUpperCase() + name.slice(1)
+  const controlled = Object.hasOwn(props, name)
+  const changes = createDependency()
+  // A callback may outlive a removed field. It must never reach the next page's listener.
+  let active = true
+  if (hasOwner())
+    onCleanup(() => {
+      active = false
+    })
+  const seed = () => {
+    if (controlled) return options.defaultValue
+    const initial = props['default' + suffix]
+    return initial === undefined ? options.defaultValue : initial
+  }
+  let identity = options.key && untrack(options.key)
+  let initial = untrack(seed)
+  let local = initial
+  let version = 0
+  // Check ownership at dispatch as well as on render. A pending edit can
+  // settle before the next flush, with identical text on the replacement row.
+  function revision() {
+    if (options.key) {
+      const key = options.key()
+      if (!Object.is(identity, key)) {
+        initial = local = untrack(seed)
+        identity = key
+        version++
+      }
+    }
+    return version
+  }
+  const model = {
+    get controlled() {
+      return controlled
+    },
+    get value() {
+      changes.track()
+      const generation = revision()
+      const value = controlled ? props[name] : local
+      const current = controlled && value === undefined ? initial : value
+      if (options.key) {
+        // Capture the rendered owner per control. A synchronous ancestor
+        // listener can replace a record before the field receives the edit.
+        const field = currentReaction()
+        if (field instanceof ControlField && !field.stale) {
+          guardSelect(field, generation)
+          field.stale = (event?: Event) =>
+            revision() !== generation || !!(event && (field as SelectField).skip?.(event))
+        }
+      }
+      return current
+    },
+    set value(next: unknown) {
+      untrack(() => {
+        if (!active || Object.is(next, model.value)) return
+        if (!controlled) local = next
+        try {
+          const listener = props['onUpdate' + suffix]
+          if (listener != null) {
+            if (typeof listener !== 'function')
+              throw new TypeError('BingoX: invalid model listener')
+            listener(next)
+          }
+        } finally {
+          // A rejected proposal may leave every parent dependency unchanged.
+          // Re-read the authoritative value on the same flush as an accepted one.
+          changes.notify()
+        }
+      })
+    },
+    reset() {
+      if (!active) return
+      untrack(revision)
+      local = initial
+      version++
+      changes.notify()
+    },
+  }
+  bindingRevision.set(model, revision)
+  return model
+}
 
 type ParamValue = number | string | boolean
 type QueryOptions = { mode?: 'history' | 'hash'; push?: boolean }
@@ -1951,8 +2117,15 @@ function queryCell(
     },
   }
   // A fragment write can be observed by blur before hashchange is delivered.
-  queryRevision.set(field, () => (route() === path ? changed.value : revision + 1))
+  bindingRevision.set(field, () => (route() === path ? changed.value : revision + 1))
   return field
 }
 
 queryParam.cell = queryCell
+
+export {
+  createNestedForm,
+  type NestedFormOptions,
+  type NestedFormState,
+  type NestedSnapshot,
+} from './nested-form.js'

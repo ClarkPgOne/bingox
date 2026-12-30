@@ -14,8 +14,14 @@ export type Child =
 
 /** Compiler-only mount instruction for children that can write straight into their parent. */
 export class Block {
-  constructor(readonly insert: (parent: Node, before: Node | null) => void) {}
+  declare readonly insert: (parent: Node, before: Node | null) => void
+  constructor(insert: Block['insert']) {
+    this.insert = insert
+  }
 }
+
+/** @internal Only direct DOM consumption unfolds compiled sibling readers. */
+export const childReaders = new WeakMap<readonly Child[], () => Child[]>()
 
 // Sequential scalar writes often share an edit format. After a same-width
 // edit, check the live string first. The hint never caches a node or value,
@@ -69,9 +75,12 @@ export class Binding<Row extends object = never> extends Reaction<Child> {
     const text = this.text
     if (
       this.head ||
-      (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint')
+      value == null ||
+      typeof value === 'boolean' ||
+      typeof value === 'function' ||
+      typeof value === 'object'
     )
-      return this.region(value, text)
+      return this.#region(value, text)
     // Only primitive text, numbers and bigints reach this conversion.
     const next = '' + value
     if (!text) return next
@@ -85,7 +94,7 @@ export class Binding<Row extends object = never> extends Reaction<Child> {
     text.data = next
   }
   // Keep comment creation and range replacement off the scalar update path.
-  private region(value: Child, text?: Text) {
+  #region(value: Child, text?: Text) {
     let initial: DocumentFragment | undefined
     let start = this.head,
       end = this.tail!
@@ -125,15 +134,18 @@ export class Binding<Row extends object = never> extends Reaction<Child> {
 export function append(parent: Node, child: Child, before: Node | null = null) {
   // Arrays and callable proxies can be consumed without probing their prototypes.
   if (Array.isArray(child)) {
-    for (const item of child) {
+    for (const item of childReaders.get(child)?.() ?? child) {
       if (ownerStopped()) break
       append(parent, item, before)
     }
   } else if (child == null || typeof child === 'boolean') return
   else if (typeof child === 'function') new Binding(child).insert(parent, before)
-  else if (child instanceof Node) parent.insertBefore(child, before)
   else if (child instanceof Block) child.insert(parent, before)
-  else parent.insertBefore(document.createTextNode(String(child)), before)
+  else
+    parent.insertBefore(
+      child instanceof Node ? child : document.createTextNode(String(child)),
+      before,
+    )
 }
 
 export function fragment(children: Child[]) {

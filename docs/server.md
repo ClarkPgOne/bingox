@@ -29,6 +29,36 @@ export function render(name: string) {
 
 Create request-specific state inside the render callback. Each call disposes its reactive scope on success and failure. The renderer escapes text and attribute values, omits event handlers and refs, and supports fragments, keyed lists, simple bindings and ordinary HTML elements. Place the result in an HTML body context. Use trusted application styles and validate context-sensitive data such as URLs.
 
+## Hydrate a component library
+
+Start with a shared view and two entries. The [Node entry](../tests/fixtures/ui-server/server.jsx) renders a fresh view for each request. The [browser entry](../tests/fixtures/ui-server/client.jsx) claims the existing elements. Compile every JSX dependency for the chosen target. A browser bundle that already calls DOM helpers cannot be turned into server HTML by importing it from Node.
+
+The [UI fixture](../tests/fixtures/ui-server/view.jsx) builds Button, Input, Select and Dialog from the independent UI sources with the starter's compiler and runtime. It passes an explicit locale through ConfigProvider so labels agree even if the host document uses another language. Both builds use the same [HTML icons](../tests/fixtures/ui-server/icon.jsx) because the server renderer excludes inline SVG. The fixture is a source integration example. It does not add a server export to the published UI package.
+
+Run `npm run test:ui -- --project=../bingox-ui` from the framework checkout. The [compatibility check](../scripts/check-ui-server.mjs) renders twice in Node without a DOM and verifies node identity, form submissions, event counts and focus in three browsers. It also exercises native dialogs and popovers.
+
+### Render a panel in another host
+
+Use a native dialog for a modal and a popover for a menu when possible. These stay in their original DOM subtree and can appear above clipping ancestors. For a panel that must occupy a separate host, compile the [Portal example](../examples/server/src/Portal.tsx) with the view. It uses only existing APIs.
+
+```tsx
+const target = signal<HTMLElement | null>(null)
+onMounted(() => {
+  target.value = document.getElementById('inspector')
+})
+return (
+  <div>
+    <Portal target={target.value}>
+      <Inspector />
+    </Portal>
+  </div>
+)
+```
+
+The server renders the content inline. After mount the example moves the same inner element. A new target reference moves it again. A missing, disconnected or invalid target falls back to the original slot on the next target update. When a host is replaced, pass the new node explicitly. The example does not observe arbitrary DOM removals. It supports ordinary same-document HTML containers.
+
+Keep the trigger outside the changing branch. Pass its element as `returnFocus` to restore focus on dismissal when the panel held focus. Component context follows the owner. CSS inheritance and native event bubbling follow the physical DOM. The fixture places a second ConfigProvider inside the moving panel to apply the inherited UI settings there. Disposal removes only the moved content and leaves host siblings alone.
+
 ## Hand off route loader data
 
 Route loaders can run once during SSR and hand their JSON-safe results to the first client router navigation. Use `loadRouteData` with the same route table and URL that the server renders. Put `loaderPayloadScript` in the HTML response and read it before creating the browser router.
@@ -49,7 +79,11 @@ const router = createRouter(routes, {
 })
 ```
 
-The payload is an inert `application/json` script with a 64 KiB limit. Its contents escape HTML-sensitive characters, validate the route URL and include layout results before the page result. A matching `loaderData` value is consumed only by the initial browser navigation. Later navigations run loaders normally. If the URL or route shape does not match, the router ignores the payload and loads fresh data. Keep private request values out of the payload because it is sent to the browser.
+The inert `application/json` script body is limited to 64 KiB (65,536 UTF-8 bytes), including the JSON envelope and escapes for HTML-sensitive characters. The surrounding script tags are excluded. Serialization and parsing accept the exact limit and throw `RangeError` above it. Parsing checks the supplied text before decoding JSON.
+
+Earlier builds counted UTF-16 code units, so some previously accepted multilingual payloads can now exceed the limit. Use `new TextEncoder().encode(serializeLoaderPayload(payload)).byteLength` to measure an accepted body. For larger results, send only the data needed for the first render and load the rest separately.
+
+The router validates the route URL and includes layout results before the page result. A matching `loaderData` value is consumed only by the initial browser navigation. Later navigations run loaders normally. If the URL or route shape does not match, the router ignores the payload and loads fresh data. Keep private request values out of the payload because it is sent to the browser.
 
 The synchronous renderer rejects deferred children. Both renderers reject raw promise children, SVG, MathML, script and style elements, embedded documents and several other special HTML contexts. Keep browser APIs and browser-only side effects out of server setup.
 
@@ -166,7 +200,7 @@ The example sends the product and estimate as two sections. Its [HTTP adapter](.
 
 ## Recover independent stream boundaries
 
-Use BingoX 1.8.1 on both the server and the client. Ordinary ordered sections produce the same HTML as in 1.7. Add a named boundary only for a region that can activate independently. Render it directly inside a flow container such as `<main id="orders">`. Keep the document shell in the application adapter.
+Use the same build on the server and client. The [stable starter](getting-started.md#create-an-app) uses BingoX 1.9.0. Ordinary ordered sections produce the same HTML as in 1.7. Add a named boundary only for a region that can activate independently. Render it directly inside a flow container such as `<main id="orders">`. Keep the document shell in the application adapter.
 
 ```tsx
 // Server entry compiled for SSR.

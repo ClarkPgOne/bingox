@@ -1,6 +1,27 @@
 # API reference
 
-Use the runtime and JSX compiler from the same build. The current stable release is [BingoX 1.8.1](release.md). Combine the additions for each version with the 1.0 compatibility surface. For 1.2.0 packages, start at [1.2](#new-in-12) and combine its additions with the 1.1 and 1.0 tables. The [starter](getting-started.md) includes the router, store and Vite plugin under `vendor/`. Import those packages by their `@bingox/` names inside the starter. The standalone `bingox` package supplies the runtime entries and styles below. The compiler ships inside the plugin, with no separate compiler install.
+Use the runtime and JSX compiler from the same build. The current stable release is [BingoX 1.9.0](release.md). Combine the additions for each version with the 1.0 compatibility surface. For 1.2.0 packages, start at [1.2](#new-in-12) and combine its additions with the 1.1 and 1.0 tables. The [starter](getting-started.md) includes the router, store and Vite plugin under `vendor/`. Import those packages by their `@bingox/` names inside the starter. The standalone `bingox` package supplies the runtime entries and styles below. The compiler ships inside the plugin, with no separate compiler install.
+
+## New in 1.9
+
+Use the 1.9.0 starter for all modules below. The 1.8.1 starter and runtime retain their original APIs.
+
+| Module | Runtime names | Type-only names |
+| --- | --- | --- |
+| `@bingox/store` | `snapshot` | None |
+| `bingox/forms` | `useModel`, `createNestedForm` | `ComponentModel`, `NestedFormOptions`, `NestedFormState`, `NestedSnapshot` |
+| `bingox/debug` | `traceList` | None |
+| `bingox/components` | `branch`, `branchGuard`, `childSlots`, `selectSource`, `onMounted`, `createElementRef`, `onDOMUpdate`, `Transition`, `TransitionGroup` | `DOMScope`, `ElementRef`, `TransitionHook`, `TransitionProps`, `TransitionGroupProps` |
+
+See [reactive data snapshots](deep.md#snapshotting-an-edit), [mounted element effects](guide.md#watching-a-mounted-element) and [nested forms](forms.md#nested-records-and-arrays). The compiler uses `branch`, `branchGuard`, `childSlots`, `selectSource` and the debug-only `traceList` helper internally.
+
+For a child such as `<Dialog>{draft.value && <Editor />}</Dialog>`, replacing one truthy signal value with another keeps the rendered editor mounted. Clearing the draft disposes the editor before its nested conditions read the cleared value. This optimization applies to direct signal tests with unkeyed JSX. Explicit component keys retain their replacement behavior.
+
+When a component renders its children directly, a conditional JSX sibling has its own update scope. For example, in `<Form><Input />{!!draft.value.grants.length && <Permissions />}</Form>`, editing the draft or toggling the first grant keeps the input mounted. This also applies to ternaries and hydration. Components that inspect or filter the children still receive ordinary values.
+
+Use [component models](forms.md#component-models) for native bindings inside controlled and uncontrolled components. The compiler supports [JSX attribute forwarding](communication.md#forwarding-jsx-attributes) without adding runtime exports.
+
+See [DOM timing and transitions](guide.md#dom-timing-and-transitions) for mounting, style updates and keyed list animation. JSX infers native event payloads for both HTML and SVG elements. The event's `currentTarget` has the element type. Existing `onClick` handlers continue to accept `MouseEvent`.
 
 ## New in 1.8
 

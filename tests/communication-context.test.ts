@@ -108,3 +108,22 @@ it('preserves the originating provider for async SSR even with overlapping reque
   expect(await first).toBe('first')
   expect(components.inject(key)).toBe('missing')
 })
+
+it('routes plain and model event names while rejecting malformed event keys', () => {
+  const save = vi.fn()
+  const update = vi.fn()
+  const props = { onSave2: save, onUpdateItem$key: update }
+  // These are the hidden props and payload arguments passed by the compiler.
+  const send = components.emit as unknown as (
+    props: object,
+    event: unknown,
+    ...args: unknown[]
+  ) => void
+  send(props, 'save2', 1, 2)
+  send(props, 'update:item$key', 'draft')
+  expect(save.mock.calls).toEqual([[1, 2]])
+  expect(update.mock.calls).toEqual([['draft']])
+  for (const name of ['update:', 'update:2x', 'update:a:b', '_private', 'a.b', null, 23]) {
+    expect(() => send(props, name)).toThrow(/invalid component event/)
+  }
+})

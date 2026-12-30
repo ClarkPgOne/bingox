@@ -1,5 +1,27 @@
 # Changelog
 
+## [BingoX 1.9.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.9.0)
+
+Create a TypeScript app with `npm create bingox@1.9.0 my-app`. For explicit signals and DOM bindings in an existing project, run `npm install bingox@1.9.0`.
+
+### Build reusable components
+
+- [Forward JSX attributes](docs/communication.md#forwarding-jsx-attributes) from known object keys or a component's remaining props. Keep the named props reactive when destructuring a flat parameter with rest.
+- Use [component models](docs/forms.md#component-models) for controlled values or local defaults and [nested forms](docs/forms.md#nested-records-and-arrays) for records and arrays. The starter's `@bingox/store` includes [snapshot](docs/deep.md#snapshotting-an-edit) for copying reactive data before a save.
+- Run DOM setup with [onMounted](docs/guide.md#dom-timing-and-transitions). Use `Transition` for one element and `TransitionGroup` for keyed groups. JSX handlers infer native event and element types.
+
+### Keep edits with their records
+
+- Reordering a list preserves the input associated with its key when a wrapper forwards `each` to `For`. Multi-select controls ignore a delayed change from the previous record.
+- After you discard a restored draft, a later form reset keeps the accepted text even when a label shows the same value. Sibling edits made by a setter during restoration stay dirty. A failed storage write can still leave an edit only in memory. [Check draft recovery](docs/interactive-state.md#verify-storage-fallback) before relying on a reload.
+- The Vite plugin watches linked and installed runtime entries, including shared chunks. If it reports `BINGO_PLUGIN_RESTART`, restart the development server with `npm run dev -- --force`.
+
+### Before upgrading
+
+**SSR compatibility.** The [route loader payload](docs/server.md#hand-off-route-loader-data) is limited to 65,536 UTF-8 bytes of escaped JSON on both write and read. Existing payloads with non-ASCII text can now exceed the limit. Trim initial data or fetch the remaining records after navigation. Rebuild server and client together.
+
+Back up the project, lockfile and drafts. In a supported starter, run `npx create-bingox@1.9.0 doctor` and `npx create-bingox@1.9.0 upgrade --dry-run`. Review the [upgrade and rollback steps](docs/migration.md) before replacing the four vendor packages.
+
 ## [BingoX 1.8.1](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.1)
 
 Install `bingox@1.8.1` or create a project with `npm create bingox@1.8.1 my-app`. This patch keeps the public API unchanged.

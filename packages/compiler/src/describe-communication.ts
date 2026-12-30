@@ -1,10 +1,11 @@
 import { traverse, type NodePath } from '@babel/core'
 import * as t from '@babel/types'
 import type * as ts from 'typescript'
+import type { Project } from './describe-project.js'
 import { isComponentFunction } from './component.js'
 import { token } from './context.js'
 
-export interface CommunicationDescription {
+interface CommunicationSites {
   events: string[]
   models: string[]
   slots: string[]
@@ -12,6 +13,22 @@ export interface CommunicationDescription {
   provides: string[]
   consumes: string[]
   setters: string[]
+}
+
+export interface CommunicationDescription extends CommunicationSites {
+  /** Literal update emits take precedence over matching callback pairs. */
+  modelDetails?: {
+    name: string
+    origin: 'declared' | 'inferred'
+    /** Zero-based alternatives where this pair can be bound. */
+    branches?: number[]
+  }[]
+  /** One entry per call signature of a typed onX listener. */
+  eventSignatures?: {
+    listener: string
+    parameters: { name: string; type: string; optional?: boolean; rest?: boolean }[]
+    branch?: number
+  }[]
 }
 
 function empty(): CommunicationDescription {
@@ -28,8 +45,6 @@ function imported(path: NodePath, id: string) {
   )
     return spec.node.imported.name
 }
-
-type Project = { ts: typeof ts; program: ts.Program }
 
 // Imported objects may also have a use() method. Only label external tokens
 // when the caller's TypeScript project confirms the context contract.
@@ -54,7 +69,7 @@ function externalContext(project: Project | undefined, file: string, id: t.Ident
 
 export function communicationMap(ast: t.File, filename: string, project?: Project) {
   const entries = new Map<t.Node, CommunicationDescription>()
-  function add(path: NodePath, kind: keyof CommunicationDescription, name: string) {
+  function add(path: NodePath, kind: keyof CommunicationSites, name: string) {
     const fn = path.findParent(isComponentFunction)
     if (!fn) return
     let entry = entries.get(fn.node)

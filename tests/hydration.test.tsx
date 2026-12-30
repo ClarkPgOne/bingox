@@ -67,6 +67,36 @@ it('claims existing elements and merged text, then updates signals, props and ha
   expect(called).toHaveBeenCalledOnce()
 })
 
+it.each([null, {}, { color: 'red' }])(
+  'drops obsolete server styles on the first claim with %j and preserves later imperative edits',
+  async (initial) => {
+    const host = hostWith(
+      renderToString(() =>
+        element('button', { style: () => ({ display: 'none', '--tone': 'dark' }) }, ['Buy']),
+      ),
+    )
+    const button = host.querySelector('button')!
+    const style = signal<{ color?: string } | null>(initial)
+    const dispose = hydrate(
+      () => hydrateElement('button', { style: () => style.value }, ['Buy']),
+      host,
+    )
+    try {
+      expect(host.firstChild).toBe(button)
+      expect(button.style.display).toBe('')
+      expect(button.style.getPropertyValue('--tone')).toBe('')
+      expect(button.style.color).toBe(initial?.color ?? '')
+      button.style.display = 'grid'
+      style.value = { color: 'blue' }
+      await nextTick()
+      expect(button.style.display).toBe('grid')
+      expect(button.style.color).toBe('blue')
+    } finally {
+      dispose()
+    }
+  },
+)
+
 it('keeps pre-activation input, selection, textarea and checked state including typed member bindings', async () => {
   const host = hostWith(
     '<input value="One"><input type="checkbox"><textarea>Note</textarea><input type="number" value="1"><span>One 1 Note</span>',

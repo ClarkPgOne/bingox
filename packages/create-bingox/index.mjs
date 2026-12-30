@@ -91,12 +91,17 @@ await run(async (target, name, template) => {
             'row-key',
             'boundary',
             'component-bindings',
+            'lifecycle',
+            'dom-effects',
+            'branch',
+            'nested-form',
+            'transition',
             'readonly-context',
             'draft-context',
             'error-context',
             'preedit',
           ]
-        : ['deep', 'collections', 'debug']
+        : ['deep', 'collections', 'debug', 'snapshot']
       await build({
         absWorkingDir: dirname(packages),
         entryPoints: modules.map((name) => join(src, name + '.js')),

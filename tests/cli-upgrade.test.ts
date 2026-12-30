@@ -89,18 +89,21 @@ it('refuses local vendor edits, mixed versions and non-vendor dependencies', () 
   expect(inventory(root)).toEqual(original)
 })
 
-it('requires the actual local 1.3.1 snapshot even when all vendor versions agree', () => {
-  const root = project()
-  for (const id of ['core', 'router', 'store', 'vite-plugin']) {
-    const path = join(root, 'vendor', id, 'package.json')
-    const pkg = read(path)
-    pkg.version = '1.3.1'
-    if (pkg.peerDependencies?.bingox) pkg.peerDependencies.bingox = pkg.version
-    writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n')
-  }
-  writeFileSync(join(root, 'vendor/core/local.js'), 'export default 42')
-  expectRefusal(root, /Local edits .*vendor\/core/)
-})
+it.each(['1.3.1', '1.8.0', '1.8.1'])(
+  'requires the actual %s snapshot even when all vendor versions agree',
+  (version) => {
+    const root = project()
+    for (const id of ['core', 'router', 'store', 'vite-plugin']) {
+      const path = join(root, 'vendor', id, 'package.json')
+      const pkg = read(path)
+      pkg.version = version
+      if (pkg.peerDependencies?.bingox) pkg.peerDependencies.bingox = pkg.version
+      writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n')
+    }
+    writeFileSync(join(root, 'vendor/core/local.js'), 'export default 42')
+    expectRefusal(root, /Local edits .*vendor\/core/)
+  },
+)
 
 it('rejects runtime aliases, other lockfiles and conflicting arguments before modifying the app', () => {
   const root = project()
@@ -351,7 +354,9 @@ function installedCopies(root: string) {
   return { packages, save }
 }
 
-it('checks installed widget pins and runtime aliases missing from stale npm locks', () => {
+// Keep each installed manifest independent. Each refusal starts two CLI processes
+// and compares the complete project inventory after each one.
+function installedWidget() {
   const root = project()
   const { packages, save } = installedCopies(root)
   const widget = 'node_modules/@team/widget'
@@ -360,13 +365,26 @@ it('checks installed widget pins and runtime aliases missing from stale npm lock
   packages[widget] = { version: '1.0.0', peerDependencies: compatible }
   save()
   const file = join(root, widget, 'package.json')
+  return { root, file, compatible }
+}
+
+it('checks installed widget pins missing from stale npm locks', () => {
+  const { root, file } = installedWidget()
   writeFileSync(
     file,
     JSON.stringify({ name: '@team/widget', peerDependencies: { bingox: '1.6.0' } }),
   )
   expectRefusal(root, /widget.*peer bingox@1\.6\.0/)
+})
+
+it('rejects an installed runtime alias missing from a stale npm lock', () => {
+  const { root, file } = installedWidget()
   writeFileSync(file, JSON.stringify({ name: 'bingox', version: '1.7.0' }))
   expectRefusal(root, /Duplicate BingoX runtime.*widget/)
+})
+
+it('accepts a compatible installed widget when the lock agrees', () => {
+  const { root, file, compatible } = installedWidget()
   writeFileSync(file, JSON.stringify({ name: '@team/widget', peerDependencies: compatible }))
   expect(command(root, 'doctor').issues).toEqual([])
 })

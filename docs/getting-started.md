@@ -1,15 +1,15 @@
 # Getting started
 
-The npm examples install BingoX 1.8.1. Follow the [release guide](release.md) for the generated app directory.
+The npm examples install BingoX 1.9.0. Follow the [release guide](release.md) for the generated app directory.
 
-For a new TypeScript app with JSX, use [create-bingox](https://www.npmjs.com/package/create-bingox/v/1.8.1). If you want signals in an existing JavaScript or TypeScript project, skip to [Install the runtime](#install-the-runtime).
+For a new TypeScript app with JSX, use [create-bingox](https://www.npmjs.com/package/create-bingox/v/1.9.0). If you want signals in an existing JavaScript or TypeScript project, skip to [Install the runtime](#install-the-runtime).
 
 ## Create an app
 
 Use Node.js 22.18 or newer with npm. Open a terminal in the parent directory for your project. Choose a lowercase name for a **new** folder. The starter leaves existing directories untouched.
 
 ```sh
-npm create bingox@1.8.1 my-app
+npm create bingox@1.9.0 my-app
 cd my-app
 npm install
 npm run dev
@@ -17,7 +17,7 @@ npm run dev
 
 If npm asks to install `create-bingox`, confirm the prompt. Open the local URL printed by Vite. Click **Clicks: 0** twice. The button should read **Clicks: 2** and the line below it should show **Double the count is 4**. Click **Reset** to return both values to zero.
 
-The [1.8.1 starter](release.md) includes [form state](forms.md), [draft controls](interactive-state.md#save-or-discard-a-draft) and the matching compiler. To update an existing app, [preview the upgrade](starter-upgrade.md) and review the [migration guide](migration.md).
+The [1.9.0 starter](release.md) includes [form state](forms.md), [draft controls](interactive-state.md#save-or-discard-a-draft) and the matching compiler. To update an existing app, [preview the upgrade](starter-upgrade.md) and review the [migration guide](migration.md).
 
 The CLI reserves `doctor` and `upgrade` as commands. Use `./doctor` or `./upgrade` for directories with those names.
 
@@ -72,10 +72,10 @@ Commit `vendor/` and `package-lock.json` with your app. The starter uses `file:`
 
 ## Install the runtime
 
-In an existing project, install [bingox](https://www.npmjs.com/package/bingox/v/1.8.1) to use explicit signals, computed values and effects in plain ES modules.
+In an existing project, install [bingox](https://www.npmjs.com/package/bingox/v/1.9.0) to use explicit signals, computed values and effects in plain ES modules.
 
 ```sh
-npm install bingox@1.8.1
+npm install bingox@1.9.0
 ```
 
 Save this example as `counter.mjs` in that project.
@@ -98,6 +98,8 @@ Run `node counter.mjs`. It prints `0` and then `4`. The effect runs immediately,
 The runtime package alone does not compile JSX or transform `let` declarations. For those features, use [the starter](#create-an-app). Its Vite plugin includes the compiler. The starter also supplies `@bingox/router` and `@bingox/store` locally.
 
 ## Troubleshooting
+
+- **A linked app fails inside a UI provider.** Check [how to share the runtime](large-projects.md#sharing-a-runtime-with-a-component-library) and restart Vite after changing the dependency layout.
 
 - **The directory already exists.** Choose a new folder name or run the create command from its parent directory with a different name.
 - **Vite cannot resolve a local package.** Check that `vendor/` is present, then run `npm install` beside the generated `package.json`.

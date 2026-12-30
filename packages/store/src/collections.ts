@@ -307,3 +307,10 @@ export function reactiveSet<T>(source = new Set<T>()): ReactiveSet<T> {
   wrappers.set(source, wrapper)
   return wrapper
 }
+
+// Use the wrapper cache so a snapshot-only bundle can omit the adapter classes.
+// Reading a descriptor avoids invoking an unrelated record's "source" getter.
+export function collectionSource(value: object): object {
+  const source = Object.getOwnPropertyDescriptor(value, 'source')?.value
+  return wrappers.get(source) === value ? source : value
+}

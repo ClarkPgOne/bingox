@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, codex/dev]
+    branches: [main, dev]
   pull_request:
     branches: [main]
 
@@ -14,6 +14,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ui:
+    name: Verify UI and order compatibility${{ matrix.ui.suffix }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ui:
+          - suffix: ''
+            revision: b7166cb4138e0dac7b6f904865a6e7eb16aa20ee # UI 0.1.0
+          - suffix: ' (0.5.2-dev.0.7)'
+            revision: 50db34d077f640d59beedaaecf9808cefc24962e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ClarkPgOne/bingox-ui
+          ref: ${{ matrix.ui.revision }}
+          path: test-results/bingox-ui
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked dependencies and browsers
+        run: |
+          npx --yes pnpm@11.25.0 install --frozen-lockfile
+          ./node_modules/.bin/playwright install --with-deps chromium firefox webkit
+      - name: Build UI, compile its examples and test the public order scenario
+        run: npm run test:ui -- --project=test-results/bingox-ui
+
   verify:
     name: Verify BingoX
     runs-on: ubuntu-24.04

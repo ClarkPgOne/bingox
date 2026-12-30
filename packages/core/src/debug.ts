@@ -158,3 +158,33 @@ export function computed<T>(read: () => T, name: string): ReadonlySignal<T> {
     },
   }
 }
+
+/** Track complete keyed-map reevaluations in debug builds, without storing rows or keys. */
+export function traceList<T>(name: string, read: () => T): () => T {
+  const cell = capture()
+  if (!cell) return read
+  let mounted = false
+  return () => {
+    if (!cell.emit) return read()
+    const previous = collecting
+    const inputs = new Set<string>()
+    collecting = { emit: cell.emit, inputs }
+    let result: T
+    try {
+      result = read()
+    } finally {
+      collecting = previous
+    }
+    if (mounted && cell.emit) {
+      untrack(cell.emit, {
+        kind: 'computed',
+        name,
+        before: '[rows]',
+        after: '[rebuilt]',
+        inputs: [...inputs],
+      })
+    }
+    mounted = true
+    return result
+  }
+}

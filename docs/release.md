@@ -1,26 +1,28 @@
-# BingoX 1.8.1
+# BingoX 1.9.0
+
+BingoX 1.9.0 adds [DOM timing and transitions](guide.md#dom-timing-and-transitions), typed JSX events, [live prop forwarding](communication.md#forwarding-jsx-attributes) and [component models](forms.md#component-models). See [what to check before upgrading](migration.md#check-the-19-changes).
 
 Use the [npm starter](#create-an-app) for a new project. For an existing app, follow the [upgrade and rollback guide](migration.md). To install from an archive, see the [GitHub release assets](#github-release-assets) or [build from source](#building-from-source).
 
 ## Highlights
 
-- After you [discard a restored draft](interactive-state.md#save-or-discard-a-draft), `form.reset()` keeps the accepted text. This also works when the form reads `source.value` directly and uses `reader.value.trim()` for a label that happens to match it.
-- When a [keyed list](guide.md) reorders, `For` reads each array entry once per update. The key and the displayed row now use the same value even when an index getter returns a different value on its next read.
-
-### Also in the 1.8 series
+- Both ends of [SSR route data transfer](server.md#hand-off-route-loader-data) enforce the 64 KiB limit in UTF-8 bytes. Check multilingual data and escaped characters before upgrading.
+- [Test draft storage fallback](interactive-state.md#verify-storage-fallback) to distinguish reopening an editor in memory from recovering it after a reload.
+- Keyed multi-select controls ignore a previous record's change during nested event handling. A new edit on the replacement record still applies.
+- Wrappers can pass `each` through rest props to `For` without replacing an edited row on reorder. A regular component with an `each` prop retains its editor across a compatible hot update.
 
 - [Recover a streamed section](server.md#recover-independent-stream-boundaries) with `streamBoundary` and `hydrateStream`. A completed section can hydrate while later sections are still loading. The server still sends sections in document order.
 - [Cancel a route preload](router.md#route-preloading) with an `AbortSignal`. Other readers of the same cached request can keep waiting for the result. Existing loaders that take no arguments still work.
 - On [large forms](forms.md#measure-form-updates), `dirty` checks the last changed field first during repeated edits. Test draft recovery, row changes during text composition and [reset after discard](migration.md#check-the-18-changes) before upgrading a live editor.
 
-See the [release notes](../CHANGELOG.md#bingox-181) and [API inventory](api.md) for details.
+See the stable [release notes](../CHANGELOG.md#bingox-190) and [API inventory](api.md) for details.
 
 ## Create an app
 
 Use Node.js 22.18 or newer with npm. Choose a new directory for the project.
 
 ```sh
-npm create bingox@1.8.1 my-app
+npm create bingox@1.9.0 my-app
 cd my-app
 npm install
 npm run build
@@ -29,30 +31,30 @@ npm run dev
 
 ### Stable installation
 
-The [starter](https://www.npmjs.com/package/create-bingox/v/1.8.1) includes matching copies of the runtime, router, store and Vite plugin under `vendor/`. Keep all four together. For an existing project that only needs the [runtime](https://www.npmjs.com/package/bingox/v/1.8.1), run `npm install bingox@1.8.1` and follow the [runtime guide](getting-started.md#install-the-runtime).
+The [starter](https://www.npmjs.com/package/create-bingox/v/1.9.0) includes matching copies of the runtime, router, store and Vite plugin under `vendor/`. Keep all four together. For an existing project that only needs the [runtime](https://www.npmjs.com/package/bingox/v/1.9.0), run `npm install bingox@1.9.0` and follow the [runtime guide](getting-started.md#install-the-runtime).
 
 ### GitHub release assets
 
-The [v1.8.1 tag](https://github.com/ClarkPgOne/bingox/tree/v1.8.1) identifies the MIT-licensed source. Download `bingox-1.8.1.tgz`, `create-bingox-1.8.1.tgz` and `SHA256SUMS` from [BingoX v1.8.1](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.1) into the same directory. On macOS, run `shasum -a 256 -c SHA256SUMS` there to verify both packages.
+The [v1.9.0 tag](https://github.com/ClarkPgOne/bingox/tree/v1.9.0) identifies the MIT-licensed source. Download `bingox-1.9.0.tgz`, `create-bingox-1.9.0.tgz` and `SHA256SUMS` from [BingoX v1.9.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.9.0) into the same directory. On macOS, run `shasum -a 256 -c SHA256SUMS` there to verify both packages.
 
-To create an app from the starter archive, run `npm exec --offline --yes --package="$PWD/create-bingox-1.8.1.tgz" -- create-bingox my-app`. Then enter `my-app` and run `npm install` and `npm run dev`. For the standalone runtime, run `npm install ./bingox-1.8.1.tgz` from a project containing that file.
+To create an app from the starter archive, run `npm exec --offline --yes --package="$PWD/create-bingox-1.9.0.tgz" -- create-bingox my-app`. Then enter `my-app` and run `npm install` and `npm run dev`. For the standalone runtime, run `npm install ./bingox-1.9.0.tgz` from a project containing that file.
 
 ## Full development distribution
 
-Run `npm run build:delivery` after installing the [checkout dependencies](#building-from-source). On macOS, verify the 1.8.1 build from `dist/development/` before extracting it.
+Run `npm run build:delivery` after installing the [checkout dependencies](#building-from-source). On macOS, verify the 1.9.0 build from `dist/development/` before extracting it.
 
 ```sh
-shasum -a 256 -c BingoX-1.8.1.tar.gz.sha256
-tar -xzf BingoX-1.8.1.tar.gz
-cd BingoX-1.8.1
+shasum -a 256 -c BingoX-1.9.0.tar.gz.sha256
+tar -xzf BingoX-1.9.0.tar.gz
+cd BingoX-1.9.0
 ```
 
 ### Local archives
 
-From the extracted `BingoX-1.8.1` directory, use the included starter to create an app. The starter can run offline with an empty npm cache. Installing the build tools requires registry access or a populated cache.
+From the extracted `BingoX-1.9.0` directory, use the included starter to create an app. The starter can run offline with an empty npm cache. Installing the build tools requires registry access or a populated cache.
 
 ```sh
-npm exec --offline --yes --package="$PWD/packages/create-bingox-1.8.1.tgz" -- create-bingox my-app
+npm exec --offline --yes --package="$PWD/packages/create-bingox-1.9.0.tgz" -- create-bingox my-app
 cd my-app
 npm install
 npm run dev
@@ -64,13 +66,13 @@ Back up the complete app, including vendor packages, configuration and lockfile.
 
 ### Building from source
 
-From the Git checkout, install the pinned dependencies with `npx pnpm@11.25.0 install --frozen-lockfile` and use `npm run create:app -- ../my-app`. Run `npm run build:delivery` to create `dist/development/BingoX-1.8.1.tar.gz` and its SHA-256 file. This command uses npm, tar and Python 3. It never publishes a package. To verify the archive on macOS, use `shasum -a 256 -c BingoX-1.8.1.tar.gz.sha256` from the archive's directory.
+From the Git checkout, install the pinned dependencies with `npx pnpm@11.25.0 install --frozen-lockfile` and use `npm run create:app -- ../my-app`. Run `npm run build:delivery` to create `dist/development/BingoX-1.9.0.tar.gz` and its SHA-256 file. This command uses npm, tar and Python 3. It never publishes a package. To verify the archive on macOS, use `shasum -a 256 -c BingoX-1.9.0.tar.gz.sha256` from the archive's directory.
 
 ### npm packages
 
 The registry build produces two self-contained packages. The `bingox` runtime includes its scheduler, reactivity and DOM bindings. The `create-bingox` starter carries the same runtime, compiler, plugin, router and store in a local template.
 
-Run `npm run test:npm` to build both archives in `dist/development/npm/1.8.1/`, verify their hashes and install them offline. Run `npm run test:candidate` for the full [release checks](release-process.md). These commands never publish packages.
+Run `npm run test:npm` to build both archives in `dist/development/npm/1.9.0/`, verify their hashes and install them offline. Run `npm run test:candidate` for the full [release checks](release-process.md). These commands never publish packages.
 
 ## Earlier releases
 
@@ -141,4 +143,5 @@ Run `npm run verify:v1.1` to check the archived results against the samples. Run
 
 - The public 1.x application surface is the documented component, signal, form, routing, store and rendering APIs. Use matching versions of runtime, compiler, plugins and starter. Generated helper calls, internal classes, automatic inference and the DevTools protocol may evolve. Use explicit state and calculations for code that needs stable semantics.
 - Ambiguous or duplicate sibling keys can prevent state restoration on hot edits. Await navigation when a guard can return a promise. Blocked history traversal may leave a duplicate entry.
+- The original 1.8.0 release could restore discarded text on reset when a form combined a raw field with a matching derived value. The 1.8.1 patch and 1.9.0 keep the accepted value. [Check discard, reset and reopen](migration.md#check-the-18-changes).
 - Streaming preserves document order. A pending section can delay later content. Interaction replay is opt-in and only covers supported events.

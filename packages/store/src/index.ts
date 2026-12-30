@@ -2,6 +2,7 @@ import { createDependency, signal, type Signal } from 'bingox'
 import { reactive } from './deep.js'
 
 export { reactive, readonly, toRaw } from './deep.js'
+export { snapshot } from './snapshot.js'
 
 /** A flat record with one dependency per field. Replace nested objects instead of mutating them. */
 export function createStore<T extends Record<string, unknown>>(initial: T) {

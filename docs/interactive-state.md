@@ -1,8 +1,8 @@
 # Interactive state
 
-Use the [1.8.1 starter](getting-started.md#create-an-app) for actions, smart bindings, [form state](forms.md#track-form-state), [draft controls](#save-or-discard-a-draft) and incremental calculations. For an existing app, [preview the upgrade](starter-upgrade.md) before replacing its four local packages.
+Use the [1.9.0 starter](getting-started.md#create-an-app) for actions, smart bindings, [form state](forms.md#track-form-state), [draft controls](#save-or-discard-a-draft) and incremental calculations. For an existing app, [preview the upgrade](starter-upgrade.md) before replacing its four local packages.
 
-From the [v1.8.1 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.8.1), run `npm run dev` and select **Quote** to edit a print order. Change the poster price to 14.50 and the quantity to 3. The total becomes $58.50. Switch examples and return to restore the draft. **Save in tab** writes a separate snapshot to session storage after a simulated delay.
+From the [v1.9.0 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.9.0), run `npm run dev` and select **Quote** to edit a print order. Change the poster price to 14.50 and the quantity to 3. The total becomes $58.50. Switch examples and return to restore the draft. **Save in tab** writes a separate snapshot to session storage after a simulated delay.
 
 ## Edit an order
 
@@ -83,6 +83,23 @@ function InventoryRoute() {
 - Standalone `remember()` calls also accept `account` and `version`. These options are read during setup. Use the wrapper when the identity can change while the page is open. Server rendering uses initial values. A user scroll before the first restoration frame takes precedence over the saved position.
 - Treat stored data as untrusted input. By default, restoration checks primitive types and required nested fields against the initializer. Nonempty arrays use their initial entries as samples, with the first entry as the fallback for additional rows. Empty arrays provide no item schema. Supply `validate(value: unknown)` to replace the shape check with application-specific validation, including allowed ranges and collection sizes. A failed or throwing check leaves the initial state intact. Snapshot data containing non-finite numbers or keys named `__proto__`, `constructor` or `prototype` is rejected. Unserializable changes are skipped.
 - Keep secrets out of remembered data and URLs. Use a separate local `let` for passwords. The compiler excludes fields directly bound to a recognizable password input from automatic capture, debug state events and hot restoration. It rejects direct password bindings to `remember` or `queryParam`. Custom inputs, indirect assignments and runtime-only input types require the application to enforce this separation. Server HTML omits password input values.
+
+### Verify storage fallback
+
+Reopening an editor in the same page can recover an edit that will disappear on reload. To reproduce this without filling your browser's storage, run the focused test from the framework repository after installing dependencies.
+
+```sh
+npm test -- tests/draft-storage.test.ts
+```
+
+The test uses `remember.cell(signal('initial'), 'order-note', { storage })` with both `'session'` and `'local'`. It makes `setItem` throw `QuotaExceededError` while editing and reopening. Then it restores write access and creates a fresh runtime with the same Web Storage, simulating a reload in the same tab.
+
+| Previously stored note | Latest edit | Reopen in the same runtime | Fresh runtime |
+| --- | --- | --- | --- |
+| None | `unsaved` | `unsaved` | `initial` |
+| `stored` | `unsaved` | `unsaved` | `stored` |
+
+The second case first verifies that a successful write survives a fresh runtime. An in-memory restore alone does not confirm storage or a server save. If leaving the page could lose work, keep the unsaved warning until your application confirms a successful save.
 
 ## Save or discard a draft
 

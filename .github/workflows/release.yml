@@ -1,8 +1,8 @@
-name: Release BingoX 1.8.1
+name: Release BingoX 1.9.0
 
 on:
   push:
-    tags: [v1.8.1]
+    tags: [v1.9.0]
 
 permissions: {}
 
@@ -22,8 +22,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = refs/tags/v1.8.1
-          sha=$(gh api "repos/$GH_REPO/commits/v1.8.1" --jq .sha)
+          test "$GITHUB_REF" = refs/tags/v1.9.0
+          sha=$(gh api "repos/$GH_REPO/commits/v1.9.0" --jq .sha)
           test "$sha" = "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
           test "$sha" = "$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq .sha)"
           run=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha" \
@@ -31,21 +31,21 @@ jobs:
           [[ "$run" =~ ^[0-9]+$ ]]
           gh run download "$run" --name bingox-delivery --dir verified
           gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$sha" -H 'Accept: application/vnd.github.raw+json' \
-            | awk '/^## / { found = /^## \[BingoX 1\.8\.1\]/; next } found' \
-            | sed "s|(docs/|(https://github.com/$GH_REPO/blob/v1.8.1/docs/|g" > notes.md
-          grep -q 'bingox@1.8.1' notes.md
+            | awk '/^## / { found = /^## \[BingoX 1\.9\.0\]/; next } found' \
+            | sed "s|(docs/|(https://github.com/$GH_REPO/blob/v1.9.0/docs/|g" > notes.md
+          grep -q 'bingox@1.9.0' notes.md
       - name: Check the release inventory and the two approved npm archives
         shell: bash
         working-directory: verified/dist/development
         run: |
           set -euo pipefail
-          jq -e '.version == "1.8.1" and .tag == "v1.8.1" and (.npm | length == 2)' ../../test-results/release.json
-          jq -r '.delivery + "  BingoX-1.8.1.tar.gz"' ../../test-results/release.json | diff - BingoX-1.8.1.tar.gz.sha256
-          sha256sum --strict -c BingoX-1.8.1.tar.gz.sha256
-          cd npm/1.8.1
+          jq -e '.version == "1.9.0" and .tag == "v1.9.0" and (.npm | length == 2)' ../../test-results/release.json
+          jq -r '.delivery + "  BingoX-1.9.0.tar.gz"' ../../test-results/release.json | diff - BingoX-1.9.0.tar.gz.sha256
+          sha256sum --strict -c BingoX-1.9.0.tar.gz.sha256
+          cd npm/1.9.0
           cat > expected <<'SUMS'
-          6900574cabd84c16a4ddeeac768f445189ccf6a668d591750d61393b0bc7c2da  bingox-1.8.1.tgz
-          de73d9ca330d2ea876dfd75f1b9d369c3fa4ca0db015f283e7082a13579f9ced  create-bingox-1.8.1.tgz
+          df3281180fd07aecea0582c8b0de30efd171e4515af70b4929330eb49a0a7a50  bingox-1.9.0.tgz
+          ba86116de26d89de6e7cee715456bced82c53cb6a047a9fd57618bc4c8640d4e  create-bingox-1.9.0.tgz
           SUMS
           diff expected SHA256SUMS
           sha256sum --strict -c SHA256SUMS
@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           dir=verified/dist/development
-          gh release create v1.8.1 --verify-tag --latest --title 'BingoX v1.8.1' --notes-file notes.md \
-            "$dir/BingoX-1.8.1.tar.gz" "$dir/BingoX-1.8.1.tar.gz.sha256" \
-            "$dir/npm/1.8.1/bingox-1.8.1.tgz" "$dir/npm/1.8.1/create-bingox-1.8.1.tgz" \
-            "$dir/npm/1.8.1/SHA256SUMS"
+          gh release create v1.9.0 --verify-tag --latest --title 'BingoX v1.9.0' --notes-file notes.md \
+            "$dir/BingoX-1.9.0.tar.gz" "$dir/BingoX-1.9.0.tar.gz.sha256" \
+            "$dir/npm/1.9.0/bingox-1.9.0.tgz" "$dir/npm/1.9.0/create-bingox-1.9.0.tgz" \
+            "$dir/npm/1.9.0/SHA256SUMS"

@@ -2,10 +2,45 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { baselines } from './upgrade-baselines.mjs'
 
 export function verifyBuildVersion(version, final = false) {
   assert.match(version, /^\d+\.\d+\.\d+(?:-(?:dev|rc)\.\d+)?$/)
   if (final) assert.ok(!version.includes('-'), 'Final release requires a stable version')
+}
+
+// During development the last verified starter is still the registry target.
+// At release time all public installation instructions must move together.
+export function verifyRegistryDocs(version, read) {
+  const published = version.includes('-') ? Object.keys(baselines).at(-1) : version
+  verifyBuildVersion(published, true)
+  assert.ok(
+    read('docs/api.md').includes('[BingoX ' + published + '](release.md)'),
+    'API stable version',
+  )
+  assert.equal(
+    read('llms.txt').split(/\r?\n/, 1)[0],
+    '# BingoX ' + published,
+    'AI reference version',
+  )
+  for (const file of [
+    'README.md',
+    'packages/core/README.md',
+    'packages/create-bingox/README.md',
+    'docs/getting-started.md',
+    'docs/large-projects.md',
+    'docs/release.md',
+    'docs/starter-upgrade.md',
+    'llms.txt',
+  ]) {
+    const current = read(file).split(/^## Earlier releases$/m, 1)[0]
+    const pins = current.matchAll(/(?:npm (?:create|install) bingox|npx create-bingox)@([\w.+-]+)/g)
+    assert.deepEqual(
+      [...new Set(Array.from(pins, (match) => match[1]))],
+      [published],
+      file + ' registry commands',
+    )
+  }
 }
 
 // Match the entire release token, including a possible prerelease suffix.

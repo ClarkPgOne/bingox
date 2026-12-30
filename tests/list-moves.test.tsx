@@ -113,7 +113,7 @@ it('refills a list of fragments at its original boundary after an empty pass', a
   }
 })
 
-it('promotes a partially matched dense list and rolls back a later duplicate', async () => {
+it('rolls back a late duplicate after a partially matched dense prefix', async () => {
   const symbol = Symbol('tail')
   const keys = signal<PropertyKey[]>([7, 8, 9, 10])
   const host = document.createElement('main')
@@ -448,7 +448,7 @@ it('performs one live DOM read per edit in homogeneous text runs', async () => {
   }
 })
 
-it('keeps pending leaf edits on dense keys through sparse promotion and disposal', async () => {
+it('keeps pending leaf edits on dense keys through sparse replacements and disposal', async () => {
   const make = (id: number) => ({ id, name: signal('a') })
   const original = Array.from({ length: 256 }, (_, i) => make(i + 17))
   const rows = signal(original)
@@ -609,7 +609,7 @@ it('distinguishes a same-length replacement with two displaced rows from a pure 
   }
 })
 
-it('promotes negative dense keys once without aliasing fractions or numeric strings', async () => {
+it('distinguishes negative dense keys from fractions and numeric strings', async () => {
   const ids = signal<PropertyKey[]>([-2, -1, 0, 1])
   const by = vi.fn((id: PropertyKey) => id)
   const host = document.createElement('main')
@@ -1036,7 +1036,7 @@ it('abandons a pending move when an outgoing row unmounts its list', async () =>
   expect(cleaned.sort()).toEqual([1, 2, 3])
 })
 
-it('keeps the focused editor attached across swaps, promotion and mixed moves', async () => {
+it('keeps the focused editor attached across swaps, key range changes and mixed moves', async () => {
   const host = document.body.appendChild(document.createElement('main'))
   const keys = signal([1, 2, 3, 4])
   const stop = mount(

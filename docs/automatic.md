@@ -51,6 +51,10 @@ Inference requires a known earlier state binding. It can also follow explicit `.
 
 When a build rejects a source, use the Vite plugin `onDiagnostic` option to collect the stable code, filename and source coordinates for an editor or CI report. The callback receives only failed transforms and does not change the generated output.
 
+## Copying automatic state
+
+In a 1.9 starter, use [snapshot](deep.md#snapshotting-an-edit) from `@bingox/store` to capture an order before saving. Automatic mode wraps object and array literals in proxies. Calling `structuredClone(initial)` on such a proxy can throw `DataCloneError`. The Vite development plugin reports `BINGO_REACTIVE_CLONE` for direct calls on a known automatic literal. This warning leaves native calls unchanged. The compiler cannot determine the contents of arbitrary aliases, nested values or third-party objects.
+
 ## Live array calculations
 
 Local array literals and named array calculations support `filter`, `map`, `slice`, `some`, `every`, `find`, `findIndex`, `findLast`, `findLastIndex`, `reduce`, `reduceRight`, `at`, `includes`, `indexOf`, `lastIndexOf` and `join`. A reducer needs an initial value. Each intermediate step that produces another array must be `filter`, `map` or `slice`. The target browser must implement the methods you use.
@@ -90,4 +94,6 @@ Use ordinary arrays and pure, expression-bodied arrows. Simple object and array 
 
 Use a dense array with ordinary array semantics and an expression-bodied arrow returning an HTML element directly inside an HTML parent. Supply a unique, stable string or number such as `key={item.id}`. A primitive item can be its own key. The compiler reuses the same list machinery as `For` and keeps event handlers, index reads and input bindings current after reordering or replacing a row with the same key.
 
-Index keys, computed key calls, destructured parameters, callback blocks, component roots and SVG trees skip this conversion. Duplicate keys in an optimized list throw. Avoid sparse arrays and custom map implementations. Use [explicit For](guide.md#2-components-props-and-lists) for more involved row renderers. In ordinary JSX, an unconverted `key` is an attribute and carries no reuse guarantee.
+In the 1.9 compiler, a direct named **component** row also works in ordinary JSX. Use an imported or locally declared component and a bound array source, for example `items.map(item => <Card key={item.id} item={item} />)`. The row keeps its local state and reads the latest item and index. A key is still a component prop. Destructure it before forwarding a rest bag to a DOM element.
+
+Index keys, computed key calls, destructured parameters, callback blocks, unstable component names and SVG trees skip this conversion. Duplicate keys in an optimized list throw. Avoid sparse arrays and custom map implementations. Use [explicit For](guide.md#2-components-props-and-lists) for more involved row renderers. An unconverted `key` is an ordinary prop or attribute. In development, inspect [keyed map warnings](diagnostics.md#keyed-map-warnings) or [list rebuilds](devtools.md#list-rebuilds) when a draft unexpectedly disappears.

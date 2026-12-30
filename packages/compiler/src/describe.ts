@@ -2,13 +2,15 @@ import { communicationMap, type CommunicationDescription } from './describe-comm
 export type { CommunicationDescription }
 import { parseSync } from '@babel/core'
 import * as t from '@babel/types'
-import type * as ts from 'typescript'
+import { projectContracts, type Project } from './describe-project.js'
 import { withDiagnostic } from './diagnostics.js'
 
 export interface PropDescription {
   name: string
   type: string
   required: boolean
+  /** Literal source text for a statically known setup default. */
+  defaultValue?: string
 }
 
 export interface ComponentDescription {
@@ -20,7 +22,9 @@ export interface ComponentDescription {
   column: number
   /** null means the contract cannot be resolved as a finite set of properties. */
   props: PropDescription[] | null
-  /** Literal communication sites if requested. Dynamic names are omitted. */
+  /** Exact alternatives in checker order. A flat prop is required only in every branch. */
+  branches?: PropDescription[][]
+  /** Literal communication sites and, with a project, typed callbacks. */
   communication?: CommunicationDescription
 }
 
@@ -73,54 +77,6 @@ function hasJSX(fn: View) {
     if (t.isFunction(node) || t.isClass(node)) return t.traverseFast.skip
     if (t.isJSXElement(node) || t.isJSXFragment(node)) return t.traverseFast.stop
   })
-}
-
-// Reuse the editor's existing compiler and module graph. No TypeScript
-// runtime, disk reads or module execution are required by the default path.
-interface Project {
-  ts: typeof ts
-  program: ts.Program
-}
-
-function projectContracts({ ts, program }: Project, filename: string, source: string) {
-  const file = program.getSourceFile(filename)
-  if (!file || file.text !== source) {
-    throw new Error('BingoX: provide a TypeScript program with the current source for ' + filename)
-  }
-  const checker = program.getTypeChecker()
-  const module = checker.getSymbolAtLocation(file)
-  const exports = new Map(
-    module ? checker.getExportsOfModule(module).map((item) => [item.name, item]) : [],
-  )
-  return (name: string): PropDescription[] | null => {
-    const symbol = exports.get(name)
-    if (!symbol) return null
-    const signatures = checker.getTypeOfSymbolAtLocation(symbol, file).getCallSignatures()
-    if (signatures.length !== 1) return null
-    const [param] = signatures[0].getParameters()
-    if (!param) return []
-    const type = checker.getTypeOfSymbolAtLocation(param, file)
-    // Index signatures and unions cannot be represented as one finite prop list.
-    if (
-      !(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) ||
-      type.isClass() ||
-      type.getCallSignatures().length ||
-      type.getConstructSignatures().length ||
-      checker.getIndexInfosOfType(type).length
-    )
-      return null
-    const result: PropDescription[] = []
-    for (const prop of type.getProperties()) {
-      if (prop.name.startsWith('__@')) return null
-      const value = checker.getTypeOfSymbolAtLocation(prop, file)
-      result.push({
-        name: prop.name,
-        type: checker.typeToString(value, file, ts.TypeFormatFlags.NoTruncation),
-        required: !(prop.flags & ts.SymbolFlags.Optional),
-      })
-    }
-    return result
-  }
 }
 
 /** Discover local JSX exports. Optionally resolve their prop types with an existing TypeScript program. */
@@ -194,15 +150,17 @@ export function describeComponents(
       const { name, fn, location } = entry
       if (fn.async || fn.generator || !hasJSX(fn)) continue
       const { line, column } = location.loc!.start
-      result.push({
+      const description: ComponentDescription = {
         name,
         exportName,
         filename,
         line,
         column,
-        ...(channels ? { communication: channels(fn) } : {}),
-        props: resolve ? resolve(exportName) : describeProps(fn, shapes, source),
-      })
+        ...(channels ? { communication: { ...channels(fn) } } : {}),
+        props: resolve ? null : describeProps(fn, shapes, source),
+      }
+      if (resolve) resolve(description, fn)
+      result.push(description)
     }
     return result
   } catch (error) {

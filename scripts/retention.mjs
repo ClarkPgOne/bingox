@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setImmediate, setTimeout } from 'node:timers/promises'
 import * as current from 'bingox'
-import { createContext } from 'bingox/components'
+import { createContext, onMounted, TransitionGroup } from 'bingox/components'
 import { action } from 'bingox/async'
 import { createRouter, createRouteCache, layout, route } from '@bingox/router'
 import { defer, pipeToWritable, renderToStream, streamBoundary } from 'bingox/server'
@@ -425,6 +425,65 @@ for (const name of [
   'HTMLOptGroupElement',
 ])
   globalThis[name] = window[name]
+
+// A leave promise can outlive its entire group. Keep it reachable even
+// after releasing the group, its mounted callbacks and their payloads.
+async function disposedTransitions() {
+  const size = 128
+  const nodes = []
+  const payloads = []
+  let release
+  const waiting = new Promise((resolve) => {
+    release = resolve
+  })
+  let active = 0
+  const items = current.signal(Array.from({ length: size }, (_, id) => ({ id })))
+  const stop = current.mount(
+    () =>
+      TransitionGroup({
+        get each() {
+          return items.value
+        },
+        by: (item) => item.id,
+        children(item) {
+          const node = document.createElement('div')
+          const payload = item()
+          nodes.push(new WeakRef(node))
+          payloads.push(new WeakRef(payload))
+          onMounted(() => {
+            node.textContent = String(payload.id)
+            active++
+            return () => {
+              active--
+            }
+          })
+          return node
+        },
+        leave() {
+          return waiting
+        },
+      }),
+    document.createElement('section'),
+  )
+  await current.nextTick()
+  assert.equal(active, size)
+  items.value = []
+  await current.nextTick()
+  assert.equal(active, size)
+  assert.ok(nodes.every((ref) => ref.deref()?.hasAttribute('inert')))
+  stop()
+  assert.equal(active, 0)
+  await current.nextTick()
+  const kept = await retained([...nodes, ...payloads])
+  release()
+  assert.equal(kept, 0, 'pending transition held a disposed node or payload')
+  console.log(
+    'Disposed transitions',
+    kept + '/' + size * 2,
+    'nodes and payloads retained during leave',
+  )
+}
+await disposedTransitions()
 
 function removedRows() {
   const host = document.createElement('div')
