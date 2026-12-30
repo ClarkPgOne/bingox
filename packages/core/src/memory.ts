@@ -404,6 +404,43 @@ class Rebase extends Reaction {
   }
 }
 
+// A raw restore bypasses DraftReader. For an exact alias collision, hold the
+// reader view fixed and replay only the raw accessor. Sharing a dependency
+// with the named field, or changing a different projection, proves nothing.
+function readsRawField(cell: Signal<unknown>, name: string, prior: unknown, read: () => object) {
+  let descriptor: PropertyDescriptor | undefined
+  let project: (() => unknown) | undefined
+  function get(this: unknown) {
+    return project ? project() : descriptor?.get ? descriptor.get.call(this) : descriptor?.value
+  }
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(cell, 'value')
+    if (!descriptor?.configurable || (!descriptor.writable && !descriptor.set)) return false
+    if (!Reflect.defineProperty(cell, 'value', { get })) return false
+  } catch {
+    // A proxy can refuse descriptor inspection or changes.
+    return false
+  }
+  let restored = false
+  let matches: boolean
+  try {
+    project = () => prior
+    const record = read()
+    matches = Object.hasOwn(record, name) && Object.is(Reflect.get(record, name), prior)
+  } finally {
+    // Never leave an old projection in a cached getter, even if the reader
+    // sealed the adapter. Preserve application replacements and deletions.
+    project = undefined
+    const live = Object.getOwnPropertyDescriptor(cell, 'value')
+    if (live?.configurable && live.get === get && live.set === descriptor.set)
+      restored = Reflect.defineProperty(cell, 'value', {
+        ...descriptor,
+        enumerable: live.enumerable,
+      })
+  }
+  return restored && matches
+}
+
 // Observe the leaves the application actually restores. Flattening a nested
 // record or reading an unrelated field is not evidence of a competing owner.
 let writing: ((cell: Signal<unknown>, value: unknown) => void) | undefined
@@ -475,16 +512,21 @@ function resetForm(form?: { reset(): void }) {
       // Replay this reader alone to identify transformed aliases even when
       // neither raw scalar matches. Unrelated reads do not compete for ownership.
       const projected = withDefaults(new Map(original).set(cell, value), read)
-      return Object.entries(current).some(([other, before]) => {
+      let duplicate = false
+      const conflict = Object.entries(current).some(([other, before]) => {
         if (other === name) return false
         const after = Reflect.get(projected, other)
         if (Object.is(before, after)) return false
         const alias = reads.get(other)
         if (write) return !direct || (!!alias && alias.index < write.end)
-        // Without a unique adapter assignment, a consumed projection or
-        // a duplicate raw transition can belong to a different field.
-        return writes.has(cell) || !!alias || (Object.is(before, prior) && Object.is(after, value))
+        if (Object.is(before, prior) && Object.is(after, value)) duplicate = true
+        return writes.has(cell) || !!alias
       })
+      return (
+        conflict ||
+        (duplicate &&
+          (!source || !Object.is(source.value, prior) || !readsRawField(cell, name, prior, read)))
+      )
     }
   }
 }

@@ -253,6 +253,81 @@ it.each(['external', 'reactive', 'signal'])(
 )
 
 for (const storage of ['memory', 'session', 'local'] as const) {
+  it.each(['throw', 'replace', 'sealed', 'refused', 'sibling'])(
+    'protects the ' + storage + ' raw accessor during a conflicting projection (%s)',
+    (mode) => {
+      const start = () => {
+        const name = signal('base')
+        const set = vi.fn((value: string) => (name.value = value))
+        const target = external('base', set)
+        const source =
+          mode === 'refused' ? new Proxy(target, { defineProperty: () => false }) : target
+        if (mode === 'sealed') Object.seal(source)
+        const original = Object.getOwnPropertyDescriptor(source, 'value')!
+        const replacement = () => original.get!.call(source)
+        let checked = false
+        let form!: ReturnType<typeof createForm<{ text: string; label: string; size: number }>>
+        let draft!: DraftController
+        function Editor() {
+          const reader = remember.cell(source, 'text')
+          form = createForm(
+            () => {
+              const text = mode === 'sibling' ? name.value : source.value
+              if (
+                Object.getOwnPropertyDescriptor(source, 'value')!.get !== original.get &&
+                !checked
+              ) {
+                checked = true
+                if (mode === 'throw') throw new Error('model read failed')
+                if (mode === 'replace') Object.defineProperty(source, 'value', { get: replacement })
+              }
+              return { text, label: reader.value.trim(), size: source.value.length }
+            },
+            ({ text }) => {
+              if (mode === 'sibling') name.value = text
+              else source.value = text
+            },
+          )
+          draft = useDraft(form)
+          return <form ref={form.ref} />
+        }
+        const stop = mount(
+          () => (
+            <Remember id={'raw-guard-' + mode} storage={storage}>
+              <Editor />
+            </Remember>
+          ),
+          document.body,
+        )
+        return { source, draft, form, stop, set, original, replacement, checked: () => checked }
+      }
+      const seed = start()
+      seed.source.value = 'edited'
+      flushSync()
+      seed.stop()
+      const editor = start()
+      try {
+        editor.set.mockClear()
+        if (mode === 'throw') expect(() => editor.draft.discard()).toThrow('model read failed')
+        else editor.draft.discard()
+        expect(editor.checked()).toBe(!['sealed', 'refused'].includes(mode))
+        expect(editor.set).toHaveBeenCalledTimes(1)
+        expect(editor.source.value).toBe('base')
+        expect(Object.getOwnPropertyDescriptor(editor.source, 'value')).toEqual({
+          ...editor.original,
+          get: mode === 'replace' ? editor.replacement : editor.original.get,
+        })
+        if (mode !== 'throw') expect(editor.form.edited).toContain('text')
+        if (mode === 'sibling') {
+          editor.form.reset()
+          expect(editor.form.snapshot().text).toBe('edited')
+        }
+      } finally {
+        editor.stop()
+      }
+    },
+  )
+
   it.each([
     ...['row', 'notification', 'length'].flatMap((kind) =>
       [false, true].map((writeLabel) => ({ kind, writeLabel })),
@@ -366,9 +441,15 @@ for (const storage of ['memory', 'session', 'local'] as const) {
     },
   )
 
-  it.each(['flat', 'nested', 'array'])(
-    'keeps discarded ' + storage + ' text out of reset after an unrelated leaf read (%s)',
-    (shape) => {
+  it.each(
+    ['flat', 'nested', 'array'].flatMap((shape) =>
+      ['raw', 'reader'].map((target) => ({ shape, target })),
+    ),
+  )(
+    'keeps discarded ' +
+      storage +
+      ' text out of reset after an unrelated leaf read ($shape, $target)',
+    ({ shape, target }) => {
       type Row = { text: string; label: string; status: string }
       const open = () => {
         const source = reactive({ value: 'base' })
@@ -386,8 +467,14 @@ for (const storage of ['memory', 'session', 'local'] as const) {
           })
           const restore = (saved: Row) => {
             retained = saved
-            status.value = saved.status
-            reader.value = saved.text
+            if (target === 'raw') {
+              const { status: flag, text } = saved
+              status.value = flag
+              source.value = text
+            } else {
+              status.value = saved.status
+              reader.value = saved.text
+            }
           }
           if (shape === 'array') {
             form = createNestedForm(
@@ -403,7 +490,7 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         }
         const stop = mount(
           () => (
-            <Remember id={'restore-path-' + storage + shape} storage={storage}>
+            <Remember id={'restore-path-' + storage + shape + target} storage={storage}>
               <Editor />
             </Remember>
           ),
@@ -444,12 +531,16 @@ for (const storage of ['memory', 'session', 'local'] as const) {
   )
 
   it.each(
-    ['reactive', 'external'].flatMap((kind) => [false, true].map((derived) => ({ kind, derived }))),
+    ['reactive', 'external'].flatMap((kind) =>
+      [false, true].flatMap((derived) =>
+        ['raw', 'reader'].map((restore) => ({ kind, derived, restore })),
+      ),
+    ),
   )(
     'keeps a discarded ' +
       storage +
-      ' raw field clean when trim is an identity ($kind, computed: $derived)',
-    ({ kind, derived }) => {
+      ' raw field clean when trim is an identity ($kind, computed: $derived, $restore)',
+    ({ kind, derived, restore }) => {
       const start = () => {
         const source = kind === 'reactive' ? reactive({ value: 'base' }) : external('base')
         let form!: ReturnType<typeof createForm<{ text: string; label: string }>>
@@ -460,7 +551,8 @@ for (const storage of ['memory', 'session', 'local'] as const) {
           form = createForm(
             () => ({ text: source.value, label: derived ? label.value : reader.value.trim() }),
             (saved) => {
-              reader.value = saved.text
+              if (restore === 'raw') source.value = saved.text
+              else reader.value = saved.text
             },
           )
           draft = useDraft(form)
@@ -472,7 +564,7 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         }
         const stop = mount(
           () => (
-            <Remember id={'trim-' + kind + derived} storage={storage}>
+            <Remember id={'trim-' + kind + derived + restore} storage={storage}>
               <Editor />
             </Remember>
           ),
