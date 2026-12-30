@@ -1,3 +1,5 @@
+@import '../../../tools/brand.css';
+
 :root {
   color-scheme: light dark;
   --canvas: #f7f8fc;
@@ -40,7 +42,6 @@ a {
 button,
 a,
 header .container,
-.brand,
 .eyebrow,
 .totals,
 .intro,
@@ -107,12 +108,6 @@ header .container {
 }
 header a {
   margin-left: auto;
-}
-.brand {
-  font-size: 24px;
-  font-weight: 760;
-  letter-spacing: -1.2px;
-  gap: 7px;
 }
 header span {
   color: var(--muted);
@@ -380,9 +375,6 @@ footer p {
   header .container {
     min-height: 58px;
     gap: 9px;
-  }
-  .brand {
-    font-size: 22px;
   }
   .totals strong {
     font-size: 23px;

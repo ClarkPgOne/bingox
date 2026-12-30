@@ -1,3 +1,5 @@
+@import '../../brand.css';
+
 :root {
   color-scheme: light dark;
   --bg: #fff;
@@ -82,7 +84,6 @@ input:focus-visible {
   grid-template-columns: minmax(0, 1fr);
 }
 header,
-h1,
 .actions,
 .actions button,
 .filters,
@@ -100,22 +101,6 @@ header,
   border-bottom: 1px solid var(--line);
   gap: 10px;
   flex-wrap: wrap;
-}
-h1 {
-  font-size: 14px;
-  letter-spacing: -0.4px;
-}
-.brand {
-  display: grid;
-  place-items: center;
-  background: #305dce;
-  color: white;
-  width: 21px;
-  height: 21px;
-  font:
-    800 15px system-ui,
-    sans-serif;
-  border-radius: 7px 7px 7px 2px;
 }
 [role='status'] {
   color: var(--muted);

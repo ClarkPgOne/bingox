@@ -13,6 +13,7 @@ import {
 import { dirname, isAbsolute, join, matchesGlob, posix, relative, resolve } from 'node:path'
 import semver from 'semver'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { gunzipSync } from 'node:zlib'
 
 // SHA-256 of each unmodified template/vendor directory in a known starter.
 // Add the verified package inventories when a new version becomes a baseline.
@@ -92,8 +93,16 @@ const snapshots = new Map([
       'vite-plugin': '6b429ddcbca31b755aacbc8f1569fdcb7eeacc8718692daa1b7dc38eaee70cf0',
     },
   ],
+  [
+    '1.9.0',
+    {
+      core: '05e753d1dcb49d05f2127083ed264d39af6e20efe568557a090a89790f360d2e',
+      router: '23278ced16d36a7a9255b623fc2f23f60550081e29a29604e81719f84c47c820',
+      store: 'f6adbbbff30f73dcd44b4fef0207bd298f41bd455df204a73a7cd6b8d10ef002',
+      'vite-plugin': '67396c8e7158818f2cb69a1e6198f200d94eb0f6ab8a92ca5156481c0d9cea25',
+    },
+  ],
 ])
-const ids = ['core', 'router', 'store', 'vite-plugin']
 const packageName = (id) => (id === 'core' ? 'bingox' : '@bingox/' + id)
 const duplicate = (name) => 'Duplicate ' + (name === 'bingox' ? 'BingoX runtime' : name)
 const stat = (file) => lstatSync(file, { throwIfNoEntry: false })
@@ -122,6 +131,66 @@ function read(file) {
   return readFileSync(file, 'utf8')
 }
 const manifest = (dir) => JSON.parse(read(join(dir, 'package.json')))
+
+// Only accept the regular-file USTAR subset produced by npm pack. Read the
+// manifest in memory, without extracting anything or invoking package scripts.
+function archiveManifest(root, path, integrity) {
+  const parts = path.split('/')
+  if (parts.some((part) => !part || part === '.' || part === '..' || /[\\:%]/.test(part)))
+    throw Error('Expected a project-relative archive path')
+  const file = parts.pop()
+  for (const part of parts) {
+    root = join(root, part)
+    if (!stat(root)?.isDirectory()) throw Error('Missing or unsafe archive directory')
+  }
+  const source = join(root, file)
+  const item = stat(source)
+  if (!item?.isFile() || item.size > 32 * 1024 * 1024)
+    throw Error('Missing, linked or oversized archive')
+  const packed = readFileSync(source)
+  if (integrity !== 'sha512-' + createHash('sha512').update(packed).digest('base64'))
+    throw Error('Archive integrity does not match package-lock.json')
+  const tar = gunzipSync(packed, { maxOutputLength: 128 * 1024 * 1024 })
+  const octal = (field) => {
+    const value = field.toString('latin1').replace(/[ \0]+$/, '')
+    if (!/^[0-7]+$/.test(value)) throw Error('Invalid tar header')
+    return parseInt(value, 8)
+  }
+  let pkg
+  for (let i = 0; i + 1024 <= tar.length;) {
+    const block = tar.subarray(i, i + 512)
+    if (block.every((byte) => byte === 0)) {
+      if (pkg && tar.length % 512 === 0 && tar.subarray(i).every((byte) => byte === 0)) return pkg
+      break
+    }
+    const sum = block.reduce((n, byte, index) => n + (index >= 148 && index < 156 ? 32 : byte), 0)
+    if (
+      sum !== octal(block.subarray(148, 156)) ||
+      block.toString('latin1', 257, 263) !== 'ustar\0' ||
+      block.toString('latin1', 263, 265) !== '00' ||
+      block[156] !== 0x30 || // Regular file
+      block[345] !== 0 // No extended path prefix
+    )
+      throw Error('Unsupported tar entry')
+    const name = block.toString('utf8', 0, 100).replace(/\0+$/, '')
+    const size = octal(block.subarray(124, 136))
+    i += 512
+    if (
+      !name.startsWith('package/') ||
+      /[\0\\:]/.test(name) ||
+      name.split('/').some((part) => ['', '.', '..', 'node_modules'].includes(part.toLowerCase()))
+    )
+      throw Error('Unsupported tar path')
+    if (name.toLowerCase() === 'package/package.json') {
+      if (pkg || name !== 'package/package.json' || size > 1024 * 1024)
+        throw Error('Ambiguous or oversized package manifest')
+      pkg = JSON.parse(tar.toString('utf8', i, i + size))
+      if (!pkg || typeof pkg.name !== 'string') throw Error('Invalid package manifest')
+    }
+    i += Math.ceil(size / 512) * 512
+  }
+  throw Error('Invalid npm archive or missing manifest')
+}
 
 // npm's manifest can miss extra packages on disk after a manual copy.
 // Walk nested package roots only, without following project symlinks.
@@ -189,6 +258,8 @@ function inspect(root, snapshot) {
     changes = [],
     versions = {},
     modes = new Set()
+  const ids = ['core', 'router', 'store', 'vite-plugin']
+  if (app.dependencies?.['@bingox/head'] === 'file:vendor/head') ids.push('head')
   const target = manifest(join(snapshot, 'vendor/core')).version
   for (const dir of ['vendor', 'node_modules', 'node_modules/@bingox']) {
     const item = stat(join(root, dir))
@@ -270,15 +341,21 @@ function inspect(root, snapshot) {
   }
   checkIncoming('package.json', app)
   const widgets = []
-  function local(spec, alias) {
+  const archives = []
+  function local(spec, alias, group) {
     if (typeof spec !== 'string') return
+    const ref = spec
     if (spec.startsWith('file:')) spec = spec.slice(5)
     else if (!isAbsolute(spec) && !/^\.\.?[/\\]/.test(spec)) return
     const path = resolve(root, spec)
     const known = vendors.get(path)
     if (known || !alias) return known
+    if (/\.(?:tgz|tar\.gz)$/.test(spec)) {
+      archives.push({ alias, group, ref, path: spec.replace(/^\.\//, '') })
+      return
+    }
     // A second copy can live at an unrelated path under a different alias.
-    // Only inspect metadata. Archives and unresolved links need manual review.
+    // Only inspect metadata. Unresolved links need manual review.
     try {
       if (!stat(path)?.isDirectory()) throw Error()
       const pkg = manifest(path)
@@ -293,7 +370,7 @@ function inspect(root, snapshot) {
   }
   for (const group of ['dependencies', 'devDependencies', 'optionalDependencies']) {
     for (const [name, spec] of Object.entries(app[group] ?? {})) {
-      const alias = local(spec, name) ?? npmAlias(spec)
+      const alias = local(spec, name, group) ?? npmAlias(spec)
       // npm optional dependencies override a normal dependency of the same name.
       if (group === 'optionalDependencies' && names.includes(name))
         issues.push(duplicate(name) + ' in ' + group + ' as ' + name)
@@ -360,6 +437,39 @@ function inspect(root, snapshot) {
     onDisk[path] = pkg
   }
   if (modules) installedPackages(root, issues, collect)
+  for (const { alias, group, ref, path } of archives) {
+    const installed = 'node_modules/' + alias
+    const integrity = rootLock?.data.packages[installed]?.integrity
+    try {
+      if (!integrity || lockedRoot?.[group]?.[alias] !== ref)
+        throw Error('Expected a matching package-lock.json entry')
+      const pkg = archiveManifest(root, path, integrity)
+      if (names.includes(pkg.name)) throw Error(duplicate(pkg.name))
+      if (pkg.name !== alias || !semver.valid(pkg.version))
+        throw Error('Archive name or version mismatch')
+      for (const lock of locks) {
+        const entry = lock.data.packages[installed]
+        if (
+          !entry ||
+          entry.link ||
+          entry.resolved !== 'file:' + path ||
+          entry.integrity !== integrity ||
+          (entry.name !== undefined && entry.name !== alias) ||
+          entry.version !== pkg.version ||
+          !isDeepStrictEqual(entry.dependencies, pkg.dependencies) ||
+          !isDeepStrictEqual(entry.optionalDependencies, pkg.optionalDependencies) ||
+          !isDeepStrictEqual(entry.peerDependenciesMeta, pkg.peerDependenciesMeta) ||
+          !isDeepStrictEqual(entry.peerDependencies, pkg.peerDependencies)
+        )
+          throw Error('Archive metadata differs from ' + lock.path)
+      }
+      if (modules && !isDeepStrictEqual(onDisk[installed], pkg))
+        throw Error('Missing or stale installed manifest at ' + installed)
+      checkIncoming(installed, pkg, installed, rootLock.data.packages)
+    } catch (error) {
+      issues.push('Cannot inspect local dependency ' + alias + ' at ' + path + '. ' + error.message)
+    }
+  }
   for (const { pkg, alias, path } of widgets) {
     const packages = rootLock?.data.packages
     const installed = 'node_modules/' + alias

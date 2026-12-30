@@ -122,7 +122,7 @@ A locally defined context also protects nested fields. With `const profile = Pro
 
 ### Keyed map warnings
 
-The 1.9 development compiler reports `BINGO_KEYED_MAP` for a recognizable keyed map that must keep ordinary mapping behavior. Vite shows the warning during development. Direct callers can supply `compile(source, { onWarning: diagnostic => console.warn(diagnostic.hint) })`. Use a [stable row key](automatic.md#reusing-rows) or an explicit `For` for complex row renderers. This warning leaves JavaScript evaluation intact.
+The 1.9 compiler reports `BINGO_KEYED_MAP` for a recognizable keyed map that must keep ordinary mapping behavior. Vite shows the warning during development. Direct callers can supply `compile(source, { onWarning: diagnostic => console.warn(diagnostic.hint) })`. Use a [stable row key](automatic.md#reusing-rows) or an explicit `For` for complex row renderers. This warning leaves JavaScript evaluation intact.
 
 ## Describe component exports
 
@@ -162,7 +162,7 @@ const cards = describeComponents(file.text, {
 })
 ```
 
-Reuse the same program for multiple files. An absent file or a stale source string raises a diagnostic. The project path prints each prop's type using the checker, so optional values can include `undefined` under strict null checks. The 1.9 development compiler describes finite unions with a combined prop list and optional `branches` arrays. Inspect each branch for conditional requirements. Free type parameters and open index signatures can still produce `null`. A statically known literal default appears as source text in `defaultValue`. Check the project's own TypeScript diagnostics before consuming the metadata. Discovery still covers only JSX functions defined and exported by the supplied file.
+Reuse the same program for multiple files. An absent file or a stale source string raises a diagnostic. The project path prints each prop's type using the checker, so optional values can include `undefined` under strict null checks. The 1.9 compiler describes finite unions with a combined prop list and optional `branches` arrays. Inspect each branch for conditional requirements. Free type parameters and open index signatures can still produce `null`. A statically known literal default appears as source text in `defaultValue`. Check the project's own TypeScript diagnostics before consuming the metadata. Discovery still covers only JSX functions defined and exported by the supplied file.
 
 For an optional props parameter, the reported requirements apply when an object is supplied. Finite overloads with one object parameter each contribute alternatives in signature order. Check each branch separately before generating controls. An open index, a generic overload or a signature without a usable object can leave the contract unresolved. Literal defaults from destructuring and direct nullish fallbacks such as `p?.['size'] ?? (4 as const)` are safe to display. Computed keys and interpolated defaults stay unspecified.
 

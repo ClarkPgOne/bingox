@@ -58,7 +58,12 @@ function App() {
       <header class="header">
         <div class="container navbar">
           <a href="#/" class="brand">
-            <img width="34" height="34" src="./bingox.svg" alt="" />
+            <img
+              width="33"
+              height="33"
+              src={state.dark ? './bingox-inverse.svg' : './bingox.svg'}
+              alt=""
+            />
             BingoX<span>v{__BINGO_VERSION__}</span>
           </a>
           <nav>

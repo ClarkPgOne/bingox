@@ -1,9 +1,19 @@
-import { mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises'
+import { cp, readFile, mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve, basename, dirname, join } from 'node:path'
 
 export async function run(create) {
   const command = process.argv[2]
+  if (process.argv.slice(2).some((arg) => arg === '--help' || arg === '-h')) {
+    console.log(
+      [
+        'Usage: create-bingox [directory] [--template default|large|seo]',
+        '       create-bingox doctor [project]',
+        '       create-bingox upgrade [project] [--dry-run | --apply]',
+      ].join('\n'),
+    )
+    return
+  }
   if (command === 'doctor' || command === 'upgrade') {
     const { maintain } = await import('./upgrade.mjs')
     // Generate outside the user's project. The source and prebuilt CLIs must
@@ -20,6 +30,21 @@ export async function run(create) {
   }
   const { target, name, template } = await destination()
   await create(target, name, template)
+  // The release builder and upgrade inspector keep all variants in the snapshot.
+  if (name !== 'template' || template !== 'default') {
+    if (template !== 'default')
+      await cp(join(target, template), target, { recursive: true, force: true })
+    for (const variant of ['large', 'seo'])
+      await rm(join(target, variant), { recursive: true, force: true })
+    if (template === 'seo') {
+      const file = join(target, 'package.json')
+      const app = JSON.parse(await readFile(file, 'utf8'))
+      app.dependencies['@bingox/head'] = 'file:vendor/head'
+      await writeFile(file, JSON.stringify(app, null, 2) + '\n')
+    } else {
+      await rm(join(target, 'vendor/head'), { recursive: true, force: true })
+    }
+  }
   finish(target, template)
 }
 
@@ -38,8 +63,8 @@ async function destination() {
       targetArg = arg
     }
   }
-  if (!['default', 'large'].includes(template))
-    throw new Error('BingoX: Unknown template. Use "default" or "large".')
+  if (!['default', 'large', 'seo'].includes(template))
+    throw new Error('BingoX: Unknown template. Use "default", "large" or "seo".')
   const target = resolve(targetArg || 'my-bingox-app')
   const name = basename(target)
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(name) || name.length > 214 || name === 'node_modules') {
@@ -61,7 +86,7 @@ async function destination() {
 function finish(target, template) {
   console.log(
     'Created a BingoX ' +
-      (template === 'large' ? 'large ' : '') +
+      (template === 'default' ? '' : template + ' ') +
       'app in ' +
       target +
       '\n\n  cd ' +

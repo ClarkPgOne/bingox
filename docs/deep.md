@@ -116,7 +116,7 @@ console.log(view.profile.name, toRaw(view.profile) === toRaw(source.profile))
 
 ## Snapshotting an edit
 
-The 1.9 development starter exports `snapshot` from `@bingox/store`. The root entry stays independent of the optional store. A snapshot captures values now, even if the user edits a line while the request is in flight.
+The 1.9 starter exports `snapshot` from `@bingox/store`. The root entry stays independent of the optional store. A snapshot captures values now, even if the user edits a line while the request is in flight.
 
 ```tsx
 import { snapshot } from '@bingox/store'

@@ -123,13 +123,20 @@ function documentFor(slug, { source, title, contents, html }) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <title>${escape(title)} · BingoX Docs</title>
-  <link rel="icon" href="./bingox.svg">
+  <link rel="icon" type="image/svg+xml" href="./bx-icon.svg">
+  <link rel="stylesheet" href="./brand.css">
   <link rel="stylesheet" href="./site.css">
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
   <header><div>
-    <a class="brand" href="./index.html"><img src="./bingox.svg" alt="" width="29" height="29">BingoX <span>Docs</span></a>
+    <a class="brand" href="./index.html">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="./bingox-inverse.svg">
+        <img src="./bingox.svg" alt="" width="33" height="33">
+      </picture>
+      BingoX Docs
+    </a>
     <small>v${escape(version)}</small>
     <a class="github" href="${repo}">GitHub</a>
     <a class="play" href="./playground/">Playground ↗</a>
@@ -153,8 +160,10 @@ function documentFor(slug, { source, title, contents, html }) {
 await buildSite(resolve('dist'), async (output) => {
   await cp('llms.txt', output + '/llms.txt')
   await cp('LICENSE', output + '/LICENSE.txt')
+  await cp('tools/brand.css', output + '/brand.css')
   await cp('tools/site/site.css', output + '/site.css')
-  await cp('examples/playground/public/bingox.svg', output + '/bingox.svg')
+  for (const icon of ['bingox.svg', 'bingox-inverse.svg', 'bx-icon.svg'])
+    await cp(join('examples/playground/public', icon), join(output, icon))
   for (const [slug, page] of pages)
     await writeFile(output + '/' + slug + '.html', documentFor(slug, page))
   // Build the public examples with the same compiler and runtime as the archives.
@@ -164,6 +173,7 @@ await buildSite(resolve('dist'), async (output) => {
     const delivery = process.argv.includes('--delivery')
     const inputs = [
       'tsconfig.app.json',
+      'tools/brand.css',
       'examples/playground',
       'benchmarks/list.tsx',
       'benchmarks/results',

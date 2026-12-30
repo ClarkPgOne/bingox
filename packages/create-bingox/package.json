@@ -1,7 +1,7 @@
 {
   "name": "create-bingox",
   "homepage": "https://bingox.tech/",
-  "version": "1.9.0-rc.3",
+  "version": "2.0.0-dev.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -14,6 +14,7 @@
   "dependencies": {
     "esbuild": "0.28.2",
     "bingox": "workspace:*",
+    "@bingox/head": "workspace:*",
     "@bingox/router": "workspace:*",
     "@bingox/store": "workspace:*",
     "@bingox/vite-plugin": "workspace:*"

@@ -30,13 +30,46 @@ async function exercise(engine, url) {
     await save.click()
     await page.getByText('Sent 3 + 2', { exact: true }).waitFor()
     assert.equal(await a.inputValue(), '4')
+
+    // Reject draft writes only in this page. A previous saved value must not
+    // conceal the failure or replace live edits while storage is unavailable.
+    const retry = page.getByRole('button', { name: 'Retry local save' })
+    const warning = page.getByRole('alert').filter({ hasText: 'Local draft not saved' })
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem
+      window.restoreDraftWrites = () => {
+        Storage.prototype.setItem = write
+      }
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key === 'draft')
+          throw new DOMException('Simulated quota', 'QuotaExceededError')
+        return write.call(this, key, value)
+      }
+    })
+    await a.fill('7')
+    await b.fill('8')
+    await warning.waitFor()
+    await retry.click()
+    assert.ok(await warning.isVisible())
+    assert.equal(await a.inputValue(), '7')
+    assert.equal(await b.inputValue(), '8')
+    assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem('draft'))), {
+      a: '4',
+      b: '2',
+    })
+    await page.evaluate(() => window.restoreDraftWrites())
+    await retry.click()
+    await warning.waitFor({ state: 'hidden' })
+    await page.reload()
+    assert.equal(await a.inputValue(), '7')
+    assert.equal(await b.inputValue(), '8')
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
   }
 }
 
-export async function checkOrders(ui, archive) {
+export async function checkOrders(ui, archive, packages = { runtime, version }) {
   const plugin = await import(pathToFileURL(join(ui, 'vendor/vite-plugin/index.js')))
   for (const linked of [true, false]) {
     const layout = linked ? 'linked' : 'installed'
@@ -48,7 +81,7 @@ export async function checkOrders(ui, archive) {
       '<div id="app"></div><script type="module" src="/main.jsx"></script>',
     )
     const dependencies = {
-      bingox: linked ? 'file:vendor/core' : 'file:' + runtime,
+      bingox: linked ? 'file:vendor/core' : 'file:' + packages.runtime,
       '@bingox/store': 'file:vendor/store',
       '@bingox/ui': 'file:' + archive,
     }
@@ -69,7 +102,7 @@ export async function checkOrders(ui, archive) {
       join(root, '.cache'),
     )
     assert.equal(lstatSync(join(root, 'node_modules/bingox')).isSymbolicLink(), linked)
-    assert.equal(json(join(root, 'node_modules/bingox/package.json')).version, version)
+    assert.equal(json(join(root, 'node_modules/bingox/package.json')).version, packages.version)
     assert.equal(
       json(join(root, 'node_modules/@bingox/ui/package.json')).version,
       json(join(ui, 'package.json')).version,
@@ -84,7 +117,11 @@ export async function checkOrders(ui, archive) {
       await server.listen()
       for (const engine of [chromium, firefox, webkit]) {
         await exercise(engine, server.resolvedUrls.local[0])
-        console.log(layout, engine.name(), 'UI provider, draft recovery and order snapshot passed')
+        console.log(
+          layout,
+          engine.name(),
+          'UI provider, draft recovery, quota retry and order snapshot passed',
+        )
       }
     } finally {
       await server.close()

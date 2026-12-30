@@ -19,6 +19,7 @@ import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium, firefox, webkit } from 'playwright'
 import { launchPinned } from './pinned-browsers.mjs'
+import { restoreArchive } from './baseline-archive.mjs'
 import { baselines, consumersThrough } from './upgrade-baselines.mjs'
 
 const sha512 = (bytes) => createHash('sha512').update(bytes).digest('base64')
@@ -65,6 +66,7 @@ function inventory(dir, includeInstall = false) {
     visit('node_modules/.package-lock.json')
     for (const name of starterPackages) visit('node_modules/' + name)
     if (result.widget !== undefined) visit('node_modules/order-widget')
+    if (result['archive-widget'] !== undefined) visit('node_modules/archive-widget')
   }
   return result
 }
@@ -83,22 +85,6 @@ function snapshot(dir) {
     }
     assert.deepEqual(inventory(dir), original, 'Rollback did not restore ' + dir)
   }
-}
-
-async function baseline(previous, name) {
-  const file = name + '-' + previous + '.tgz'
-  let bytes
-  if (process.env.BINGOX_BASELINE_DIR) {
-    bytes = readFileSync(join(process.env.BINGOX_BASELINE_DIR, file))
-  } else {
-    const response = await fetch('https://registry.npmjs.org/' + name + '/-/' + file, {
-      signal: AbortSignal.timeout(30000),
-    })
-    assert.ok(response.ok, file + ' HTTP ' + response.status)
-    bytes = Buffer.from(await response.arrayBuffer())
-  }
-  assert.equal(sha512(bytes), baselines[previous].integrity[name], file)
-  writeFileSync(join(scratch, file), bytes)
 }
 
 function testRuntime(root, previous, stage) {
@@ -132,15 +118,17 @@ function testRuntime(root, previous, stage) {
     // A real widget may support both releases. Its peers and lock entries must survive.
     const large = join(root, 'large')
     addWidget(large, 'peerDependencies', previous + ' || ' + version)
-    if (consumersThrough(previous).some(({ component }) => component === 'Recovery')) {
-      // Dashboard is shared by the main and admin entries.
+    if (baselines[previous].archives) addWidget(large, 'archive', previous + ' || ' + version)
+    // Dashboard is shared by the main and admin entries.
+    for (const name of ['Recovery', 'OrderNote']) {
+      if (!consumersThrough(previous).some(({ component }) => component === name)) continue
       const folder = join(large, 'src/features/dashboard')
       const dashboard = join(folder, 'Dashboard.tsx')
-      copyFileSync('tests/fixtures/upgrade/Recovery.tsx', join(folder, 'Recovery.tsx'))
+      copyFileSync('tests/fixtures/upgrade/' + name + '.tsx', join(folder, name + '.tsx'))
       writeFileSync(
         dashboard,
-        "import { Recovery } from './Recovery'\n" +
-          readFileSync(dashboard, 'utf8').replace('</Section>', '<Recovery /></Section>'),
+        `import { ${name} } from './${name}'\n` +
+          readFileSync(dashboard, 'utf8').replace('</Section>', `<${name} /></Section>`),
       )
     }
     cpSync(large, join(root, 'large-copied'), { recursive: true })
@@ -263,14 +251,26 @@ async function checkBrowser(engine, live, dir, components, large) {
       await reopen()
       assert.equal(await field.inputValue(), 'base')
     }
-    const checkRecovery = async () => {
+    const checkSharedFixtures = async () => {
+      if (components.includes('OrderNote')) {
+        const field = page.getByLabel('Order note', { exact: true })
+        await page.locator('input[name=note][data-mounted=yes]').waitFor()
+        await field.fill('priority')
+        await expectText('Accepted note: PRIORITY')
+        assert.equal(await field.inputValue(), 'PRIORITY')
+        await click('Toggle note')
+        await field.waitFor({ state: 'detached' })
+        await click('Toggle note')
+        await page.locator('input[name=note][data-mounted=yes]').waitFor()
+        assert.equal(await field.inputValue(), 'PRIORITY')
+      }
       if (!components.includes('Recovery')) return
       await expectText('Recovery caption: idle')
       await click('Recover invoice')
       await expectText('Recovery: ready')
       await expectText('Recovery caption: ' + (live ? 'ready' : 'idle'))
     }
-    await checkRecovery()
+    await checkSharedFixtures()
     if (large) {
       await page.unrouteAll()
       await page.route('**/*', (route) => {
@@ -282,7 +282,7 @@ async function checkBrowser(engine, live, dir, components, large) {
         await page.goto('http://127.0.0.1/' + file)
         await expectText('Dashboard')
         await expectText('Session: Ready to build')
-        await checkRecovery()
+        await checkSharedFixtures()
         assert.equal(await page.locator('h1').count(), file === 'index.html' ? 1 : 0)
       }
     }
@@ -330,17 +330,27 @@ function verifyInstall(dir, expected, copiedPackages) {
 
 function addWidget(project, group, range) {
   const app = json(join(project, 'package.json'))
-  app.dependencies['order-widget'] = 'file:widget'
-  writeFileSync(join(project, 'package.json'), JSON.stringify(app))
-  mkdirSync(join(project, 'widget'))
+  const packed = group === 'archive'
+  const name = packed ? 'archive-widget' : 'order-widget'
+  const folder = packed ? name : 'widget'
+  mkdirSync(join(project, folder))
   writeFileSync(
-    join(project, 'widget/package.json'),
+    join(project, folder, 'package.json'),
     JSON.stringify({
-      name: 'order-widget',
+      name,
       version: '1.0.0',
-      [group]: { bingox: range },
+      [packed ? 'peerDependencies' : group]: { bingox: range },
     }),
   )
+  // A tarball dependency must agree with both npm locks and the installed peer.
+  const file = packed
+    ? execFileSync('npm', ['pack', '--offline', '--ignore-scripts', '--silent'], {
+        cwd: join(project, folder),
+        encoding: 'utf8',
+      }).trim()
+    : ''
+  app.dependencies[name] = 'file:' + (packed ? folder + '/' + file : folder)
+  writeFileSync(join(project, 'package.json'), JSON.stringify(app))
 }
 
 // A new third-party dependency can invalidate the replacement before a single
@@ -362,10 +372,11 @@ function checkWidgetConflict(root, previous, copies, group) {
   const checkGraph = () =>
     execFileSync('npm', ['ls', mode, 'bingox', '--all'], { cwd: project, stdio: 'inherit' })
   checkGraph()
-  checkRejected(
-    cli,
-    project,
-    (issue) => issue.includes('order-widget') && issue.includes('bingox@' + previous),
+  checkRejected(cli, project, (issue) =>
+    group === 'archive'
+      ? issue ===
+        `node_modules/archive-widget requires peer bingox@${previous} which does not accept ${version}`
+      : issue.includes('order-widget') && issue.includes('bingox@' + previous),
   )
   checkGraph()
   reinstall(project, mode)
@@ -493,6 +504,7 @@ async function buildApp(root, previous, components, upgrading) {
       if (previous === '1.2.0' || previous === '1.3.0' || large) {
         for (const group of ['peerDependencies', 'dependencies', 'optionalDependencies'])
           checkWidgetConflict(root, previous, copies, group)
+        if (baselines[previous].archives) checkWidgetConflict(root, previous, copies, 'archive')
       }
     }
     for (const project of projects) {
@@ -554,7 +566,9 @@ async function buildApp(root, previous, components, upgrading) {
 async function upgrade(previous) {
   assert.notEqual(previous, version, 'Upgrade target must differ from the published baseline')
   await Promise.all(
-    Object.keys(baselines[previous].integrity).map((name) => baseline(previous, name)),
+    Object.keys(baselines[previous].integrity).map((name) =>
+      restoreArchive(scratch, previous, name),
+    ),
   )
   execFileSync(
     process.execPath,

@@ -1,12 +1,18 @@
 # Upgrade a BingoX application
 
-Test the upgrade to the stable [BingoX 1.8.1](release.md#github-release-assets) on a separate application branch. Keep a complete copy of the original app, including `package.json`, the lockfile, source, configuration and `vendor/`. Save the old local tarballs and note any install flags. Stop the dev server before changing dependencies.
+Test the upgrade to the stable [BingoX 1.9.0](release.md#github-release-assets) on a separate application branch. Keep a complete copy of the original app, including `package.json`, the lockfile, source, configuration and `vendor/`. Save the old local tarballs and note any install flags. Stop the dev server before changing dependencies.
 
-For the **1.9.0-rc.3 candidate**, follow the [local archive procedure](starter-upgrade.md#test-the-19-development-build). The registry commands in this guide target the stable release.
+See the [local archive procedure](starter-upgrade.md#test-an-offline-upgrade) to check an offline copy of the application.
 
 **Back up unsaved work.** Save important edits separately for each account and record before switching builds or reloading the page. In-memory drafts disappear on reload. Restoring application files cannot undo changes to browser storage. Use a separate browser profile and disposable data when testing upgrades and rollback.
 
 If you tested a 1.4 prerelease, rebuild the local archives and update both package paths together. When a field captured by `beginSave()` unmounts, its pending save now returns `false` on acknowledgement. Do not discard the replacement field on that result.
+
+## Check the 1.9 changes
+
+- Measure [route bootstrap data](server.md#hand-off-route-loader-data) after JSON escaping. Both server and client reject a payload above 65,536 UTF-8 bytes. Content with non-ASCII characters can exceed this limit even when the JavaScript string length is smaller.
+- Rebuild server and client with matching packages. If destructuring props with rest previously captured an initial value, [check prop reads](#check-prop-reads) and copy any intended snapshot during setup.
+- Check [controlled fields](forms.md#component-models) when switching records. Keep a stable key for each record. Verify [recovery after a failed write](interactive-state.md#verify-storage-fallback) before promising users a draft will survive a reload.
 
 ## Check the 1.8 changes
 
@@ -14,7 +20,7 @@ Switch rows before and during text composition. Confirm that finishing the edit 
 
 **Check reset after discard.** Restore a draft in a disposable account, call `draft.discard()`, then call `form.reset()` and reopen the editor. Check the accepted values after each step. If a sibling setter makes a newer edit during discard, verify that the edit stays dirty in either field registration order before resetting.
 
-In the original 1.8.0 release, a form that infers its defaults from both `source.value` and `reader.value.trim()` can bring back discarded text on reset when trimming leaves the text unchanged. With `const reader = remember.cell(source, 'text')`, read both values through `reader` or pass the accepted values for both fields as the third argument to [`createForm`](interactive-state.md#save-or-discard-a-draft). The development build fixes this case for reactive sources.
+In the original 1.8.0 release, a form that infers its defaults from both `source.value` and `reader.value.trim()` can bring back discarded text on reset when trimming leaves the text unchanged. With `const reader = remember.cell(source, 'text')`, read both values through `reader` or pass the accepted values for both fields as the third argument to [`createForm`](interactive-state.md#save-or-discard-a-draft). BingoX 1.8.1 and later fix this case for reactive sources.
 
 Try existing route callback code in both TypeScript and the browser. For data-loading routes, await `router.navigate(url)` before acting on the outcome. Exercise account changes after a refused first navigation, switch records during an edit, and verify that a late save cannot replace the accepted draft. Reinstall from the original lockfile before diagnosing unverified links with `doctor`.
 
@@ -32,32 +38,32 @@ The [form state](forms.md) and [draft controls](interactive-state.md) are option
 
 ## Upgrade a runtime-only project
 
-From your application directory, run `npm install bingox@1.8.1`. Check `npm ls bingox`, then build and test the app. If you use a [local archive](release.md#npm-packages), run `npm install /path/to/bingox/dist/development/npm/1.8.1/bingox-1.8.1.tgz` with your checkout path instead. Keep the archive available for reinstalls.
+From your application directory, run `npm install bingox@1.9.0`. Check `npm ls bingox`, then build and test the app. If you use a [local archive](release.md#npm-packages), run `npm install /path/to/bingox/dist/development/npm/1.8.1/bingox-1.8.1.tgz` with your checkout path instead. Keep the archive available for reinstalls.
 
 Explicit `signal` and `computed` code needs no JSX plugin. The standalone runtime does not include the router or store. For an app using `file:vendor/core`, use the starter procedure below.
 
 ## Upgrade a starter project
 
-Inspect third-party dependencies first. A range such as `^1.3.0` accepts both 1.7.0 and 1.8.1. An exact pin to 1.7.0 blocks the upgrade. Run the [target CLI](starter-upgrade.md#preview-the-changes) from the project directory.
+Inspect third-party dependencies first. A range such as `^1.3.0` accepts both 1.7.0 and 1.9.0. An exact pin to 1.7.0 blocks the upgrade. Run the [target CLI](starter-upgrade.md#preview-the-changes) from the project directory.
 
 ```sh
-npx create-bingox@1.8.1 doctor
-npx create-bingox@1.8.1 upgrade --dry-run
+npx create-bingox@1.9.0 doctor
+npx create-bingox@1.9.0 upgrade --dry-run
 ```
 
-Inspect the versions, install mode and proposed changes. For an unmodified supported vendor snapshot with no blockers, run `npx create-bingox@1.8.1 upgrade --apply` and repeat `doctor`. Expect no further changes. In the app, run `npm ci` with the original install mode if you have a lockfile, or `npm install` for a fresh starter. Rebuild and test the app before committing. See [upgrade safety and recovery](starter-upgrade.md#understand-the-safety-checks) if a check stops the upgrade.
+Inspect the versions, install mode and proposed changes. For an unmodified supported vendor snapshot with no blockers, run `npx create-bingox@1.9.0 upgrade --apply` and repeat `doctor`. Expect no further changes. In the app, run `npm ci` with the original install mode if you have a lockfile, or `npm install` for a fresh starter. Rebuild and test the app before committing. See [upgrade safety and recovery](starter-upgrade.md#understand-the-safety-checks) if a check stops the upgrade.
 
 ### Manual replacement
 
-The 1.9 candidate CLI recognizes the published 1.0.0, 1.1.0, 1.2.0, 1.3.0, 1.7.0, 1.8.0 and 1.8.1 starters, the local 1.3.1 snapshot and the exact target. Use manual replacement for 1.4.0 through 1.6.0, unknown prereleases or locally edited vendor files. Preserve your changes and review the differences before copying files.
+The 1.9.0 CLI recognizes the published 1.0.0, 1.1.0, 1.2.0, 1.3.0, 1.7.0, 1.8.0 and 1.8.1 starters, the local 1.3.1 snapshot and the exact target. Use manual replacement for 1.4.0 through 1.6.0, unknown prereleases or locally edited vendor files. Preserve your changes and review the differences before copying files.
 
 Use this path when you need to merge local vendor changes or review project configuration. These commands assume a standalone npm project. Adapt lockfile steps for other package managers.
 
-1. From the parent directory of your project, run `npm create bingox@1.8.1 upgrade-sample` to create a fresh starter outside your app.
+1. From the parent directory of your project, run `npm create bingox@1.9.0 upgrade-sample` to create a fresh starter outside your app.
 2. Compare `package.json`, `tsconfig.json` and `vite.config.ts` with your app. Preserve application-specific options, dependencies and source files. Review local vendor edits and port any necessary changes to the new copies.
 3. Replace `vendor/core`, `vendor/router`, `vendor/store` and `vendor/vite-plugin` together from the new project. Keep the four `file:vendor/…` dependency paths. A registry runtime installed on top of the vendored one can split the reactive graph.
 4. Check `npm config get install-links` and the flags used by your build scripts. Use **one** of the two sequences below. The flags apply to individual commands.
-5. In both `npm ls` and `package-lock.json`, verify that the four packages resolve to `1.8.1`. For linked dependencies the lockfile stores versions under `vendor/`. For copied dependencies inspect the entries under `node_modules/`.
+5. In both `npm ls` and `package-lock.json`, verify that the four packages resolve to `1.9.0`. For linked dependencies the lockfile stores versions under `vendor/`. For copied dependencies inspect the entries under `node_modules/`.
 6. Run the application tests, restart the dev server and review the behavior checks below. Keep all four vendor directories, the manifest, lockfile and migration changes together.
 
 **Linked dependencies** (default)
@@ -106,7 +112,7 @@ Confirm the runtime and starter match the version you actually used before the u
 
 ## Check prop reads
 
-**1.9 development build.** A flat component pattern with rest now keeps named fields and remaining props live. Take an explicit setup copy for an intentional snapshot. Keep `children` and refs out of [forwarded attributes](communication.md#forwarding-jsx-attributes). Recompile both rendering entries when upgrading.
+**BingoX 1.9.0.** A flat component pattern with rest now keeps named fields and remaining props live. Take an explicit setup copy for an intentional snapshot. Keep `children` and refs out of [forwarded attributes](communication.md#forwarding-jsx-attributes). Recompile both rendering entries when upgrading.
 
 Since 1.1, an eligible destructured parameter or top-level `const` destructuring reads the current value. This includes aliases and literal defaults. A setup assignment keeps the original value. Use an explicit read when that difference affects pricing, validation or event handlers.
 
@@ -189,13 +195,13 @@ There is no automatic draft migration. An old path suffix can also match a diffe
 
 ## What the upgrade test covers
 
-`npm run test:upgrade` verifies the published SHA-512 digests of `bingox` and `create-bingox` for 1.0.0, 1.1.0, 1.2.0, 1.3.0, 1.7.0, 1.8.0 and 1.8.1. Each release runs its original consumers as well as those from older releases. The [order screen](../tests/fixtures/upgrade/Orders.tsx) covers the 1.0 APIs. The [invoice editor](../tests/fixtures/upgrade/Invoice.tsx) adds 1.1 providers, model updates, public handles and error recovery. The [quote editor](../tests/fixtures/upgrade/Quote.tsx) adds 1.2 actions, numeric limits, money, delayed form submission, account-specific drafts and incremental totals. The [1.3 editor](../tests/fixtures/upgrade/Editor.tsx) checks form state and draft recovery.
+`npm run test:upgrade` verifies the published SHA-512 digests of `bingox` and `create-bingox` for 1.0.0, 1.1.0, 1.2.0, 1.3.0, 1.7.0, 1.8.0, 1.8.1 and 1.9.0. Each release runs its original consumers as well as those from older releases. The [order screen](../tests/fixtures/upgrade/Orders.tsx) covers the 1.0 APIs. The [invoice editor](../tests/fixtures/upgrade/Invoice.tsx) adds 1.1 providers, model updates, public handles and error recovery. The [quote editor](../tests/fixtures/upgrade/Quote.tsx) adds 1.2 actions, numeric limits, money, delayed form submission, account-specific drafts and incremental totals. The [1.3 editor](../tests/fixtures/upgrade/Editor.tsx) checks form state and draft recovery.
 
-Each of the seven versions exercises the packaged `doctor`, `upgrade --dry-run` and `upgrade --apply` commands. The test runs `npm ci` directly against the upgraded lockfile. In 1.2.0, 1.3.0, 1.7.0, 1.8.0 and 1.8.1 applications, a conflicting regular, optional or peer dependency must stop the upgrade without changing the project in either installation mode.
+Each of the eight versions exercises the packaged `doctor`, `upgrade --dry-run` and `upgrade --apply` commands. The test runs `npm ci` directly against the upgraded lockfile. In 1.2.0, 1.3.0, 1.7.0, 1.8.0, 1.8.1 and 1.9.0 applications, a conflicting regular, optional or peer dependency must stop the upgrade without changing the project in either installation mode.
 
 The test compiles the consumer declarations, verifies the installed runtime and compares copied dependencies with their vendor files. It runs each starter in Chromium, Firefox and WebKit before the upgrade, after a clean install from the updated lockfile and after restoring the original application and lockfile. Each stage exercises both linked and copied dependencies. The 1.0 starter uses its original snapshot semantics. Default starters from 1.1 onward run with both `reactiveProps` settings.
 
-Run `npm run test:upgrade -- --from=1.8.1` to focus on the latest baseline. The [discard fixture](../tests/fixtures/upgrade/DraftDiscard.tsx) restores a raw field with a derived label and verifies that a rejected edit stays discarded after reset and remount. The [recovery fixture](../tests/fixtures/upgrade/Recovery.tsx) checks adoption of streamed content and cancellation of one shared route reader in both templates. The 1.8 standalone runtime also verifies ordered output when one boundary fails. The [route cache fixture](../tests/fixtures/upgrade/RouteCache.tsx) loads and invalidates data. The large starter builds both HTML entries with a compatible peer dependency. Both starters check that preview and blocked operations leave files intact, a second apply makes no changes and rollback restores the saved project before reinstalling. The standalone consumer also exercises lazy loading, cancellation, server tracing and ordered stream events.
+Run `npm run test:upgrade -- --from=1.9.0` to focus on the latest baseline. The [order note](../tests/fixtures/upgrade/OrderNote.tsx) exercises JSX forwarding, DOM mount timing, a transition and a controlled text model. Test both entry points of the large starter. In both install layouts verify that conflicting packed dependencies, stale locks and workspace membership stop inspection, preview and application without changing the project. The [discard fixture](../tests/fixtures/upgrade/DraftDiscard.tsx) restores a raw field with a derived label and verifies that a rejected edit stays discarded after reset and remount. The [recovery fixture](../tests/fixtures/upgrade/Recovery.tsx) checks adoption of streamed content and cancellation of one shared route reader in both templates. The 1.8 standalone runtime also verifies ordered output when one boundary fails. The [route cache fixture](../tests/fixtures/upgrade/RouteCache.tsx) loads and invalidates data. The large starter builds both HTML entries with a compatible peer dependency. Both starters check that preview and blocked operations leave files intact, a second apply makes no changes and rollback restores the saved project before reinstalling. The standalone consumer also exercises lazy loading, cancellation, server tracing and ordered stream events.
 
 For offline checks, set `BINGOX_BASELINE_DIR` to a directory containing all twelve published tarballs (only the selected pair for a focused run) named `<package>-<version>.tgz`. Cache the starter's build dependencies before setting `npm_config_offline=true`.
 

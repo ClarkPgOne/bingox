@@ -1,6 +1,6 @@
 # BingoX roadmap
 
-The [1.9 plan](#19-plan-for-component-authors) focuses on component authors. The [1.8.0 release](#180-release) adds independent recovery for ordered streams, cancellation for shared route requests and more reliable editing in large forms. The [release guide](release.md) covers installation, compatibility and measured performance.
+Start with the [2.0 development plan](#20-development-plan). The [1.9.0 release](release.md) helps component authors forward live props, bind form fields and coordinate DOM updates. The [1.8.0 release](#180-release) adds independent recovery for ordered streams, cancellation for shared route requests and more reliable editing in large forms. The [release guide](release.md) covers installation, compatibility and measured performance.
 
 | Milestone | Available                                                                                                                                                                                                                                                                                                                                                                                                                                    | Remaining work                                                                                                                                                            |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -15,13 +15,66 @@ The [1.9 plan](#19-plan-for-component-authors) focuses on component authors. The
 | 1.2       | [Interactive state](interactive-state.md) covers asynchronous actions, number and money bindings, draft restoration and incremental totals. Performance reports include paired timings and same-build controls.                                                                                                                                                                                                                              | Complete the [physical keyboard checks](mobile.md#physical-validation) on Android Chrome and iOS Safari. Continue monitoring short measurements with same-build controls. |
 | 1.3       | [Form state](forms.md), [scoped draft controls](interactive-state.md), guarded query edits and [starter upgrades](starter-upgrade.md).                                                                                                                                                                                                                                                                                                       | Repeat the [release checks](#release-checks) on future builds and complete the device checklist.                                                                          |
 
+## 2.0 development plan
+
+**Goal.** A developer can install a component library, render an order page on the server, edit it before hydration, use an animation, navigate away and return without losing work. The same project must survive an upgrade and a rollback. Use the [1.9.0 release](https://github.com/ClarkPgOne/bingox/releases/tag/v1.9.0) as the baseline. The phases below are proposed work. P0 items block the candidate. P1 items can move to a later release if they miss their checks.
+
+### What the three applications show
+
+| Consumer | Evidence from the 30 December 2026 review | Owner and first action |
+| --- | --- | --- |
+| Admin 0.3.0 | With 1.9.0 installed, a failed session draft write displayed a warning. Choosing to keep the local draft and leaving restored quantity 2 after editing it to 7. Normal writes restored 7 in all three engines. | Admin must guard the leave decision immediately. The editor writes to storage directly. BingoX should separately expose the persistence outcome of its own draft mechanism. |
+| UI 0.5.2-dev.8.6 | In a two-field pre-activation test the UI adapter retained both edits for an `id` record and only the first for `sku` or `key`. Swapping records correctly suppressed stale edits. The browser package also requires a DOM when rendering components. | UI should migrate off private dependency fields. BingoX should test public record identity and actual server packages. |
+| Motion 0.22.0 and Motion Public 0.12.2 | Both projects use 1.8.0 and copy the grid helper. The full gallery also copies the selection helper. The published 1.9.0 `bingox/frame` exports only `scheduleFrames`. Upgrading the four starter dependencies leaves the copies in place. | Verify the optional helpers independently before migrating the galleries. Keep a control build with the historical copies. |
+
+### Phase 1. Protect current users and establish the upgrade baseline (P0)
+
+- Fix the Admin leave dialog in its own repository. Confirm the latest revision was written before allowing the user to leave with a local draft. On failure, stay in the editor and allow retry, server save or explicit discard. Check a failed first write and a failed overwrite, then reload and verify the exact row values.
+- Add both published 1.9.0 archives, integrity records, API and consumer fixtures to the [upgrade matrix](starter-upgrade.md). Test default and large starters, linked and copied dependencies, preview, apply, repeat apply and rollback. Verify unchanged files on refusal.
+- Qualify the development CLI's local archive checks with the actual UI tarball. Reject mismatched locks, edited vendor files, duplicate runtimes and unsupported peers. Document a reviewed migration for prerelease projects and libraries with only some starter packages. Keep their existing files intact.
+- Pin an immutable UI build and its real peer range for each supported framework version. Retain the 0.1.0 and 0.5.2-dev.0.7 controls. Test a candidate that explicitly supports 2.0 before switching any consumer. Exercise one shared runtime in development, hot reload and production.
+
+### Phase 2. Make edit ownership and draft durability explicit (P0)
+
+- Start with the existing [component model key](forms.md#component-models). Test two edits before hydration, equal-text row switches, reorder, remove, composition, delayed input, reset and parent rejection. For a stable identity, submit each edit exactly once. A replacement record receives none. Cover both shared and per-row callbacks.
+- Specify omitted, explicitly undefined, empty and false values. The framework treats an own `value` property as controlled. The current UI adapter treats undefined as local. Preserve legacy behavior through an adapter and supply a migration example before changing defaults.
+- In optional `bingox/memory`, distinguish a memory-only fallback, a successful storage write, a peer conflict and a failed attempt. Keep [server acceptance](interactive-state.md#save-or-discard-a-draft) separate. An older completion cannot mark later edits safe to leave. Test reload, quota exhaustion, account changes and concurrent tabs.
+
+### Phase 3. Establish a component package contract (P0)
+
+- Classify every [public entry point](api.md) as supported, optional or deprecated. Give each proposed removal a replacement, a tested before-and-after example and a rollback path. Keep internal fields out of published types.
+- Define supported compiler, runtime, plugin and declaration combinations. Publish a compatibility table and a small library fixture with client, server and hydration entry points, subpath imports, styles and an external runtime peer. Verify both type resolution and runtime identity from packed files.
+- Use one actual UI archive to render Button, Input, Select, Space, Badge and Card in Node without a DOM. Hydrate the delivered HTML in Chromium, Firefox and WebKit. Verify locale, real icons, focus, early edits and listener disposal. Preserve the server tag restrictions and provide a tested icon representation.
+- Keep the [source-level server fixture](server.md#hydrate-a-component-library) as a separate check. The package test must run without source recompilation, mock icons or peer rewrites. Retain the metadata baseline of 119 catalog entries, 122 exports, 44 value models and 7 named models across the compiler and language service.
+
+### Phase 4. Validate optional scheduling against Motion (P1)
+
+- Isolate invalid measurements within a shared frame. A healthy neighboring grid must still publish its range. Specify whether a disposed controller can bind again. If it can, restore padding and height even at the same scroll offset.
+- Once the optional exports pass review, run the public gallery from the installed package with the copied helpers removed. Check filtering, scrolling, resize, hidden and reduced-motion states, cancellation before mount and repeated disposal. Account for outstanding callbacks, observers and rendering resources. Keep scene policy and GPU management in Motion.
+- Keep the full gallery in a separate release check. Record the exact catalog and dependency digests. Run an exported animation in the UI order page and check that it starts once after hydration and stops on removal.
+
+### Phase 5. Validate order navigation and data freshness (P1)
+
+- Exercise the [router](router.md) with an order detail, filtered list and summary. Prototype application-declared invalidation groups over exact cache keys. One accepted mutation refreshes those three views without flushing unrelated accounts. Ignore late replies and preserve list focus and scroll.
+- Connect the existing guard cancellation signal to the Admin leave dialog. Test two rapid navigations, closing a tab during save, editing while a request is pending and recovery after rejection. Keep authorization, version policy and command idempotency in Admin.
+- Evaluate opt-in typed paths, parameters and loader results with negative TypeScript fixtures. Reject a misspelled route or missing ID for typed callers. Preserve string navigation and the existing parent-first loader order. Measure an independent loader before considering an opt-in parallel path.
+
+### Phase 6. Decide the major version and qualify the release
+
+1. Evaluate the need for a major release at the end of phase 1 and revisit it before the freeze. Ship compatible fixes on the 1.x line as they become ready. Before accepting any breaking change, record the affected 1.9 code, benefit, compatible alternative, migration, rollback and results from an independent consumer. If the existing contracts suffice, continue with 1.x.
+2. On each change run public consumer fixtures and the pinned UI matrix. Before release run the full UI archive, both Motion distributions and linked and installed Admin. Record project revisions, local changes, package digests and browser versions. Repeat the full order journey on clean installs.
+3. Keep the workspace and installed core at **4,608 bytes gzip or less**. The 1.9.0 installed core measured 4,595 bytes. Track optional modules separately. Use [paired browser comparisons](performance-checks.md) with same-version controls for trees, keyed swaps, form input and grid scrolling. Repeat long mount, navigation, hydration and disposal runs, including Shadow DOM. Investigate retained nodes, listeners or pending work.
+4. Finish with real Android Chrome and iOS Safari keyboard and selection checks, rotation, focus recovery and manual screen-reader testing. Record untested combinations explicitly. Freeze scope for the release candidate and require passing CI, migration and rollback evidence.
+
+Keep general-purpose UI widgets, a native renderer, a reactive core rewrite and out-of-order stream delivery outside this plan.
+
 ## 1.9 plan for component authors
 
 **Goal.** A wrapper should forward live attributes, edit a parent-owned value and initialize a DOM library without duplicating browser event handling. Keep the default runtime small. Use BingoX UI and BingoX Motion as independent consumers.
 
 ### Starting point
 
-The published 1.8.1 pair is the latest compatibility baseline. Both 1.8.0 and 1.8.1 remain in the matrix. The local development draft includes `onMounted`, transitions and richer DOM event types. The published version does not export these lifecycle helpers. The following observations describe the starting point before phase 1, using a snapshot of 95 UI components.
+The 1.9.0 upgrade matrix includes 1.8.0 and 1.8.1. The observations below describe the starting point before phase 1, using a snapshot of 95 UI components.
 
 | Area | Observed behavior | Next decision |
 | --- | --- | --- |
@@ -35,7 +88,7 @@ The published 1.8.1 pair is the latest compatibility baseline. Both 1.8.0 and 1.
 
 #### Phase 1 · Protect compatibility and finish the lifecycle draft (P0)
 
-The [1.9 development build](release.md#local-archives) includes these changes. See the [lifecycle guide](guide.md#dom-timing-and-transitions), [API inventory](api.md) and [upgrade matrix](migration.md#what-the-upgrade-test-covers).
+The [1.9.0 release](release.md) includes these changes. See the [lifecycle guide](guide.md#dom-timing-and-transitions), [API inventory](api.md) and [upgrade matrix](migration.md#what-the-upgrade-test-covers).
 
 - Record the published 1.8.0 archive digests, restore the 1.8 API table and put draft additions in a separate 1.9 inventory. Exercise default and large starter upgrades, linked and copied installs, conflicts and rollback.
 - Keep refs early. Define `onMounted` relative to insertion, hydration and `nextTick`. Test detached targets, async resolution, early disposal, branch changes, HMR and server rendering.
@@ -44,7 +97,7 @@ The [1.9 development build](release.md#local-archives) includes these changes. S
 
 #### Phase 2 · Forward JSX attributes (P0)
 
-The development compiler now supports [known attribute keys and live component rest props](communication.md#forwarding-jsx-attributes). Run `npm run test:forwarding` to check the wrapper in three engines.
+The 1.9 compiler supports [known attribute keys and live component rest props](communication.md#forwarding-jsx-attributes). Run `npm run test:forwarding` to check the wrapper in three engines.
 
 - Start with statically known keys and component rest parameters. Keep ordinary JSX on its existing path. Preserve live reads for named and remaining props. Evaluate sources in order.
 - Later values win, including class, style and events. Keep class and style composition explicit. Remove obsolete attributes and handlers when ownership changes.
@@ -82,7 +135,7 @@ The [UI server fixture](server.md#hydrate-a-component-library) exercises source 
 
 #### Phase 6 · Freeze and validate
 
-The local 1.9.0-rc.3 candidate freezes new features. Check draft discard across reset and remount, keyed field ownership during synchronous dispatch, parent list disposal before stale reads, pre-activation UI edits, the initial style claim and the 1.8.1 upgrade path. Keep physical keyboard and manual screen reader checks separate from browser automation.
+Use these checks to investigate regressions in 1.9.0. Check draft discard across reset and remount, keyed field ownership during synchronous dispatch, parent list disposal before stale reads, pre-activation UI edits, the initial style claim and the 1.8.1 upgrade path. Keep physical keyboard and manual screen reader checks separate from browser automation.
 
 - Run a small consumer suite on each change and the full pinned UI and Motion builds before release. Rebuild with matching compiler and runtime versions. Use an exact UI tarball digest for Motion.
 - Include all 918 localized UI examples and 3,750 standalone Motion examples from this snapshot. Keep consumer code and dependencies outside the default runtime.

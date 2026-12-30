@@ -27,6 +27,7 @@ test('development builds and release candidates cannot pass final verification',
   verifyBuildVersion('1.7.0', true)
   verifyBuildVersion('1.8.0', true)
   for (const version of [
+    '2.0.0-dev.0',
     '1.9.0-rc.3',
     '1.9.0-rc.2',
     '1.9.0-rc.1',

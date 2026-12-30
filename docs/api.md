@@ -1,10 +1,16 @@
 # API reference
 
-Use the runtime and JSX compiler from the same build. The current stable release is [BingoX 1.8.1](release.md). Combine the additions for each version with the 1.0 compatibility surface. For 1.2.0 packages, start at [1.2](#new-in-12) and combine its additions with the 1.1 and 1.0 tables. The [starter](getting-started.md) includes the router, store and Vite plugin under `vendor/`. Import those packages by their `@bingox/` names inside the starter. The standalone `bingox` package supplies the runtime entries and styles below. The compiler ships inside the plugin, with no separate compiler install.
+Use the runtime and JSX compiler from the same build. The current stable release is [BingoX 1.9.0](release.md). Combine the additions for each version with the 1.0 compatibility surface. For 1.2.0 packages, start at [1.2](#new-in-12) and combine its additions with the 1.1 and 1.0 tables. The [starter](getting-started.md) includes the router, store and Vite plugin under `vendor/`. Import those packages by their `@bingox/` names inside the starter. The standalone `bingox` package supplies the runtime entries and styles below. The compiler ships inside the plugin, with no separate compiler install.
 
-## New in 1.9 development builds
+## New in 2.0 development builds
 
-These exports require the local 1.9 build. The 1.8.1 starter and runtime retain their original APIs.
+Use the local development archive to test [windowed grids and selected updates](frame.md#windowed-grids-and-selected-updates). The published 1.9.0 frame module still provides `scheduleFrames` alone.
+
+| Module | Runtime names | Type-only names |
+| --- | --- | --- |
+| `bingox/frame` | `createGridWindow`, `gridRange`, `selectSignal` | `GridMetrics`, `GridRange`, `GridWindow` |
+
+## New in 1.9
 
 | Module | Runtime names | Type-only names |
 | --- | --- | --- |

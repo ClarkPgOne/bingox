@@ -97,13 +97,13 @@ function Badge({ title: text = 'Guest' }: { title?: string }) {
 
 The default applies only to `undefined`. A later update can switch between the default and a supplied value. Mark defaulted properties optional in TypeScript. In [automatic mode](automatic.md), arithmetic using these locals can also become a live calculation.
 
-**Migration from 1.0.0.** [Compatibility mode](migration.md#check-prop-reads) keeps destructured bindings as snapshots when needed. To deliberately keep an initial value, write `const initial = props.title` during setup. In the 1.9 development build, [rest parameters](#forwarding-jsx-attributes) also keep named fields live. Keep `props.title` for patterns with nesting, computed keys or effectful default expressions. These patterns keep ordinary JavaScript destructuring behavior. Use `derived(() => ...)` for arbitrary calculations. Do not write to props. Bind a local variable, a writable signal or a writable field instead.
+**Migration from 1.0.0.** [Compatibility mode](migration.md#check-prop-reads) keeps destructured bindings as snapshots when needed. To deliberately keep an initial value, write `const initial = props.title` during setup. In 1.9, [rest parameters](#forwarding-jsx-attributes) also keep named fields live. Keep `props.title` for patterns with nesting, computed keys or effectful default expressions. These patterns keep ordinary JavaScript destructuring behavior. Use `derived(() => ...)` for arbitrary calculations. Do not write to props. Bind a local variable, a writable signal or a writable field instead.
 
 A constant alias of the whole props object, such as `const copy = props`, keeps the same read-only fields. A provider can follow `copy.title` just as it follows `props.title`. Both `bind:value={copy.title}` and `bind:value={props.title}` are compile errors. A writable signal passed as a prop can still be edited through its own `.value`.
 
 ## Forwarding JSX attributes
 
-The [1.9 development compiler](release.md#local-archives) supports flat object literals, local `const` objects with known keys and the remaining props of a component. Rebuild both the server and the client with the same compiler. The published 1.8.0 compiler still requires explicit attributes.
+The [1.9 compiler](release.md) supports flat object literals, local `const` objects with known keys and the remaining props of a component. Rebuild both the server and the client with the same compiler. The 1.8 compiler requires explicit attributes.
 
 ```tsx
 import type { Child } from 'bingox'
@@ -169,7 +169,7 @@ When a local such as `const panel = <props.View />` is used only for rendering, 
 
 ## Models and events
 
-In 1.9 development builds, use [component models](forms.md#component-models) to bridge a read-only prop and its update callback to a writable native binding. This also supports a local default when the parent omits the value.
+In 1.9, use [component models](forms.md#component-models) to bridge a read-only prop and its update callback to a writable native binding. This also supports a local default when the parent omits the value.
 
 The child declares `ModelProps<'value', number>`, which provides a read-only `value` and an `onUpdateValue(next)` callback. In a parent with a writable `count`, these calls have the same meaning.
 

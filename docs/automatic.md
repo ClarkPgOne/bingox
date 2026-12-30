@@ -53,7 +53,7 @@ When a build rejects a source, use the Vite plugin `onDiagnostic` option to coll
 
 ## Copying automatic state
 
-In a 1.9 development starter, use [snapshot](deep.md#snapshotting-an-edit) from `@bingox/store` to capture an order before saving. Automatic mode wraps object and array literals in proxies. Calling `structuredClone(initial)` on such a proxy can throw `DataCloneError`. The Vite development plugin reports `BINGO_REACTIVE_CLONE` for direct calls on a known automatic literal. This warning leaves native calls unchanged. The compiler cannot determine the contents of arbitrary aliases, nested values or third-party objects.
+In a 1.9 starter, use [snapshot](deep.md#snapshotting-an-edit) from `@bingox/store` to capture an order before saving. Automatic mode wraps object and array literals in proxies. Calling `structuredClone(initial)` on such a proxy can throw `DataCloneError`. The Vite development plugin reports `BINGO_REACTIVE_CLONE` for direct calls on a known automatic literal. This warning leaves native calls unchanged. The compiler cannot determine the contents of arbitrary aliases, nested values or third-party objects.
 
 ## Live array calculations
 
@@ -94,6 +94,6 @@ Use ordinary arrays and pure, expression-bodied arrows. Simple object and array 
 
 Use a dense array with ordinary array semantics and an expression-bodied arrow returning an HTML element directly inside an HTML parent. Supply a unique, stable string or number such as `key={item.id}`. A primitive item can be its own key. The compiler reuses the same list machinery as `For` and keeps event handlers, index reads and input bindings current after reordering or replacing a row with the same key.
 
-In the 1.9 development compiler, a direct named **component** row also works in ordinary JSX. Use an imported or locally declared component and a bound array source, for example `items.map(item => <Card key={item.id} item={item} />)`. The row keeps its local state and reads the latest item and index. A key is still a component prop. Destructure it before forwarding a rest bag to a DOM element.
+In the 1.9 compiler, a direct named **component** row also works in ordinary JSX. Use an imported or locally declared component and a bound array source, for example `items.map(item => <Card key={item.id} item={item} />)`. The row keeps its local state and reads the latest item and index. A key is still a component prop. Destructure it before forwarding a rest bag to a DOM element.
 
 Index keys, computed key calls, destructured parameters, callback blocks, unstable component names and SVG trees skip this conversion. Duplicate keys in an optimized list throw. Avoid sparse arrays and custom map implementations. Use [explicit For](guide.md#2-components-props-and-lists) for more involved row renderers. An unconverted `key` is an ordinary prop or attribute. In development, inspect [keyed map warnings](diagnostics.md#keyed-map-warnings) or [list rebuilds](devtools.md#list-rebuilds) when a draft unexpectedly disappears.

@@ -4,7 +4,7 @@ The experimental Chromium extension adds a **BingoX** panel to Developer Tools. 
 
 ## Try it locally
 
-1. Run `npm run build:devtools` at the root of the [v1.8.0 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.8.0).
+1. Run `npm run build:devtools` at the root of the [v1.9.0 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.9.0).
 2. Open `chrome://extensions` in a Chromium browser that allows unpacked extensions. Enable **Developer mode**, choose **Load unpacked**, then select `tools/devtools/dist` in this repository.
 3. Run `npm run dev` and open the playground URL. Open Developer Tools on that tab and choose **BingoX**. Look in the panel overflow menu on a narrow screen.
 4. Choose **Cart**. Change the notebook quantity from 1 to 2. Select **subtotal** to see the change from 20 to 32. Its inputs include `items[0].quantity` and `items[0].price`. The shipping charge drops to zero and the order total changes from 23 to 32.
@@ -85,4 +85,4 @@ For a full end-to-end check, install the full Chromium build for this workspace 
 
 ## List rebuilds
 
-In 1.9 development builds, enable compiler debugging and connect the trace as described above. Search the Computed timeline for `List rebuild`. A recognized keyed map that fell back to ordinary JSX reports its filename and source position when its reader runs again. The first render does not count as a rebuild. Inputs list named traced dependencies when available. Row values and keys are never captured by this event. This view does not instrument unkeyed JavaScript or count keyed DOM moves.
+In 1.9, enable compiler debugging and connect the trace as described above. Search the Computed timeline for `List rebuild`. A recognized keyed map that fell back to ordinary JSX reports its filename and source position when its reader runs again. The first render does not count as a rebuild. Inputs list named traced dependencies when available. Row values and keys are never captured by this event. This view does not instrument unkeyed JavaScript or count keyed DOM moves.

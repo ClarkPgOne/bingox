@@ -16,6 +16,19 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 
+it('prints help without creating a project or running a maintenance command', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bingo-cli-help-'))
+  onTestFinished(() => rmSync(cwd, { recursive: true, force: true }))
+  const cli = resolve('packages/create-bingox/index.mjs')
+  for (const args of [['--help'], ['example', '-h'], ['upgrade', '--apply', '--help']]) {
+    const result = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' })
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('Usage: create-bingox')
+    expect(result.stdout).toContain('--template default|large|seo')
+    expect(readdirSync(cwd)).toEqual([])
+  }
+})
+
 function starter(template?: string) {
   const parent = mkdtempSync(join(tmpdir(), 'bingo-cli-'))
   onTestFinished(() => rmSync(parent, { recursive: true, force: true }))
@@ -34,6 +47,9 @@ it('builds a portable app and refuses to overwrite an existing directory', () =>
   const { target, create } = starter()
   const manifest = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'))
   expect(manifest.dependencies.bingox).toBe('file:vendor/core')
+  expect(manifest.dependencies['@bingox/head']).toBeUndefined()
+  expect(existsSync(join(target, 'vendor/head'))).toBe(false)
+  expect(existsSync(join(target, 'seo'))).toBe(false)
   expect(manifest.devDependencies['@bingox/vite-plugin']).toBe('file:vendor/vite-plugin')
   expect(manifest.dependencies['@bingox/store']).toBe('file:vendor/store')
   expect(manifest.dependencies['@bingox/router']).toBe('file:vendor/router')
@@ -122,6 +138,35 @@ it('builds the large application starter with the expected module layout', () =>
       JSON.parse(readFileSync(join(target, 'vendor', name, 'package.json'), 'utf8')).version,
   )
   expect(new Set(versions).size).toBe(1)
+  expect(existsSync(join(target, 'vendor/head'))).toBe(false)
+  expect(existsSync(join(target, 'seo'))).toBe(false)
+  buildStarter(target)
+  expect(existsSync(join(target, 'dist', 'admin.html'))).toBe(true)
+  expect(
+    readdirSync(join(target, 'dist', 'assets')).some((name) =>
+      /^bingox-runtime-.*\.js$/.test(name),
+    ),
+  ).toBe(true)
+}, 20000)
+
+it('builds a local SEO starter with readable directory pages and a canonical sitemap', () => {
+  const { target } = starter('seo')
+  const manifest = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'))
+  expect(manifest.dependencies['@bingox/head']).toBe('file:vendor/head')
+  expect(existsSync(join(target, 'large'))).toBe(false)
+  expect(existsSync(join(target, 'seo'))).toBe(false)
+  buildStarter(target, 'https://guide.example.org/')
+  const read = (file: string) => readFileSync(join(target, 'dist', file), 'utf8')
+  expect(read('index.html')).toContain('<a href="/trails/">Forest trails</a>')
+  expect(read('trails/index.html')).toContain('<h1>Forest trails</h1>')
+  expect(read('trails/index.html')).toContain(
+    'rel="canonical" href="https://guide.example.org/trails/"',
+  )
+  expect(read('sitemap.xml')).toContain('<loc>https://guide.example.org/trails/</loc>')
+  expect(read('robots.txt')).toContain('Sitemap: https://guide.example.org/sitemap.xml')
+}, 20000)
+
+function buildStarter(target: string, site?: string) {
   // Link the generated vendor snapshot and locked workspace tools. The npm
   // archive install is covered by test:npm, while this unit test stays offline
   // even when the runner has an empty npm cache.
@@ -135,6 +180,7 @@ it('builds the large application starter with the expected module layout', () =>
   ]) {
     cpSync(join(target, 'vendor', source), join(modules, name), { recursive: true })
   }
+  if (site) cpSync(join(target, 'vendor/head'), join(modules, '@bingox/head'), { recursive: true })
   const tools = {
     vite: 'node_modules/vite',
     typescript: 'node_modules/typescript',
@@ -150,16 +196,14 @@ it('builds the large application starter with the expected module layout', () =>
   mkdirSync(bin)
   symlinkSync(resolve('node_modules/typescript/bin/tsc'), join(bin, 'tsc'))
   symlinkSync(resolve('node_modules/vite/bin/vite.js'), join(bin, 'vite'))
-  const built = spawnSync('npm', ['run', 'build'], { cwd: target, encoding: 'utf8' })
+  const built = spawnSync('npm', ['run', 'build'], {
+    cwd: target,
+    encoding: 'utf8',
+    env: site ? { ...process.env, SITE_URL: site } : process.env,
+  })
   expect(built.status, built.stdout + built.stderr).toBe(0)
   expect(existsSync(join(target, 'dist', 'index.html'))).toBe(true)
-  expect(existsSync(join(target, 'dist', 'admin.html'))).toBe(true)
-  expect(
-    readdirSync(join(target, 'dist', 'assets')).some((name) =>
-      /^bingox-runtime-.*\.js$/.test(name),
-    ),
-  ).toBe(true)
-}, 20000)
+}
 
 it('rejects an unknown starter template before creating files', () => {
   const parent = mkdtempSync(join(tmpdir(), 'bingo-cli-invalid-'))

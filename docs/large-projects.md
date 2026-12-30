@@ -4,16 +4,16 @@ The `large` starter provides a framework-oriented layout for applications that g
 
 ## Create the starter
 
-Pass `--template large` to create a BingoX 1.8.1 app with two entry points.
+Pass `--template large` to create a BingoX 1.9.0 app with two entry points.
 
 ```sh
-npm create bingox@1.8.1 my-app -- --template large
+npm create bingox@1.9.0 my-app -- --template large
 cd my-app
 npm install
 npm run dev
 ```
 
-From a prepared [v1.8.1 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.8.1), you can also run the CLI directly.
+From a prepared [v1.9.0 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.9.0), you can also run the CLI directly.
 
 ```sh
 node packages/create-bingox/index.mjs my-app --template large
@@ -22,7 +22,7 @@ node packages/create-bingox/index.mjs my-app --template large
 Omit the template option for the [single-file starter](getting-started.md#create-an-app).
 
 ```sh
-npm create bingox@1.8.1 my-app
+npm create bingox@1.9.0 my-app
 ```
 
 ## Directory layout
@@ -55,7 +55,7 @@ The starter is an architectural baseline. Add application-specific authenticatio
 
 A provider and its consumer must use the same runtime instance. Matching versions alone cannot ensure that. Declare `bingox` as a peer in a component library and externalize `bingox` and its subpaths when bundling the library.
 
-In 1.9 development builds the Vite plugin adds `bingox` to `resolve.dedupe` and excludes `bingox`, `@bingox/ui`, `@bingox/router` and `@bingox/store` from dependency optimization. It preserves other entries and discovery. This handles a linked starter next to an installed ESM component package. A different ESM library that imports the runtime may need its own exclusion. An already embedded copy in a published bundle requires a library rebuild.
+In 1.9 the Vite plugin adds `bingox` to `resolve.dedupe` and excludes `bingox`, `@bingox/ui`, `@bingox/router` and `@bingox/store` from dependency optimization. It preserves other entries and discovery. This handles a linked starter next to an installed ESM component package. A different ESM library that imports the runtime may need its own exclusion. An already embedded copy in a published bundle requires a library rebuild.
 
 For older starters keep the following options alongside the existing plugin. Restart the development server with `npm run dev -- --force` after switching dependency layouts.
 
@@ -76,11 +76,17 @@ If `provide` fails, first check that it runs during root or component setup. In 
 
 ## Compatibility with UI and Admin
 
-From a framework checkout, install the locked dependencies and pinned Playwright browsers. Place trusted checkouts of `bingox-ui` and `bingox-admin` beside `bingox`. The following command packs the framework once, runs the UI suite and then runs Admin twice. It fails if a project is missing or a browser was skipped. It executes code from the selected projects in disposable directories.
+From a framework checkout, install the locked dependencies and pinned Playwright browsers. Place trusted checkouts of `bingox-ui`, `bingox-admin` and `bingox-motion-public` beside `bingox`. The following command packs the framework once, runs the UI suite, runs Admin twice and upgrades the public Motion gallery. It fails if a project is missing or a browser was skipped. It executes code from the selected projects in disposable directories.
+
+First build the sibling UI preview with its own locked runtime. Keep the resulting archive for the two downstream applications.
 
 ```sh
+(cd ../bingox-ui && npm ci && npm run build:lib)
 npm run test:ecosystem
+npm run test:motion-upgrade -- --project=../bingox-motion
 ```
+
+The current phase 1 baseline is UI 0.5.2-dev.8.9 (119 catalog entries and 122 exports), Admin 0.3.0, Motion Public 0.12.2 (1,200 catalog entries) and Motion 0.23.0 (4,181 entries). Preserve the original UI 0.5.1, 0.5.2-dev.8.6 and 0.5.2-dev.8.7 archives as conflict controls. The compatible UI preview declares the exact development version in addition to its existing peers. When a fallback is needed, Admin and Motion verify the SHA-512 of the UI archive built with its original lock against the pin in `scripts/ecosystem.mjs`. The UI source test separately recompiles with the candidate compiler. Its archive can differ and is never substituted for this pin. To test a different build, use a new version and pass its archive with `--ui`. Never edit an archive in place.
 
 ### UI and the public order scenario
 
@@ -88,9 +94,9 @@ npm run test:ecosystem
 npm run test:ui -- --project=../bingox-ui
 ```
 
-The UI suite installs locked dependencies, rebuilds the library and documentation, checks the packed localized examples and visits the component routes in Chromium, Firefox and WebKit. A separate order editor imports the newly packed UI and the candidate store. Each engine verifies provider context, restores a two-line draft after a reload, rejects a fractional quantity and checks that later edits leave the saved snapshot intact. This runs with both a linked core and an installed runtime archive.
+The UI suite installs locked dependencies, rebuilds the library and documentation, checks the packed localized examples and visits the component routes in Chromium, Firefox and WebKit. A separate order editor imports the newly packed UI and the candidate store. Each engine verifies provider context, restores a two-line draft after a reload, rejects a fractional quantity and checks that later edits leave the saved snapshot intact. It also fails a storage write after a successful edit, keeps both current quantities visible and retries before reloading. This runs with both a linked core and an installed runtime archive.
 
-On pushes to `main` or `dev` and pull requests to `main`, the framework CI pins [the public UI revision](https://github.com/ClarkPgOne/bingox-ui/commit/b7166cb4138e0dac7b6f904865a6e7eb16aa20ee). To update that baseline, verify the new UI commit locally with `test:ui`, then change the full checkout SHA and this link together. The order editor is a public fixture. It contains no private Admin source or data.
+Public CI runs the current [UI 0.5.2-dev.8.9](https://github.com/ClarkPgOne/bingox-ui/commit/9281108febdda863244648937531d36970a5f24f) package and order tests with the development runtime. It retains UI [0.1.0](https://github.com/ClarkPgOne/bingox-ui/commit/b7166cb4138e0dac7b6f904865a6e7eb16aa20ee) and [0.5.2-dev.0.7](https://github.com/ClarkPgOne/bingox-ui/commit/50db34d077f640d59beedaaecf9808cefc24962e). Run `npm run test:ui -- --historical --project=<checkout>` on either revision. The package and public order checks run against the verified 1.9.0 pair. The current build compiles the historical sources and runs metadata, server fixture and browser tests. The historical packages exclude the 2.0 preview. Keep peer declarations unchanged. Run the full package check separately on a current compatible UI checkout before promoting a candidate.
 
 ### Testing an independent Admin checkout
 
@@ -101,4 +107,19 @@ npm run test:admin -- --project=../bingox-admin
 npm run test:admin -- --project=../bingox-admin --installed
 ```
 
-Admin is a separate local release check. Its UI archive may differ from the UI source under development. Both runs check the archive against its lockfile and use a temporary app, the packaged CLI's vendor modules, the UI archive referenced by Admin and a minimal Vite configuration. The second installs the standalone runtime archive. The test runs the Admin unit, development and production browser suites. The scripts ignore browser filters such as `ENGINE` and `BROWSER`. For prerelease testing only, the temporary UI peer range also accepts the exact candidate and the temporary Admin manifest selects that candidate for the UI peer. It leaves the Admin manifest, lockfile and stable peer range untouched.
+The runner verifies the original UI tarball against the application lock. If it excludes the selected framework, the runner installs a compatible sibling preview in the temporary copy. Pass `--ui=/absolute/path/to/bingox-ui-0.5.2-dev.8.9.tgz` to choose that archive explicitly. Check both linked and installed layouts, development Chromium and production Chromium, Firefox and WebKit. The Admin browser suite must exercise storage refusal, retry and recovery when leaving an order. A public example alone does not qualify the independent Admin application.
+
+### Upgrading Motion with its downloaded UI package
+
+Run these commands from the framework checkout. The first uses the public gallery. The second also tests the preview-only implementations in a separate trusted local checkout.
+
+```sh
+npm run test:motion-upgrade
+npm run test:motion-upgrade -- --project=../bingox-motion
+```
+
+Each run copies a stable checkout, installs the locked UI archive and checks the actual packaged starter. The first preview must either pass or report only the expected UI peer conflict. For that conflict, the test installs the compatible local preview from the sibling UI checkout into the temporary application's `vendor/` folder. To specify the archive yourself, append `-- --ui=../bingox-ui/public/bingox-ui-0.5.2-dev.0.tgz` to the first command, or add `--ui=…` after the project argument in the second one. The gallery's public download stays unchanged.
+
+The test checks the selected UI integrity, runtime, repeated dry run, all exported examples and all three browser engines. It restores the original package manifest, vendor tree and lockfile together, reinstalls and builds again. The local preview is intentionally limited to the versions in its peer range. See [how to prepare a Motion checkout](starter-upgrade.md#apps-that-install-ui-from-a-local-archive).
+
+The Motion runner first builds the upgraded app with the original frame copies. It then removes those copies from the temporary project, imports the helpers directly from `bingox/frame`, compiles the standalone examples and runs the browser checks. Rollback restores the original sources, lockfile, dependency versions and frame helpers before rebuilding.

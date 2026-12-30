@@ -1,0 +1,33 @@
+/* Match the BingoX UI header at each viewport width. */
+.brand {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 9px;
+  white-space: nowrap;
+  font:
+    750 22px/1 'Helvetica Neue',
+    Arial,
+    sans-serif;
+  letter-spacing: -0.05em;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+.brand img {
+  display: block;
+}
+@media (max-width: 1080px) {
+  .brand {
+    font-size: 19px;
+    gap: 7px;
+  }
+}
+@media (max-width: 690px) {
+  .brand {
+    gap: 6px;
+  }
+  .brand img {
+    width: 28px;
+    height: 28px;
+  }
+}

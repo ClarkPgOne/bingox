@@ -3,9 +3,16 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
+import { createRequire } from 'node:module'
 
 export const json = (file) => JSON.parse(readFileSync(file, 'utf8'))
+// Share the CLI's peer semantics, including explicit prerelease opt-in.
+const { satisfies } = createRequire(
+  new URL('../packages/create-bingox/package.json', import.meta.url),
+)('semver')
+export const accepts = (range, target = version) =>
+  typeof range === 'string' && satisfies(target, range)
 const workspace = json('package.json')
 export const { version } = workspace
 const archives = resolve('dist/development/npm', version)
@@ -13,12 +20,36 @@ export const runtime = join(archives, 'bingox-' + version + '.tgz')
 export const integrity = (file) =>
   'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64')
 
-export function unpackVendor(scratch) {
+// Admin and Motion consume the same immutable archive built with UI's own lock.
+// The separate source compilation in test-ui exercises the candidate compiler.
+const previewName = 'bingox-ui-0.5.2-dev.8.9.tgz'
+const previewIntegrity = new Map([
+  [
+    previewName,
+    'sha512-oFXhiomgvN9CAufcjv+X0N9zF4xqKr78in1M8uARIgH2k8FujFwC3gGHmtIB3Z45FccU2ID3dRRaRTnJ5QdmSA==',
+  ],
+  [
+    'bingox-ui-0.5.2-dev.8.8.tgz',
+    'sha512-jAwr35A0FEDa5MLO+ZKikaeOeo8grQS3m81FtcQ0ROc7uA8FwDFQqpaYT4meJqsUr9ar28E605whxh/OOihdXw==',
+  ],
+])
+export function previewArchive(file) {
+  const archive = resolve(file || '../bingox-ui/public/' + previewName)
+  const expected = previewIntegrity.get(basename(archive))
+  if (expected)
+    assert.equal(integrity(archive), expected, 'UI preview differs from the pinned build')
+  return archive
+}
+
+export function unpackVendor(
+  scratch,
+  starter = join(archives, 'create-bingox-' + version + '.tgz'),
+) {
   const vendor = join(scratch, 'vendor')
   mkdirSync(vendor)
   execFileSync('tar', [
     '-xzf',
-    join(archives, 'create-bingox-' + version + '.tgz'),
+    starter,
     '--strip-components=3',
     '-C',
     vendor,
@@ -48,12 +79,12 @@ export function run(cwd, ...args) {
   }
 }
 
-export function checkDependencies(scratch, installed) {
+export function checkDependencies(scratch, installed, expected = version) {
   const modules = join(scratch, 'node_modules')
   for (const name of ['bingox', '@bingox/vite-plugin', 'playwright', 'vite']) {
     assert.equal(
       json(join(modules, name, 'package.json')).version,
-      name === 'playwright' || name === 'vite' ? workspace.devDependencies[name] : version,
+      name === 'playwright' || name === 'vite' ? workspace.devDependencies[name] : expected,
       name,
     )
   }

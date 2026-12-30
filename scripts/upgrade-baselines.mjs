@@ -81,6 +81,19 @@ export const baselines = {
     component: 'DraftDiscard',
     large: true,
   },
+  '1.9.0': {
+    integrity: {
+      bingox:
+        'R1yGcxVfjtOfuCbfG9Tn3Prt6qqZFe23PU2tUx+w/5pcm/kUl04Nj9U2May8UBRGm8z4ABirGyRlqzy+zXqk4A==',
+      'create-bingox':
+        'Fdx1oUV8MzPlqBr8C7Fen1prZbZkjdAq71Z9ny/HH4dxhhBYO0/+7/fBDd9RUs5o7d5V7s8DM40uwopAr3bGKQ==',
+    },
+    declarations: 'component-owner.tsx',
+    runtime: 'consumer-1.9.mjs',
+    component: 'OrderNote',
+    archives: true,
+    large: true,
+  },
 }
 
 export function consumersThrough(version) {

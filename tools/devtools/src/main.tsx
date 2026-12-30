@@ -228,10 +228,11 @@ function Panel() {
   return (
     <div class="panel">
       <header>
-        <h1>
-          <span class="brand" aria-hidden="true">
-            B
-          </span>
+        <h1 class="brand">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="./bingox-inverse.svg" />
+            <img src="./bingox.svg" alt="" width="33" height="33" />
+          </picture>
           BingoX
         </h1>
         <span role="status" data-status={status.value}>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="#1b1b19" fill-rule="evenodd">
+  <title>BingoX UI</title>
+  <style>@media (prefers-color-scheme:dark){svg{fill:#f8f7f3}}</style>
+  <path d="M3.25 2H13C16.95 2 16.8 6.55 13.35 7.42L6.636 8.419Z
+           M8.1 4.35H10.75C12.08 4.35 11.55 6.35 10.25 6.35H7.3Z"/>
+  <path d="M3.483 5.583L5.654 8.565L2.06 9.1Z"/>
+  <path d="M13.35 7.42C16.4 8.4 15.08 14 10.7 14H.15L1.42 11L6.349 9.521L6.698 10H5.7
+           L4.95 12H8.21567L9.113 13.23333L8.46233 12H9.8C11.1 12 11.6 10 10.35 10H7.469L7.098 9.296Z"/>
+</svg>

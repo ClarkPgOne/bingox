@@ -118,3 +118,7 @@ export function scheduleFrames(
   }
   return { done, cancel }
 }
+
+export { selectSignal } from './selection.js'
+export { createGridWindow, gridRange } from './grid-window.js'
+export type { GridMetrics, GridRange, GridWindow } from './grid-window.js'

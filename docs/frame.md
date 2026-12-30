@@ -75,3 +75,103 @@ The test checks an intermediate value in a visible
 mounted element, compares the final DOM with a synchronous reference, and checks
 abort and unmount cleanup. It uses real animation frames with a deliberately tiny
 budget to force yielding. No assertion depends on elapsed time or display refresh rate.
+
+## Windowed grids and selected updates
+
+The optional `bingox/frame` entry supports two independent optimizations. Importing
+the main BingoX entry alone adds neither helper to the bundle.
+
+### Limit mounted rows
+
+Use `createGridWindow` on a document-scrolling grid with uniform rows. It shares
+one animation frame and one scroll listener per browser window across sections.
+It reserves the full height before measuring the positions of adjacent sections.
+Scrolling within the same range leaves the range signal unchanged.
+
+```tsx
+import { For } from 'bingox'
+import { createGridWindow } from 'bingox/frame'
+
+function Catalog(props: { rows: { id: string; name: string }[] }) {
+  const grid = createGridWindow(
+    () => props.rows.length,
+    (el) => {
+      const style = getComputedStyle(el)
+      return {
+        columns: style.gridTemplateColumns.split(' ').length,
+        rowHeight: 80,
+        gap: parseFloat(style.rowGap),
+      }
+    },
+    2,
+  )
+  const slice = () => {
+    const { start, end } = grid.range.value
+    return props.rows.slice(start, end)
+  }
+  return (
+    <section ref={grid.ref} class="catalog">
+      <For each={slice()} by={(row) => row.id}>
+        {(row, index) => (
+          <article
+            aria-posinset={grid.range.value.start + index() + 1}
+            aria-setsize={props.rows.length}
+          >
+            {row().name}
+          </article>
+        )}
+      </For>
+    </section>
+  )
+}
+```
+
+```css
+.catalog {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-auto-rows: 80px;
+  gap: 12px;
+  box-sizing: border-box;
+  align-content: start;
+  overflow-anchor: none;
+}
+```
+
+Bind each instance to one element in a component or root. Reserve the grid's
+inline height and top padding for the window. Put borders and extra padding on
+a wrapper. The measurement function must return a positive row height even for
+an empty grid. Read reactive layout switches inside the count callback or call
+`grid.refresh()` after external layout changes. Container width and browser
+resize events already trigger measurement. Overscan defaults to two rows on
+each side. Use stable data keys and keep selection or edits in application state.
+A row leaving the window is unmounted, including its local state. Browser
+find-in-page sees only mounted content. Search the complete data model and
+provide an unwindowed print view if needed.
+
+For nested scrolling or other positioning schemes, call the pure
+`gridRange(count, metrics, relativeScrollTop, viewportHeight, overscan)` and
+apply its `height`, `offset`, and exclusive slice boundaries to your own layout.
+
+### Limit reactive invalidation
+
+`selectSignal(read, equal?)` samples immediately, then samples once per scheduled
+effect run. It retains the previously published value while the comparison
+returns true. Equality defaults to `Object.is`. Comparisons are untracked. Use
+immutable inputs, and use `computed` if values must be read synchronously before
+the next flush. Owners release the selection with the rest of their effects.
+
+```ts
+import { effect, onCleanup } from 'bingox'
+import { selectSignal } from 'bingox/frame'
+
+const mode = selectSignal(() => settings.value.mode)
+effect(() => {
+  const player = openPlayer(mode.value)
+  effect(() => player.update(settings.value.duration))
+  onCleanup(() => player.dispose())
+})
+```
+
+Duration changes update the existing player. A mode change disposes the old
+player and its nested effect and builds a new one.

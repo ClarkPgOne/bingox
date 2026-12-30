@@ -89,7 +89,7 @@ it('refuses local vendor edits, mixed versions and non-vendor dependencies', () 
   expect(inventory(root)).toEqual(original)
 })
 
-it.each(['1.3.1', '1.8.0', '1.8.1'])(
+it.each(['1.3.1', '1.8.0', '1.8.1', '1.9.0'])(
   'requires the actual %s snapshot even when all vendor versions agree',
   (version) => {
     const root = project()
@@ -353,6 +353,86 @@ function installedCopies(root: string) {
   }
   return { packages, save }
 }
+
+function packedWidget(root: string, installed = false, name = '@team/widget', peer?: string) {
+  const { packages, save } = installed ? installedCopies(root) : copiedLock(root)
+  const cwd = mkdtempSync(join(temp, 'widget-'))
+  const target = read(join(root, 'vendor/core/package.json')).version
+  const pkg = { name, version: '2.0.0', peerDependencies: { bingox: peer ?? target } }
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify(pkg))
+  const result = spawnSync('npm', ['pack', '--offline', '--ignore-scripts', '--silent'], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, npm_config_cache: join(temp, 'npm-cache') },
+  })
+  expect(result.status, result.stderr).toBe(0)
+  const archive = join(root, 'public/widget.tgz')
+  mkdirSync(join(root, 'public'))
+  cpSync(join(cwd, result.stdout.trim()), archive)
+  const location = 'node_modules/@team/widget'
+  const resolved = 'file:public/widget.tgz'
+  const lock = {
+    version: pkg.version,
+    peerDependencies: pkg.peerDependencies,
+    resolved,
+    integrity: 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64'),
+  }
+  const app = read(join(root, 'package.json'))
+  app.dependencies['@team/widget'] = resolved
+  writeFileSync(join(root, 'package.json'), JSON.stringify(app))
+  packages[''] = app
+  packages[location] = lock
+  save()
+  if (installed) {
+    mkdirSync(join(root, location), { recursive: true })
+    writeFileSync(join(root, location, 'package.json'), JSON.stringify(pkg))
+    cpSync(join(root, 'package-lock.json'), join(root, 'node_modules/.package-lock.json'))
+  }
+  return { archive, location, lock, pkg, save }
+}
+
+it('reads a locked local npm archive before installation and rejects changed bytes', () => {
+  const root = project()
+  const { archive, lock, save } = packedWidget(root)
+  const original = inventory(root)
+  expect(command(root, 'upgrade', '--dry-run').issues).toEqual([])
+  expect(inventory(root)).toEqual(original)
+  writeFileSync(archive, 'stale download')
+  expectRefusal(root, /Archive integrity/)
+  lock.integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
+  save()
+  expectRefusal(root, /Cannot inspect local dependency @team\/widget/)
+})
+
+it('compares the archive, both npm locks and the installed manifest', () => {
+  const root = project()
+  const { location, pkg } = packedWidget(root, true)
+  expect(command(root, 'doctor').issues).toEqual([])
+  const file = join(root, location, 'package.json')
+  writeFileSync(file, JSON.stringify({ ...pkg, version: '2.0.1' }))
+  expectRefusal(root, /stale installed manifest/)
+  writeFileSync(file, JSON.stringify(pkg))
+  const hidden = join(root, 'node_modules/.package-lock.json')
+  const data = read(hidden)
+  data.packages[location].resolved = 'file:old.tgz'
+  writeFileSync(hidden, JSON.stringify(data))
+  expectRefusal(root, /metadata differs from node_modules\/.package-lock.json/)
+})
+
+it('checks actual archive peers even when the lock has different metadata', () => {
+  const root = project()
+  const { lock, save } = packedWidget(root, false, '@team/widget', '0.1.0')
+  expectRefusal(root, /widget.*peer bingox@0\.1\.0/)
+  lock.peerDependencies.bingox = read(join(root, 'vendor/core/package.json')).version
+  save()
+  expectRefusal(root, /metadata differs from package-lock.json/)
+})
+
+it('refuses a local archive containing a renamed BingoX runtime', () => {
+  const root = project()
+  packedWidget(root, false, 'bingox')
+  expectRefusal(root, /Duplicate BingoX runtime/)
+})
 
 // Keep each installed manifest independent. Each refusal starts two CLI processes
 // and compares the complete project inventory after each one.

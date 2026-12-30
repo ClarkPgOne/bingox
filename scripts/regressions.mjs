@@ -10,6 +10,8 @@ import { launchPinned } from './pinned-browsers.mjs'
 const source = `
 import { computed, createRoot, effect, For, mount, nextTick, signal } from 'bingox'
 import { reactive } from '@bingox/store'
+import { createForm } from 'bingox/forms'
+import { Remember, remember, useDraft } from 'bingox/memory'
 import { Choice } from 'fixture:context'
 import { createContext, traceContext } from 'bingox/components'
 import { ErrorBoundary } from 'bingox/errors'
@@ -143,6 +145,61 @@ async function verifyInitialDisposal(host) {
   return result
 }
 
+async function verifyDraftReset(host) {
+  function open() {
+    const source = reactive({value:'base'})
+    let form, draft
+    function Editor() {
+      const reader = remember.cell(source,'text')
+      form = createForm(
+        () => ({text:source.value, label:reader.value.trim()}),
+        saved => {reader.value=saved.text}
+      )
+      draft = useDraft(form)
+      return <form ref={form.ref}><input name="text" bind:value={reader.value}/></form>
+    }
+    const stop = mount(() => <Remember id="mixed-reader" storage="memory"><Editor/></Remember>,host)
+    const state = () => [host.querySelector('input').value,form.snapshot().label,form.dirty]
+    return {source, form, draft, state, stop}
+  }
+  const seed = open()
+  seed.source.value='edited'
+  await nextTick()
+  seed.stop()
+  const editor = open()
+  const restored = editor.source.value
+  editor.draft.discard()
+  await nextTick()
+  const discarded = editor.state()
+  editor.form.reset()
+  await nextTick()
+  const reset = editor.state()
+  editor.stop()
+  const next = open()
+  const reopened = next.state()
+  next.stop()
+  return {restored,discarded,reset,reopened}
+}
+
+async function verifyAccessorRows(host) {
+  const ids = signal([1,2,3])
+  const stop = mount(() => <ul>
+    <For each={ids.value} by={id=>id}>
+      {(item,index)=><li data-index={index()}>{item()}</li>}
+    </For>
+  </ul>,host)
+  const original = host.querySelector('li')
+  const incoming = [3,2,1]
+  let reads = 0
+  Object.defineProperty(incoming,2,{get(){return ++reads===1 ? 1 : 99}})
+  ids.value = incoming
+  await nextTick()
+  const rows = Array.from(host.querySelectorAll('li'),row=>[row.textContent,row.dataset.index])
+  const reused = host.querySelector('li:last-child')===original
+  stop()
+  return {reads,rows,reused}
+}
+
 async function verifyFocus(host) {
   const ids = signal(['a','b','c'])
   const stop = mount(() => For({
@@ -214,11 +271,13 @@ export async function verify() {
   const selection=await verifySelect(host)
   const detached=await verifyDetached(host)
   const disposal=await verifyInitialDisposal(host)
+  const draft=await verifyDraftReset(host)
+  const list=await verifyAccessorRows(host)
   const focus=await verifyFocus(host)
   const defaults=await verifyDefaultProps(host)
   const empty=host.childNodes.length===0
   host.remove()
-  return {initial,partial,end,events,selectors,selection,detached,disposal,focus,defaults,empty:empty&&document.body.childNodes.length===0}
+  return {initial,partial,end,events,selectors,selection,detached,disposal,draft,list,focus,defaults,empty:empty&&document.body.childNodes.length===0}
 }
 `
 const { outputFiles } = await build({
@@ -268,10 +327,30 @@ for (const engine of [chromium, firefox, webkit]) {
       selection: { missing: null, empty: '', writes: ['red', 'b'] },
       detached: 'detached',
       disposal: [0, 0],
+      draft: {
+        restored: 'edited',
+        discarded: ['base', 'base', false],
+        reset: ['base', 'base', false],
+        reopened: ['base', 'base', false],
+      },
+      list: {
+        reads: 1,
+        rows: [
+          ['3', '0'],
+          ['2', '1'],
+          ['1', '2'],
+        ],
+        reused: true,
+      },
       focus: [true, true, 'draft', 1, 4, 0],
       defaults: ['Aone', 'Btwo'],
       empty: true,
     })
+    console.log(
+      engine.name(),
+      browser.version(),
+      'draft discard/reset and accessor-backed For rows OK',
+    )
     await checkOwnership(browser)
     console.log(engine.name(), '512 shadow transfers disposed without residual input callbacks')
     console.log(engine.name(), 'composition, form validity, SSR handoff and stream replacement OK')

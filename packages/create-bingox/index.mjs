@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, writeFile, readFile, readdir, cp, rm } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, readdir, cp } from 'node:fs/promises'
 import { run } from './destination.mjs'
 import { resolve, join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,12 +22,6 @@ const manifest = (dir, data) =>
 
 await run(async (target, name, template) => {
   await cp(join(here, 'template'), target, { recursive: true })
-  if (template === 'large') {
-    await cp(join(target, 'large'), target, { recursive: true, force: true })
-    await rm(join(target, 'large'), { recursive: true, force: true })
-  } else if (name !== 'template') {
-    await rm(join(target, 'large'), { recursive: true, force: true })
-  }
   await manifest(target, {
     name,
     private: true,
@@ -51,10 +45,12 @@ await run(async (target, name, template) => {
   })
 
   // A portable snapshot keeps the starter usable without a public package or a link to this repo.
-  for (const pkg of ['core', 'router', 'store', 'vite-plugin']) {
+  const vendors = ['core', 'router', 'store', 'vite-plugin']
+  if (template === 'seo' || name === 'template') vendors.push('head')
+  for (const pkg of vendors) {
     const core = pkg === 'core'
     const store = pkg === 'store'
-    const usesCore = store || pkg === 'router'
+    const usesCore = store || pkg === 'router' || pkg === 'head'
     const plugin = pkg === 'vite-plugin'
     const dir = join(target, 'vendor', pkg)
     const src = join(packages, pkg, 'dist')
@@ -75,8 +71,8 @@ await run(async (target, name, template) => {
       format: 'esm',
       platform: plugin ? 'node' : 'browser',
       target: 'es2022',
-      // The router and store share the app's active effect, cleanup owner and flush queue.
-      external: plugin ? Object.keys(babel) : pkg === 'router' ? ['bingox'] : [],
+      // All optional entries share the app's reactive owner.
+      external: plugin ? Object.keys(babel) : usesCore && !store ? ['bingox'] : [],
       outdir: dir,
     })
     if (core)
@@ -91,6 +87,8 @@ await run(async (target, name, template) => {
             'row-key',
             'boundary',
             'component-bindings',
+            'grid-window',
+            'selection',
             'lifecycle',
             'dom-effects',
             'branch',

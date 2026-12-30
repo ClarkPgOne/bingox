@@ -76,13 +76,13 @@ export function List() {
 }
 ```
 
-Dynamic props use getters. Read `props.title` to get the current value. In 1.0.0, destructuring captures the initial value. Since 1.1 the [compiler](communication.md#live-props-and-defaults) tracks simple destructured props, aliases and literal defaults. To keep 1.0 snapshots during an upgrade, [set `reactiveProps: false`](migration.md#check-prop-reads). Access child content through `props.children`. The 1.8.0 compiler requires explicit props. The [1.9 development compiler](communication.md#forwarding-jsx-attributes) can forward known attributes and component rest props.
+Dynamic props use getters. Read `props.title` to get the current value. In 1.0.0, destructuring captures the initial value. Since 1.1 the [compiler](communication.md#live-props-and-defaults) tracks simple destructured props, aliases and literal defaults. To keep 1.0 snapshots during an upgrade, [set `reactiveProps: false`](migration.md#check-prop-reads). Access child content through `props.children`. The 1.8.0 compiler requires explicit props. The [1.9 compiler](communication.md#forwarding-jsx-attributes) can forward known attributes and component rest props.
 
-The `by` function on `For` must return a stable key unique within the list. The row callback receives two readers, `row()` and `index()`, for the latest values. A new object with the same key replaces the row data and preserves the mounted DOM. Duplicate keys throw an error. An unkeyed `array.map()` rebuilds its output. The [1.9 development compiler](automatic.md#reusing-rows) also recognizes direct component rows with a stable key.
+The `by` function on `For` must return a stable key unique within the list. The row callback receives two readers, `row()` and `index()`, for the latest values. A new object with the same key replaces the row data and preserves the mounted DOM. Duplicate keys throw an error. An unkeyed `array.map()` rebuilds its output. The [1.9 compiler](automatic.md#reusing-rows) also recognizes direct component rows with a stable key.
 
 ### Keeping an editor mounted
 
-In 1.9 development builds, an `&&` or ternary expression that selects JSX directly inside an HTML element or a fragment keeps the active branch while the choice stays the same. Removing one of three tabs leaves the two remaining editors and their drafts intact.
+In 1.9, an `&&` or ternary expression that selects JSX directly inside an HTML element or a fragment keeps the active branch while the choice stays the same. Removing one of three tabs leaves the two remaining editors and their drafts intact.
 
 ```tsx
 <section>
@@ -94,6 +94,8 @@ In 1.9 development builds, an `&&` or ternary expression that selects JSX direct
 A component at the root of a conditional arm can opt into replacement with a changing key, for example `{open && <Editor key={record.id} tab={record} />}`. The component receives the sampled key. The other props remain live. A real branch change still runs cleanup. To preserve a draft while a panel is closed, move its state to the parent or keep the panel mounted and hide it. Use `length > 0` when an empty list should render nothing. The expression `length && ...` renders zero.
 
 See [Component communication](communication.md) for custom two-way bindings, events, context, instance refs and named slots in BingoX 1.1 and later.
+
+In 1.8.1, `For` reads each array entry once per update. If an index getter returns a different value on a second read, the key and the row still agree. In 1.8.0, pass a snapshot such as `items.slice()` when using such getters.
 
 ## 3. Reactivity in plain TypeScript
 
@@ -119,7 +121,7 @@ The effect first prints 2. The two synchronous writes are batched and it then pr
 
 ### DOM timing and transitions
 
-In the [1.9 development build](release.md#local-archives), import `onMounted`, `Transition` and `TransitionGroup` from `bingox/components`. An element `ref` still runs during setup. Use it to save the element, then read layout or start a library in `onMounted`. The callback runs once after insertion or hydration, before the usual `await nextTick()` resumes. A detached mount target stays detached. Server snapshots skip the callback, as do scopes disposed before the queue drains.
+In the [1.9 release](release.md), import `onMounted`, `Transition` and `TransitionGroup` from `bingox/components`. An element `ref` still runs during setup. Use it to save the element, then read layout or start a library in `onMounted`. The callback runs once after insertion or hydration, before the usual `await nextTick()` resumes. A detached mount target stays detached. Server snapshots skip the callback, as do scopes disposed before the queue drains.
 
 ```tsx
 import { onMounted, Transition, TransitionGroup } from 'bingox/components'

@@ -1,5 +1,7 @@
 # Server rendering and hydration
 
+See [Search metadata and static pages](seo.md) to collect a page title during rendering and serve canonical URLs with the correct HTTP status.
+
 From the [framework repository](../README.md#run-the-playground), run `npm run dev:server` and open the local address. The [product page](../examples/server/src/entry-server.tsx) renders a different cover for `/?finish=clay` and `/?finish=ink`. Each choice works through an ordinary link with JavaScript disabled. Only the calculator needs the interactive code. Its loader waits for the estimate to enter the viewport.
 
 ## Build the example
@@ -200,7 +202,7 @@ The example sends the product and estimate as two sections. Its [HTTP adapter](.
 
 ## Recover independent stream boundaries
 
-Use the same build on the server and client. The [stable starter](getting-started.md#create-an-app) uses BingoX 1.8.1. Ordinary ordered sections produce the same HTML as in 1.7. Add a named boundary only for a region that can activate independently. Render it directly inside a flow container such as `<main id="orders">`. Keep the document shell in the application adapter.
+Use the same build on the server and client. The [stable starter](getting-started.md#create-an-app) uses BingoX 1.9.0. Ordinary ordered sections produce the same HTML as in 1.7. Add a named boundary only for a region that can activate independently. Render it directly inside a flow container such as `<main id="orders">`. Keep the document shell in the application adapter.
 
 ```tsx
 // Server entry compiled for SSR.

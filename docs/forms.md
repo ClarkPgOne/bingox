@@ -1,6 +1,6 @@
 # Form bindings
 
-The [1.8.1 starter](getting-started.md#create-an-app) includes [numeric and currency inputs, custom codecs, delayed writes and URL parameters](interactive-state.md#input-bindings-and-query-parameters). Use [form state](#track-form-state) to track changes, show errors and reset a group of controls.
+The [1.9.0 starter](getting-started.md#create-an-app) includes [numeric and currency inputs, custom codecs, delayed writes and URL parameters](interactive-state.md#input-bindings-and-query-parameters). Use [form state](#track-form-state) to track changes, show errors and reset a group of controls.
 
 Use one binding per control. Give each control a label. For checkbox state use `bind:checked`. For a single choice or immediate text updates use `bind:value`. Two additional bindings handle multiple selections and input method editors (IMEs).
 
@@ -56,7 +56,7 @@ For a deferred editor, [start the island observer](./server.md#replay-interactio
 
 ## Component models
 
-In **1.9 development builds**, import `useModel` from `bingox/forms` to connect a component's [parent model](communication.md#models-and-events) to a native field. Keep the original props object so the adapter can see new values and listeners.
+In **1.9**, import `useModel` from `bingox/forms` to connect a component's [parent model](communication.md#models-and-events) to a native field. Keep the original props object so the adapter can see new values and listeners.
 
 ```tsx
 import { useModel } from 'bingox/forms'
@@ -97,7 +97,7 @@ In the 1.5.0 release, validation also follows changes to option values, option t
 
 Create one controller per form during component setup. Import `createForm` from `bingox/forms`. Return a flat object of strings, numbers, booleans, `null` or `undefined` from the reader. Give each corresponding control a matching `name`. The restore callback writes accepted values back to the model.
 
-This example accepts a valid submission locally. Replace `src/main.tsx` in the 1.8.1 starter with the following code.
+This example accepts a valid submission locally. Replace `src/main.tsx` in the 1.9.0 starter with the following code.
 
 ```tsx
 import { mount } from 'bingox'
@@ -159,7 +159,7 @@ For a draft, set `novalidate` on the form or `formnovalidate` on the submit butt
 
 ## Nested records and arrays
 
-In 1.9 development builds, `createNestedForm` from `bingox/forms` projects a JSON record onto ordinary named controls. A nested field such as `address.city` or `members.0.name` uses that exact dotted name for editing, native validity and server errors.
+In 1.9, `createNestedForm` from `bingox/forms` projects a JSON record onto ordinary named controls. A nested field such as `address.city` or `members.0.name` uses that exact dotted name for editing, native validity and server errors.
 
 ```tsx
 import { createNestedForm } from 'bingox/forms'
@@ -187,7 +187,7 @@ Use a pure synchronous `validate` function for cross-field errors. Use `action` 
 
 ## Validate repeatable order lines
 
-The [repeatable order editor](../examples/order-editor/RepeatableOrder.tsx) uses the existing `bingox/forms`, `bingox/async` and `bingox/memory` modules. Copy it into a 1.8.1 starter and pass its default export to `mount`. The example expects two relative endpoints.
+The [repeatable order editor](../examples/order-editor/RepeatableOrder.tsx) uses the existing `bingox/forms`, `bingox/async` and `bingox/memory` modules. Copy it into a 1.9.0 starter and pass its default export to `mount`. The example expects two relative endpoints.
 
 | Request | Response |
 | --- | --- |

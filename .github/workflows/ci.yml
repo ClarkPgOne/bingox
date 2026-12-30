@@ -20,9 +20,14 @@ jobs:
       fail-fast: false
       matrix:
         ui:
-          - suffix: ''
+          - suffix: ' (0.5.2-dev.8.9)'
+            revision: 9281108febdda863244648937531d36970a5f24f
+            historical: false
+          - suffix: ' (0.1.0)'
+            historical: true
             revision: b7166cb4138e0dac7b6f904865a6e7eb16aa20ee # UI 0.1.0
           - suffix: ' (0.5.2-dev.0.7)'
+            historical: true
             revision: 50db34d077f640d59beedaaecf9808cefc24962e
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -44,8 +49,12 @@ jobs:
         run: |
           npx --yes pnpm@11.25.0 install --frozen-lockfile
           ./node_modules/.bin/playwright install --with-deps chromium firefox webkit
-      - name: Build UI, compile its examples and test the public order scenario
+      - name: Verify the current UI package and orders
+        if: ${{ !matrix.ui.historical }}
         run: npm run test:ui -- --project=test-results/bingox-ui
+      - name: Verify historical packages on 1.9.0 and UI sources on the current build
+        if: matrix.ui.historical
+        run: npm run test:ui -- --historical --project=test-results/bingox-ui
 
   verify:
     name: Verify BingoX

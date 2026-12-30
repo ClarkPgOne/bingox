@@ -137,6 +137,12 @@ export function checkUiMetadata(ui, catalog) {
     assert.equal(values, 32)
     assert.equal(models, 38)
     assert.equal(staticDefaults, 27)
+  } else if (['0.5.2-dev.8.8', '0.5.2-dev.8.9'].includes(catalog.version)) {
+    assert.deepEqual(
+      [published.length, descriptions.length, values, models - values, staticDefaults],
+      [119, 122, 44, 7, 15],
+      'UI preview API inventory changed',
+    )
   } else {
     assert.ok(values >= 32 && models - values >= 6, 'UI model coverage dropped')
   }

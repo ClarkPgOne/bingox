@@ -1,3 +1,5 @@
+@import '../../../tools/brand.css';
+
 :root {
   --bg: #f7f8fc;
   --panel: #fff;
@@ -111,7 +113,6 @@ pre {
 }
 .navbar,
 .actions,
-.brand,
 .navbar nav,
 .intro,
 .panel-heading,
@@ -134,12 +135,6 @@ pre {
   height: 74px;
   justify-content: space-between;
   position: relative;
-}
-.brand {
-  font-size: 26px;
-  font-weight: 770;
-  letter-spacing: -1.3px;
-  gap: 8px;
 }
 .brand span {
   font: 500 11px/21px var(--mono);
@@ -877,14 +872,6 @@ h1 {
   .navbar nav a {
     font-size: 13px;
   }
-  .brand {
-    font-size: 21px;
-    gap: 4px;
-  }
-  .brand img {
-    height: 27px;
-    width: 27px;
-  }
   .actions .icon-button {
     width: 25px;
   }
@@ -997,13 +984,6 @@ h1 {
   .navbar nav a,
   .tabs button {
     font-size: 12px;
-  }
-  .brand {
-    font-size: 18px;
-  }
-  .brand img {
-    width: 23px;
-    height: 23px;
   }
   .tabs button svg,
   .editor h3 svg {

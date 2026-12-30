@@ -113,7 +113,10 @@ function StockCount() {
       <header id="top">
         <div class="container">
           <div class="brand">
-            <img alt="" width="30" height="30" src="./bingox.svg" />
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="./bingox-inverse.svg" />
+              <img alt="" width="33" height="33" src="./bingox.svg" />
+            </picture>
             BingoX
           </div>
           <span>Large form</span>

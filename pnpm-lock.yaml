@@ -14,6 +14,9 @@ importers:
       '@bingox/compiler':
         specifier: workspace:*
         version: link:packages/compiler
+      '@bingox/head':
+        specifier: workspace:*
+        version: link:packages/head
       '@bingox/language-service':
         specifier: workspace:*
         version: link:packages/language-service
@@ -132,6 +135,9 @@ importers:
 
   packages/create-bingox:
     dependencies:
+      '@bingox/head':
+        specifier: workspace:*
+        version: link:../head
       '@bingox/router':
         specifier: workspace:*
         version: link:../router
@@ -151,6 +157,12 @@ importers:
       semver:
         specifier: 6.3.2
         version: 6.3.2
+
+  packages/head:
+    dependencies:
+      bingox:
+        specifier: workspace:*
+        version: link:../core
 
   packages/language-service:
     dependencies:

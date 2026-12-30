@@ -1,58 +1,32 @@
 # Changelog
 
-## BingoX 1.9.0-rc.3
+## BingoX 2.0.0-dev.0
 
-- Enforce the 64 KiB route data limit in UTF-8 bytes in both directions, including escaped characters. Reduce oversized initial data before upgrading.
-- Align public installation examples with the 1.8.1 starter and [check draft recovery after a failed storage write](docs/interactive-state.md#verify-storage-fallback).
-- Keep discarded text out of later resets and remounts, including nested forms and restores that read other fields first.
-- Preserve an unsaved sibling change when a draft reader is displayed through a formatted alias.
-- Protect keyed multi-select fields from stale changes during nested events, early hydration listeners and closed shadow roots.
-- Preserve row identity when a wrapper forwards `each` through rest props. Keep ordinary components with an `each` prop eligible for stateful hot updates.
-- Resolve linked and copied dependencies separately. Track runtime subpaths and shared chunks, and print resolved versions and change reasons with BINGOX_DEBUG_RUNTIME=1.
+- Add the published 1.9.0 starter and runtime to the upgrade, rollback, conflict and API checks.
+- Exercise UI, Motion and Admin with explicit peer support and independently packaged consumers.
+- Keep the optional frame helpers in the development inventory so 1.9.0 consumers retain their original API surface.
 
-## BingoX 1.9.0-rc.2
+## [BingoX 1.9.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.9.0)
 
-- Keep unsaved sibling edits dirty when a draft adapter shares its storage key and source with another field.
-- Ignore a stale multi-select event when a different record takes over before its options arrive.
-- Preserve keyed input identity on swaps and removals when `For` is re-exported or assigned to a local alias.
+Create a TypeScript app with `npm create bingox@1.9.0 my-app`. For explicit signals and DOM bindings in an existing project, run `npm install bingox@1.9.0`.
 
-- Refresh Vite after a linked or installed browser entry changes, including local UI replacements at the same version.
-- Report cached compiler and icon plugin changes to both connected clients and new tabs. Restart the development process with `npm run dev -- --force` when prompted.
+### Build reusable components
 
-## BingoX 1.9.0-rc.1
+- [Forward JSX attributes](docs/communication.md#forwarding-jsx-attributes) from known object keys or a component's remaining props. Keep the named props reactive when destructuring a flat parameter with rest.
+- Use [component models](docs/forms.md#component-models) for controlled values or local defaults and [nested forms](docs/forms.md#nested-records-and-arrays) for records and arrays. The starter's `@bingox/store` includes [snapshot](docs/deep.md#snapshotting-an-edit) for copying reactive data before a save.
+- Run DOM setup with [onMounted](docs/guide.md#dom-timing-and-transitions). Use `Transition` for one element and `TransitionGroup` for keyed groups. JSX handlers infer native event and element types.
 
-This local release candidate freezes feature work. It is not a registry release.
+### Keep edits with their records
 
-- Keep discarded flat and nested drafts out of later resets and reopened editors.
-- Guard keyed model writes when the active record changes during event dispatch.
-- Dispose explicit keyed list rows before stale child selectors can read them.
-- Reconcile initial inline styles during hydration and check pre-activation edits in the UI integration.
-- Verify published 1.8.1 packages, upgrade and roll back both starters, and reject modified dependencies.
+- Reordering a list preserves the input associated with its key when a wrapper forwards `each` to `For`. Multi-select controls ignore a delayed change from the previous record.
+- After you discard a restored draft, a later form reset keeps the accepted text even when a label shows the same value. Sibling edits made by a setter during restoration stay dirty. A failed storage write can still leave an edit only in memory. [Check draft recovery](docs/interactive-state.md#verify-storage-fallback) before relying on a reload.
+- The Vite plugin watches linked and installed runtime entries, including shared chunks. If it reports `BINGO_PLUGIN_RESTART`, restart the development server with `npm run dev -- --force`.
 
-## BingoX 1.9.0-dev.2
+### Before upgrading
 
-- Preserve input focus and selection when conditional JSX siblings change inside a component. Direct rendering and hydration update each conditional independently.
-- Resolve linked dependency types consistently in the editor and TypeScript projects while honoring in-memory files.
+**SSR compatibility.** The [route loader payload](docs/server.md#hand-off-route-loader-data) is limited to 65,536 UTF-8 bytes of escaped JSON on both write and read. Existing payloads with non-ASCII text can now exceed the limit. Trim initial data or fetch the remaining records after navigation. Rebuild server and client together.
 
-## BingoX 1.9.0-dev.1
-
-- Keep DOM events fired during rendering from subscribing the parent layout to form values. Moving a focused input no longer causes later edits to re-render the surrounding layout.
-- Refresh Vite's dependency cache on linked package upgrades and report when a new compiler requires a fresh Vite process.
-
-## BingoX 1.9.0-dev.0
-
-- Keep one runtime across linked starters and packaged UI in Vite. Diagnose duplicate component runtimes during development.
-- Add `snapshot` to `@bingox/store` for independent copies of nested reactive data. Warn about direct native cloning of automatic object and array state.
-
-- Preserve the active JSX branch and keyed component rows. Report ambiguous map keys and show traced rebuilds in development.
-- Add typed element refs, scoped DOM effects and nested form snapshots with field validation.
-- Describe finite prop alternatives, defaults and compatible model listeners in the TypeScript project and language service.
-
-- Connect controlled and uncontrolled components to native fields with `useModel` from `bingox/forms`. Guard dynamic committed text types and cancel pending edits when a record changes.
-- Forward known JSX attributes and live component rest props in client, server and hydration builds. Keep ownership of refs, children and bindings explicit.
-- Add optional mount callbacks, element transitions and keyed group transitions in `bingox/components`. Apply the same root rule to client mounting, server rendering and hydration.
-- Infer native event payloads and HTML or SVG targets in TSX. Keep existing click handlers compatible with MouseEvent.
-- Verify the published 1.8.0 runtime and starter before migration, after upgrade and after rollback. Exercise both starter templates and reject dependency conflicts before writing.
+Back up the project, lockfile and drafts. In a supported starter, run `npx create-bingox@1.9.0 doctor` and `npx create-bingox@1.9.0 upgrade --dry-run`. Review the [upgrade and rollback steps](docs/migration.md) before replacing the four vendor packages.
 
 ## [BingoX 1.8.1](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.1)
 
