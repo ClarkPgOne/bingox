@@ -363,6 +363,9 @@ function planLists(program: NodePath<t.Program>) {
           : !binding.isImportSpecifier() || !t.isIdentifier(binding.node.imported, { name: 'For' }))
       )
         return
+      // A rest bag may supply or override each. Resolve its live winning
+      // property before applying the selector, even for a direct For import.
+      if (path.node.openingElement.attributes.some((attr) => t.isJSXSpreadAttribute(attr))) return
       // Both explicit For and lowered maps can own nested selectors. Register the
       // parent before creating its rows, including outside a direct HTML host.
       owners.add(path.node)
@@ -924,7 +927,8 @@ function plugin({
             )
               dynamicTag = t.identifier(root.name)
             const plan = t.isJSXElement(node) ? lists.get(node) : undefined
-            const indirectOwner = branches && t.isJSXElement(node) && each && !listOwners.has(node)
+            const indirectOwner =
+              branches && t.isJSXElement(node) && (each || parts) && !listOwners.has(node)
             out = plan
               ? t.callExpression(helper('listBlock'), [t.objectExpression(props), ...plan])
               : t.callExpression(indirectOwner ? listCandidate() : helper('component'), [
@@ -1004,7 +1008,13 @@ function plugin({
         projected?.finish()
         if (hot && !server && !dynamicScope) {
           for (const field of sensitiveFields) tracked.delete(field)
-          hotEntry(program, runtime, tracked, helpers, hotRuntime)
+          hotEntry(
+            program,
+            runtime,
+            tracked,
+            { get: (key) => helpers.get(key), indirect },
+            hotRuntime,
+          )
         }
         if (hoisted.length) program.unshiftContainer('body', hoisted)
         branches?.finish()

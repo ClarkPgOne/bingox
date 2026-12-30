@@ -6,6 +6,9 @@ Use the [npm starter](#create-an-app) for a new project. For an existing app, fo
 
 ## Highlights
 
+- Keyed multi-select controls ignore a previous record's change during nested event handling. A new edit on the replacement record still applies.
+- Wrappers can pass `each` through rest props to `For` without replacing an edited row on reorder. A regular component with an `each` prop retains its editor across a compatible hot update.
+
 - [Recover a streamed section](server.md#recover-independent-stream-boundaries) with `streamBoundary` and `hydrateStream`. A completed section can hydrate while later sections are still loading. The server still sends sections in document order.
 - [Cancel a route preload](router.md#route-preloading) with an `AbortSignal`. Other readers of the same cached request can keep waiting for the result. Existing loaders that take no arguments still work.
 - On [large forms](forms.md#measure-form-updates), `dirty` checks the last changed field first during repeated edits. Test draft recovery, row changes during text composition and [reset after discard](migration.md#check-the-18-changes) before upgrading a live editor.

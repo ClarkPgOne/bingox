@@ -326,6 +326,33 @@ function typeInto(input: HTMLInputElement, text: string) {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+it.each(['each', 'group'])('retains hot editor state with an ordinary %s prop', (prop) => {
+  const { render, stop } = edits()
+  const source = (label: string) => `import {mount} from 'bingox'
+    function Editor(p) {
+      let text = ''
+      return <label>{p.${prop}} ${label}<input bind:value={text}/></label>
+    }
+    function App(){return <Editor ${prop}="orders"/>}
+    mount(App, '#app')`
+  try {
+    const [before] = render(source('before'), [])
+    typeInto(before, 'draft')
+    before.setSelectionRange(1, 4, 'backward')
+    const [after] = render(source('after'), [])
+    expect(document.querySelector('label')!.textContent).toContain('after')
+    expect(after.value).toBe('draft')
+    expect(document.activeElement).toBe(after)
+    expect([after.selectionStart, after.selectionEnd, after.selectionDirection]).toEqual([
+      1,
+      4,
+      'backward',
+    ])
+  } finally {
+    stop()
+  }
+})
+
 const dynamic = `import {For, mount} from 'bingox'
 function Draft(props){let text='';return <input bind:value={text}/>}
 function App(){return <section>{rows.map(row=><Draft key={row.id} />)}</section>}

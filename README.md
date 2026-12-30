@@ -6,6 +6,8 @@ The project domains are assigned. Public launch is pending.
 
 This checkout contains the [1.9 development build](docs/guide.md#dom-timing-and-transitions). The registry commands below install the stable 1.8.1 release. Use the [local starter](docs/release.md#local-archives) for the new lifecycle and event types.
 
+The [rc.3 fixes](CHANGELOG.md#bingox-190-rc3) cover draft recovery, keyed multi-select events, list forwarding and hot updates.
+
 **Write state with `let`. Update the DOM where the value changes.**
 
 BingoX is a TypeScript UI framework. Its JSX compiler turns components into DOM operations, and each binding tracks the values it reads. The browser runtime has no third-party dependencies.

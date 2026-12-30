@@ -1,4 +1,4 @@
-import { formRebases, formSaves, formTickets } from './draft-context.js'
+import { formRebases, formSaves, formTickets, resetReads } from './draft-context.js'
 import { createForm, type FormState } from './forms.js'
 import { onCleanup } from './index.js'
 
@@ -99,7 +99,10 @@ export function createNestedForm<T extends object>(
     fields,
     (values) => {
       messages.clear()
-      restore(unpack<T>(values, false))
+      const record = unpack<T>(values, false)
+      const observe = resetReads.get(state)
+      if (observe) observe(record, () => restore(record))
+      else restore(record)
     },
     options.initial === undefined ? undefined : project(options.initial),
   )

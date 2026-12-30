@@ -404,45 +404,51 @@ class Rebase extends Reaction {
   }
 }
 
-// Shared signals and notification sources cannot identify a form field.
-// Observe the actual reset assignment instead. Only a single unambiguous
-// snapshot read followed by a matching adapter write can identify its key.
+// Observe the leaves the application actually restores. Flattening a nested
+// record or reading an unrelated field is not evidence of a competing owner.
 let writing: ((cell: Signal<unknown>, value: unknown) => void) | undefined
 function resetForm(form?: { reset(): void }) {
   if (!form || !formRebases.has(form)) {
     form?.reset()
     return
   }
-  const keys = new Map<Signal<unknown>, string | undefined>()
-  resetReads.set(form.reset, (values, restore) => {
-    resetReads.delete(form.reset)
-    let key: string | null | undefined
-    let value: unknown
-    const release = Object.entries(values).map(([name, current]) => {
-      const get = () => {
-        key = key === undefined || key === name ? name : null
-        return (value = current)
+  const reads = new Map<string, { index: number; value: unknown }>()
+  const writes = new Map<Signal<unknown>, { end: number; value: unknown } | undefined>()
+  resetReads.set(form, (values, restore) => {
+    resetReads.delete(form)
+    const release: (() => void)[] = []
+    function observe(record: object, prefix: string) {
+      for (const [key, initial] of Object.entries(record)) {
+        const name = prefix + key
+        if (initial && typeof initial === 'object') {
+          observe(initial, name + '.')
+          continue
+        }
+        let current = initial
+        const get = () => {
+          if (!reads.has(name)) reads.set(name, { index: reads.size, value: current })
+          return current
+        }
+        Object.defineProperty(record, key, {
+          get,
+          set(next) {
+            current = next
+          },
+        })
+        // The callback may keep, mutate, delete or redefine a snapshot field.
+        release.push(() => {
+          const descriptor = Object.getOwnPropertyDescriptor(record, key)
+          if (descriptor?.configurable && descriptor.get === get)
+            Object.defineProperty(record, key, { value: current, writable: true })
+        })
       }
-      Object.defineProperty(values, name, {
-        get,
-        set(next) {
-          current = next
-          key = null
-        },
-      })
-      // The callback may keep, mutate, delete or redefine a snapshot field.
-      return () => {
-        const descriptor = Object.getOwnPropertyDescriptor(values, name)
-        if (descriptor?.configurable && descriptor.get === get)
-          Object.defineProperty(values, name, { value: current, writable: true })
-      }
-    })
-    const previous = writing
-    writing = (cell, next) => {
-      keys.set(cell, !keys.has(cell) && key != null && Object.is(next, value) ? key : undefined)
-      key = undefined
     }
+    const previous = writing
     try {
+      observe(values, '')
+      writing = (cell, value) => {
+        writes.set(cell, writes.has(cell) ? undefined : { end: reads.size, value })
+      }
       restore()
     } finally {
       writing = previous
@@ -451,9 +457,35 @@ function resetForm(form?: { reset(): void }) {
   })
   try {
     form.reset()
-    return keys
   } finally {
-    resetReads.delete(form.reset)
+    resetReads.delete(form)
+  }
+  return (
+    cell: Signal<unknown>,
+    name: string,
+    prior: unknown,
+    value: unknown,
+    original: Map<Signal<unknown>, unknown>,
+  ) => {
+    const write = writes.get(cell)
+    const source = reads.get(name)
+    const direct =
+      write && source && source.index < write.end && Object.is(source.value, write.value)
+    return (read: () => object, current: object) => {
+      // Replay this reader alone to identify transformed aliases even when
+      // neither raw scalar matches. Unrelated reads do not compete for ownership.
+      const projected = withDefaults(new Map(original).set(cell, value), read)
+      return Object.entries(current).some(([other, before]) => {
+        if (other === name) return false
+        const after = Reflect.get(projected, other)
+        if (Object.is(before, after)) return false
+        const alias = reads.get(other)
+        if (write) return !direct || (!!alias && alias.index < write.end)
+        // Without a unique adapter assignment, a consumed projection or
+        // a duplicate raw transition can belong to a different field.
+        return writes.has(cell) || !!alias || (Object.is(before, prior) && Object.is(after, value))
+      })
+    }
   }
 }
 
@@ -740,7 +772,7 @@ export function useDraft<T>(form?: {
         }
         scope.discarding = reset
         try {
-          const keys = resetForm(form)
+          const conflictCheck = resetForm(form)
           // Capture the cells read by the form while its original owners are known.
           const capture = form && formRebases.get(form)
           const values = new Map<Signal<unknown>, unknown>()
@@ -773,9 +805,8 @@ export function useDraft<T>(form?: {
                   adapters.set(name, {
                     previous: prior,
                     value,
-                    direct: keys?.get(cell) === name,
-                    project: readers.has(cell)
-                      ? (read) => withDefaults(new Map(original).set(cell, value), read)
+                    conflicts: readers.has(cell)
+                      ? conflictCheck?.(cell, name, prior, value, original)
                       : undefined,
                   })
               }

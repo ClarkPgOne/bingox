@@ -366,12 +366,17 @@ it.each(['text', 'select', 'multiple'] as const)(
 )
 
 it.each([
-  ['c', false],
-  ['a', false],
-  ['c', true],
+  ['c', false, 'flush'],
+  ['a', false, 'flush'],
+  ['c', true, 'flush'],
+  ['a', true, 'flush'],
+  ['c', false, 'refresh'],
+  ['c', true, 'refresh'],
+  ['c', false, 'edit'],
+  ['c', true, 'edit'],
 ] as const)(
-  'keeps a flushed replacement selection (%s) until its own edit (shadow %s)',
-  async (replacement, shadow) => {
+  'keeps a flushed replacement selection (%s) until its own edit (shadow %s, nested %s)',
+  async (replacement, shadow, nested) => {
     const row = signal(0)
     const records = [signal(['a']), signal([replacement])]
     const writes = vi.fn((values: string[]) => (records[row.value].value = values))
@@ -401,7 +406,15 @@ it.each([
       'change',
       () => {
         row.value++
-        flushSync()
+        if (nested === 'refresh') {
+          host.addEventListener('refresh', () => flushSync(), { once: true })
+          host.dispatchEvent(new Event('refresh'))
+        } else flushSync()
+        if (nested === 'edit') {
+          edit('b')
+          // Re-render before the stale outer event reaches the control.
+          flushSync()
+        }
         // Even if an earlier listener reapplies A's proposed selection,
         // the in-flight event must not edit the newly displayed record.
         if (replacement === 'a') tags.value = 'b'
@@ -409,15 +422,48 @@ it.each([
       { capture: true, once: true },
     )
     edit('b')
-    expect(writes).not.toHaveBeenCalled()
-    expect(records[1].value).toEqual([replacement])
+    const first = nested === 'edit' ? 'b' : replacement
+    const calls = nested === 'edit' ? [[['b']]] : []
+    expect(writes.mock.calls).toEqual(calls)
+    expect(records[1].value).toEqual([first])
     tags.add(new Option('C', 'c'))
     await nextTick()
-    expect(tags.value).toBe(replacement)
-    edit('b')
+    expect(tags.value).toBe(first)
+    const next = first === 'b' ? 'a' : 'b'
+    edit(next)
     await nextTick()
-    expect(writes.mock.calls).toEqual([[['b']]])
-    expect(records.map((record) => record.value)).toEqual([['a'], ['b']])
-    expect(tags.value).toBe('b')
+    expect(writes.mock.calls).toEqual([...calls, [[next]]])
+    expect(records.map((record) => record.value)).toEqual([['a'], [next]])
+    expect(tags.value).toBe(next)
   },
 )
+
+it('releases temporary multi-select capture after a switch or disposal', () => {
+  vi.useFakeTimers()
+  const row = signal(0)
+  const list = useModel({ defaultValue: ['a'] }, 'value', { key: () => row.value })
+  const host = document.createElement('main')
+  const stop = mount(
+    () => (
+      <select multiple bind:values={list.value}>
+        <option value="a">A</option>
+      </select>
+    ),
+    host,
+  )
+  cleanups.push(stop)
+  const add = vi.spyOn(host, 'addEventListener')
+  const remove = vi.spyOn(host, 'removeEventListener')
+  for (let i = 1; i <= 3; i++) {
+    row.value = i
+    flushSync()
+    expect(vi.getTimerCount()).toBe(1)
+  }
+  vi.runAllTimers()
+  expect(remove.mock.calls).toEqual(add.mock.calls)
+  row.value++
+  flushSync()
+  stop()
+  expect(vi.getTimerCount()).toBe(0)
+  expect(remove.mock.calls).toEqual(add.mock.calls)
+})

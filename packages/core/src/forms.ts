@@ -483,7 +483,8 @@ function multiple(node: HTMLSelectElement, binding: Binding, draft?: Set<string>
     write(binding, [...next])
   }
   if (draft) untrack(() => commit(draft))
-  const field: ControlField & { stale?: (event: Event) => boolean } = new ControlField()
+  const field: SelectField = new ControlField()
+  field.select = node
   listen(node, 'change', (event) => {
     if (field.stale?.(event)) return field.invalidate()
     commit()
@@ -1676,7 +1677,7 @@ export function createForm<
     revokeFormSave(state)
     messages.clear()
     const values = { ...baseline.value }
-    const observe = resetReads.get(reset)
+    const observe = resetReads.get(state)
     if (observe) observe(values, () => restore(values))
     else restore(values)
     if (form) for (const node of Array.from(controlsOf(form))) edits.get(node)?.reset()
@@ -1789,22 +1790,7 @@ export function createForm<
               Object.is(before[key], reset.previous) &&
               Object.is(current[key], reset.value)
             ) {
-              // A matching reader can be an alias for a different field, or
-              // a projection such as trim() that happens to preserve the value.
-              // Only accept the latter if reset used this key for the adapter.
-              if (reset.project) {
-                const projected = reset.project(() => ({ ...read() }))
-                if (
-                  (Object.keys(current) as Field<T>[]).some(
-                    (other) =>
-                      other !== key &&
-                      Object.is(current[other], reset.previous) &&
-                      Object.is(projected[other], reset.value),
-                  ) &&
-                  !reset.direct
-                )
-                  continue
-              }
+              if (reset.conflicts?.(() => ({ ...read() }), current)) continue
               direct ??= {} as T
               Object.defineProperty(direct, key, Object.getOwnPropertyDescriptor(current, key)!)
             }
@@ -1848,6 +1834,46 @@ export function createForm<
   }
   formTickets.set(state, (snapshot) => (tickets.get(snapshot) ?? 0) > accepted)
   return state
+}
+
+type SelectField = ControlField & {
+  select?: HTMLSelectElement
+  rendered?: number
+  skip?: (event: Event) => boolean
+  release?: () => void
+  stale?: (event: Event) => boolean
+}
+
+// A synchronous re-render can run anywhere inside an earlier change, even
+// under another event or in a closed shadow root. During this turn accept
+// only changes seen at root capture *after* the switch. A nested change has
+// its own capture pass, unlike the event still travelling to the target.
+function guardSelect(field: SelectField, generation: number) {
+  const node = field.select
+  if (!node) return
+  if (field.rendered !== undefined && field.rendered !== generation) {
+    field.release?.()
+    const root = node.getRootNode()
+    const target = (root as Document).defaultView || root
+    const fresh = new WeakSet<Event>()
+    const capture = (event: Event) => fresh.add(event)
+    target.addEventListener('change', capture, true)
+    field.skip = (event) => node.getRootNode() === root && !fresh.has(event)
+    const timer = setTimeout(release)
+    function release() {
+      clearTimeout(timer)
+      target.removeEventListener('change', capture, true)
+      field.skip = field.release = undefined
+    }
+    field.release = release
+  }
+  field.rendered = generation
+  // A nested accepted edit can re-render the same owner during dispatch.
+  // Keep its guard until the end of this turn, but release it on disposal.
+  if (field.release)
+    onCleanup(() => {
+      if (field.stopped) field.release?.()
+    })
 }
 
 // Delayed and composing controls must distinguish records with the same value.
@@ -1910,7 +1936,6 @@ export function useModel(
   let initial = untrack(seed)
   let local = initial
   let version = 0
-  let switched: WeakSet<Event> | undefined
   // Check ownership at dispatch as well as on render. A pending edit can
   // settle before the next flush, with identical text on the replacement row.
   function revision() {
@@ -1919,11 +1944,6 @@ export function useModel(
       if (!Object.is(identity, key)) {
         initial = local = untrack(seed)
         identity = key
-        // Retain the initiating dispatch even if a capture listener flushes
-        // a new field guard or dispatches a nested edit for the replacement.
-        const event = typeof window !== 'undefined' && window.event
-        if (event && event.eventPhase === 1 && event.type === 'change')
-          (switched ??= new WeakSet()).add(event)
         version++
       }
     }
@@ -1942,21 +1962,11 @@ export function useModel(
         // Capture the rendered owner per control. A synchronous ancestor
         // listener can replace a record before the field receives the edit.
         const field = currentReaction()
-        if (field instanceof ControlField)
-          field.stale ??= (event?: Event) => {
-            const replaced = revision() !== generation
-            if (!event) return replaced
-            if (switched?.delete(event) || replaced) return true
-            // Shadow DOM can hide window.event. An unchanged selection is
-            // not an edit, even when some selected options have not loaded.
-            if (window.event !== event && Array.isArray(current)) {
-              const selected = new Set(current)
-              for (const option of (event.currentTarget as HTMLSelectElement).options)
-                if (option.selected !== selected.has(option.value)) return false
-              return true
-            }
-            return false
-          }
+        if (field instanceof ControlField && !field.stale) {
+          guardSelect(field, generation)
+          field.stale = (event?: Event) =>
+            revision() !== generation || !!(event && (field as SelectField).skip?.(event))
+        }
       }
       return current
     },

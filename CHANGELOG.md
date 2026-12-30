@@ -2,6 +2,10 @@
 
 ## BingoX 1.9.0-rc.3
 
+- Keep discarded text out of later resets and remounts, including nested forms and restores that read other fields first.
+- Preserve an unsaved sibling change when a draft reader is displayed through a formatted alias.
+- Protect keyed multi-select fields from stale changes during nested events, early hydration listeners and closed shadow roots.
+- Preserve row identity when a wrapper forwards `each` through rest props. Keep ordinary components with an `each` prop eligible for stateful hot updates.
 - Resolve linked and copied dependencies separately. Track runtime subpaths and shared chunks, and print resolved versions and change reasons with BINGOX_DEBUG_RUNTIME=1.
 
 ## BingoX 1.9.0-rc.2

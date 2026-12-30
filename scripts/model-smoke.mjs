@@ -215,10 +215,10 @@ async function exercise(page) {
 }
 
 // A trusted change can flush an ancestor's record switch before target capture.
-const keyed = await componentFixture(
+const keyed = componentFixture(
   'keyed-model.tsx',
   `
-  import { flushSync, mount, signal } from 'bingox'
+  import { flushSync, signal } from 'bingox'
   import { useModel } from 'bingox/forms'
   const id = signal(0)
   const rows = [signal(['a']),signal(['c'])]
@@ -236,36 +236,65 @@ const keyed = await componentFixture(
     }}/>
   }
 `,
-)(
-  {},
+)
+const keyedServer = await keyed(
+  { server: true },
   `
-  window.dispose = mount(App, 'main')
-  window.switchOnChange = flush => {
-    document.querySelector('main').addEventListener('change', event=>{
+  import { renderToString } from 'bingox/server'
+  document.querySelector('main').innerHTML = renderToString(App)
+`,
+)
+const keyedClient = (hydrating) =>
+  keyed(
+    { hydrate: hydrating },
+    `
+  import { mount } from 'bingox'
+  import { hydrate } from 'bingox/hydrate'
+  window.setup = mode => {
+    const main = document.querySelector('main')
+    const existing = main.querySelector('select')
+    if (!existing) window.dispose = mount(App, main)
+    const select = main.querySelector('select')
+    // In hydration the page may already own a capture listener on the target.
+    ;(existing || main).addEventListener('change', event=>{
       if (!event.isTrusted) throw Error('Expected a trusted change')
       id.value=1
-      if (flush) flushSync()
+      if (mode === 'blur') {
+        select.addEventListener('blur', () => flushSync(), {once:true})
+        select.blur()
+      } else if (mode !== 'automatic') flushSync()
     },{capture:true, once:true})
+    if (existing) {
+      window.dispose = hydrate(App, main)
+      if (existing !== main.querySelector('select')) throw Error('Select was replaced')
+    }
   }
   window.selection = () => [id.value, rows[0].value, rows[1].value, edits]
 `,
-)
+  )
+const [keyedMount, keyedHydrate] = await Promise.all([keyedClient(false), keyedClient(true)])
 
-async function checkKeyed(browser, flush) {
+async function checkKeyed(browser, mode) {
   const page = await browser.newPage()
   try {
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
     await page.setContent('<main></main>')
-    await page.addScriptTag({ content: keyed })
-    await page.evaluate((flush) => window.switchOnChange(flush), flush)
+    const claimed = mode === 'hydrate'
+    if (claimed) await page.addScriptTag({ content: keyedServer })
+    await page.addScriptTag({ content: claimed ? keyedHydrate : keyedMount })
+    await page.evaluate((mode) => window.setup(mode), mode)
     const tags = page.locator('select')
     await tags.focus()
     await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(() => window.selection()[0] === 1)
     assert.deepEqual(await page.evaluate(() => window.selection()), [1, ['a'], ['c'], []])
     await tags.evaluate((el) => el.add(new Option('C', 'c')))
     assert.equal(await tags.inputValue(), 'c')
     await tags.selectOption('b')
     assert.deepEqual(await page.evaluate(() => window.selection()), [1, ['a'], ['b'], [[1, ['b']]]])
     await page.evaluate(() => window.dispose())
+    assert.deepEqual(errors, [])
   } finally {
     await page.close()
   }
@@ -274,7 +303,7 @@ async function checkKeyed(browser, flush) {
 for (const engine of [chromium, firefox, webkit]) {
   const browser = await launchPinned(engine)
   try {
-    for (const flush of [false, true]) await checkKeyed(browser, flush)
+    for (const mode of ['automatic', 'flush', 'blur', 'hydrate']) await checkKeyed(browser, mode)
     for (const hydrating of [false, true]) {
       const page = await browser.newPage()
       const errors = []

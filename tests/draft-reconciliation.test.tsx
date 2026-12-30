@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { deepSignal, reactive } from '@bingox/store'
 import { computed, createDependency, effect, flushSync, mount, signal, untrack } from 'bingox'
-import { createForm } from 'bingox/forms'
+import { createForm, createNestedForm, type FormState, type NestedFormState } from 'bingox/forms'
 import { Remember, remember, useDraft, type DraftController } from 'bingox/memory'
 
 afterEach(() => {
@@ -253,13 +253,17 @@ it.each(['external', 'reactive', 'signal'])(
 )
 
 for (const storage of ['memory', 'session', 'local'] as const) {
-  it.each(
-    ['row', 'notification', 'length'].flatMap((kind) =>
+  it.each([
+    ...['row', 'notification', 'length'].flatMap((kind) =>
       [false, true].map((writeLabel) => ({ kind, writeLabel })),
     ),
-  )(
+    { kind: 'formatted', writeLabel: true },
+    { kind: 'formatted name first', writeLabel: true },
+  ])(
     'keeps the ' + storage + ' contact dirty on a shared $kind read (restore label: $writeLabel)',
     ({ kind, writeLabel }) => {
+      const formatted = kind.startsWith('formatted')
+      const shared = formatted || kind === 'row'
       const open = () => {
         const row = signal({ name: 'Carol', display: 'Alice' })
         const raw = row.value
@@ -267,13 +271,13 @@ for (const storage of ['memory', 'session', 'local'] as const) {
         const contact = reactive({ value: raw.name })
         const display = {
           get value() {
-            if (kind === 'row') return row.value.display
+            if (shared) return row.value.display
             changes.track()
             return raw.display
           },
           set value(value: string) {
             if (this.value === value) return
-            if (kind === 'row') row.value = { name: value, display: value }
+            if (shared) row.value = { name: value, display: value }
             else {
               raw.display = raw.name = contact.value = value
               changes.notify()
@@ -288,21 +292,22 @@ for (const storage of ['memory', 'session', 'local'] as const) {
           form = createForm(
             () => {
               let name: string
-              if (kind === 'row') name = row.value.name
+              if (shared) name = row.value.name
               else if (kind === 'notification') {
                 changes.track()
                 name = raw.name
               } else name = contact.value
               return {
                 name,
-                label: label.value,
+                label: formatted ? '@' + label.value : label.value,
                 size: kind === 'length' ? display.value.length : 0,
               }
             },
             (values) => {
               restored = values
-              if (writeLabel) label.value = values.label
-              if (kind === 'row') row.value = { ...row.value, name: values.name }
+              const first = kind === 'formatted name first' ? values.name : undefined
+              if (writeLabel) label.value = formatted ? values.label.slice(1) : values.label
+              if (shared) row.value = { ...row.value, name: first ?? values.name }
               else if (kind === 'notification') {
                 raw.name = values.name
                 changes.notify()
@@ -329,22 +334,111 @@ for (const storage of ['memory', 'session', 'local'] as const) {
       const current = open()
       try {
         const size = kind === 'length' ? 5 : 0
-        expect(current.form.snapshot()).toEqual({ name: 'Carol', label: 'Carol', size })
+        expect(current.form.snapshot()).toEqual({
+          name: 'Carol',
+          label: formatted ? '@Carol' : 'Carol',
+          size,
+        })
         current.draft.discard()
         expect(Object.getOwnPropertyDescriptor(current.restored(), 'label')).toEqual({
-          value: 'Carol',
+          value: formatted ? '@Carol' : 'Carol',
           writable: true,
           enumerable: true,
           configurable: true,
         })
-        expect(current.form.snapshot()).toEqual({ name: 'Alice', label: 'Alice', size })
+        expect(current.form.snapshot()).toEqual({
+          name: 'Alice',
+          label: formatted ? '@Alice' : 'Alice',
+          size,
+        })
         expect(current.form.edited).toEqual(['name'])
         expect(current.form.dirty).toBe(true)
         current.form.reset()
-        expect(current.form.snapshot()).toEqual({ name: 'Carol', label: 'Alice', size })
+        expect(current.form.snapshot()).toEqual({
+          name: 'Carol',
+          label: formatted ? '@Alice' : 'Alice',
+          size,
+        })
         expect(current.form.dirty).toBe(false)
       } finally {
         current.stop()
+      }
+    },
+  )
+
+  it.each(['flat', 'nested', 'array'])(
+    'keeps discarded ' + storage + ' text out of reset after an unrelated leaf read (%s)',
+    (shape) => {
+      type Row = { text: string; label: string; status: string }
+      const open = () => {
+        const source = reactive({ value: 'base' })
+        // Even matching scalar values do not mean these fields share an owner.
+        const status = signal('rejected')
+        let form!: FormState<Row> | NestedFormState<Row> | NestedFormState<{ members: Row[] }>
+        let draft!: DraftController
+        let retained!: Row
+        function Editor() {
+          const reader = remember.cell(source, shape === 'array' ? 'members.0.text' : 'text')
+          const read = () => ({
+            text: source.value,
+            label: reader.value.trim(),
+            status: status.value,
+          })
+          const restore = (saved: Row) => {
+            retained = saved
+            status.value = saved.status
+            reader.value = saved.text
+          }
+          if (shape === 'array') {
+            form = createNestedForm(
+              () => ({ members: [read()] }),
+              (saved) => restore(saved.members[0]!),
+            )
+            draft = useDraft(form)
+          } else {
+            form = shape === 'nested' ? createNestedForm(read, restore) : createForm(read, restore)
+            draft = useDraft(form)
+          }
+          return <form ref={form.ref} />
+        }
+        const stop = mount(
+          () => (
+            <Remember id={'restore-path-' + storage + shape} storage={storage}>
+              <Editor />
+            </Remember>
+          ),
+          document.body,
+        )
+        return { source, form, draft, stop, retained: () => retained }
+      }
+      const seed = open()
+      seed.source.value = 'rejected'
+      flushSync()
+      seed.stop()
+      const current = open()
+      try {
+        expect(current.source.value).toBe('rejected')
+        current.draft.discard()
+        expect(current.source.value).toBe('base')
+        expect(current.form.dirty).toBe(false)
+        expect(current.form.edited).toEqual([])
+        expect(Object.getOwnPropertyDescriptor(current.retained(), 'text')).toEqual({
+          value: 'rejected',
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        })
+        current.form.reset()
+        expect(current.source.value).toBe('base')
+        expect(current.form.dirty).toBe(false)
+      } finally {
+        current.stop()
+      }
+      const next = open()
+      try {
+        expect(next.source.value).toBe('base')
+      } finally {
+        next.stop()
       }
     },
   )

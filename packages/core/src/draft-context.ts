@@ -22,8 +22,7 @@ export type AdapterResets = Map<
   | {
       previous: unknown
       value: unknown
-      project?: ReadOriginal
-      direct: boolean
+      conflicts?(read: () => object, current: object): boolean
     }
   | undefined
 >
@@ -32,8 +31,8 @@ export const formRebases = new WeakMap<
   () => (original: ReadOriginal | AdapterResets) => void
 >()
 
-// During discard the flat and nested controllers share a single reset function.
-export const resetReads = new WeakMap<() => void, (values: object, restore: () => void) => void>()
+// Observe the public restore input, after unpacking nested records.
+export const resetReads = new WeakMap<object, (values: object, restore: () => void) => void>()
 
 // Reset, disposal and accepting a newer snapshot also release an outstanding
 // save, even when the transport keeps its acknowledgement indefinitely.

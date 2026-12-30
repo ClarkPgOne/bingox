@@ -472,7 +472,7 @@ it('uses the same item for key validation and publication when reordering access
   }
 })
 
-it.each(['explicit', 'mapped', 'namespace', 'alias', 'barrel'] as const)(
+it.each(['explicit', 'mapped', 'namespace', 'alias', 'barrel', 'rest', 'direct-rest'] as const)(
   'reconciles the %s parent before branches and nested keyed rows read their positions',
   async (kind) => {
     const rows = signal([
@@ -500,6 +500,15 @@ it.each(['explicit', 'mapped', 'namespace', 'alias', 'barrel'] as const)(
         </li>
       )
     }
+    function Wrapper({ children, ...rest }: BX.ForProps<(typeof rows.value)[number]>) {
+      if (kind === 'direct-rest')
+        return (
+          <ul>
+            <For {...rest}>{(row, i) => children(row, i)}</For>
+          </ul>
+        )
+      return <BarrelRows {...rest}>{children}</BarrelRows>
+    }
     function List() {
       if (kind === 'mapped')
         return (
@@ -517,6 +526,12 @@ it.each(['explicit', 'mapped', 'namespace', 'alias', 'barrel'] as const)(
           </Rows>
         )
       }
+      if (kind === 'rest' || kind === 'direct-rest')
+        return (
+          <Wrapper each={rows.value} by={(row) => row.id}>
+            {(row, i) => <Row id={row().id} index={i()} />}
+          </Wrapper>
+        )
       if (kind === 'barrel')
         return (
           <BarrelRows each={rows.value} by={(row) => row.id}>

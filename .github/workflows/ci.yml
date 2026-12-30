@@ -22,8 +22,8 @@ jobs:
         ui:
           - suffix: ''
             revision: b7166cb4138e0dac7b6f904865a6e7eb16aa20ee # UI 0.1.0
-          - suffix: ' (0.5.2-dev.0.4)'
-            revision: 5c4dc81eae88d66066681a9fd6ecad6e1194aa28
+          - suffix: ' (0.5.2-dev.0.7)'
+            revision: 50db34d077f640d59beedaaecf9808cefc24962e
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
