@@ -56,6 +56,47 @@ jobs:
         if: matrix.ui.historical
         run: npm run test:ui -- --historical --project=test-results/bingox-ui
 
+  upgrades:
+    name: Check upgrades and rollbacks (${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npx --yes pnpm@11.25.0 install --frozen-lockfile
+      - name: Install browser engines
+        run: ./node_modules/.bin/playwright install --with-deps chromium firefox webkit
+      - name: Verify locked browser versions
+        run: node scripts/pinned-browsers.mjs
+      - name: Pack the candidate with the locked toolchain
+        run: npm run pack:npm
+      - name: Upgrade and roll back published runtimes and starters in three browsers
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process'
+          import { baselines } from './scripts/upgrade-baselines.mjs'
+
+          // Split the complete registry in declaration order, including future baselines.
+          const versions = Object.keys(baselines)
+          for (let i = Number(process.env.SHARD) - 1; i < versions.length; i += 2) {
+            execFileSync(process.execPath, ['scripts/test-upgrade.mjs', '--from=' + versions[i]], {
+              stdio: 'inherit',
+            })
+          }
+          NODE
+
   verify:
     name: Verify BingoX
     runs-on: ubuntu-24.04
@@ -82,8 +123,6 @@ jobs:
         run: npm run test:regressions
       - name: Test the standalone npm packages offline
         run: npm run test:npm
-      - name: Upgrade and roll back published runtimes and starters in three browsers
-        run: node scripts/test-upgrade.mjs
       - name: Check production chunks, navigation and retained application state
         run: node scripts/test-application.mjs --long
       - name: Verify concurrent checkout and receipt retries in three engines
