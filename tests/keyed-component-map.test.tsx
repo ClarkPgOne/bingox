@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { compile, type CompilerDiagnostic, type CompileOptions } from '@bingox/compiler'
 import bingo from '@bingox/vite-plugin'
 import * as BX from 'bingox'
+import { For as BarrelRows } from './fixtures/list-owner'
 import { For, mount, nextTick, onCleanup, signal, type Child } from 'bingox'
 import * as components from 'bingox/components'
 import * as server from 'bingox/server'
@@ -471,7 +472,7 @@ it('uses the same item for key validation and publication when reordering access
   }
 })
 
-it.each(['explicit', 'mapped', 'namespace'] as const)(
+it.each(['explicit', 'mapped', 'namespace', 'alias', 'barrel'] as const)(
   'reconciles the %s parent before branches and nested keyed rows read their positions',
   async (kind) => {
     const rows = signal([
@@ -507,6 +508,20 @@ it.each(['explicit', 'mapped', 'namespace'] as const)(
               <Row key={row.id} id={row.id} index={i} />
             ))}
           </ul>
+        )
+      if (kind === 'alias') {
+        const Rows = For
+        return (
+          <Rows each={rows.value} by={(row) => row.id}>
+            {(row, i) => <Row id={row().id} index={i()} />}
+          </Rows>
+        )
+      }
+      if (kind === 'barrel')
+        return (
+          <BarrelRows each={rows.value} by={(row) => row.id}>
+            {(row, i) => <Row id={row().id} index={i()} />}
+          </BarrelRows>
         )
       if (kind === 'namespace')
         return (
@@ -551,7 +566,28 @@ it('keeps selector priority specific to client list owners', () => {
   expect(compile(view).code).toContain('selectSource as')
   expect(compile(view, { hydrate: true }).code).toContain('selectSource as')
   expect(compile(view, { server: true }).code).not.toContain('selectSource as')
-  expect(compile(view.replace('"bingox"', '"other"')).code).not.toContain('selectSource as')
+  const indirect = view.replace('"bingox"', '"other"')
+  expect(compile(indirect, { server: true }).code).not.toContain('selectSource as')
+  expect(compile(indirect, { hydrate: true }).code).toContain('selectSource as')
+  expect(compile(indirect, { runtime: 'custom' }).code).not.toContain('selectSource as')
+  // Another package may re-export the real For. Check the actual call rather
+  // than the presence of the guarded import in the generated module.
+  const selectSource = vi.fn()
+  const modules = {
+    bingox: BX,
+    'bingox/components': { selectSource },
+    other: { For: (props: { each: unknown }) => props.each },
+  }
+  const js = transpileModule(compile(indirect).code, {
+    compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 },
+  }).outputText
+  const list = new Function('exports', 'require', js + '\nreturn List')(
+    {},
+    (name: keyof typeof modules) => modules[name],
+  )
+  const items = [{ id: 1 }]
+  expect(list(items)).toBe(items)
+  expect(selectSource).not.toHaveBeenCalled()
   const projected = compile(
     'import {For} from "bingox"; function List(p){return <ul><For each={p.items} by={r=>r.id}>{r=><li>{r().id}</li>}</For></ul>}',
   ).code

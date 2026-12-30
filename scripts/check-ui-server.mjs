@@ -22,6 +22,20 @@ async function bundle(root, server) {
       {
         name: 'ui-render-target',
         setup(build) {
+          // Direct icon imports use the same HTML adapter as the legacy
+          // string API. The packaged SVG modules target the browser only.
+          build.onResolve(
+            { filter: /^@bingox\/ui\/icons\/[a-zA-Z0-9]+$/ },
+            ({ path, resolveDir }) =>
+              resolveDir === join(root, 'src/ui')
+                ? { path: path.split('/').pop(), namespace: 'fixture-icon' }
+                : undefined,
+          )
+          build.onLoad({ filter: /.*/, namespace: 'fixture-icon' }, ({ path }) => ({
+            contents: `import { Icon } from './icon.jsx'
+              export default (props) => Icon({ name: ${JSON.stringify(path)}, get label() { return props.label } })`,
+            resolveDir: join(root, 'fixture'),
+          }))
           build.onResolve({ filter: /^\.\/icon$/ }, ({ resolveDir }) =>
             resolveDir === join(root, 'src/ui')
               ? { path: join(root, 'fixture/icon.jsx') }

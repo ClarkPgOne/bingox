@@ -1,6 +1,7 @@
 import {
   draftContext,
   formRebases,
+  resetReads,
   formSaves,
   formTickets,
   type AdapterResets,
@@ -14,7 +15,7 @@ import {
   type Child,
   type Signal,
 } from './index.js'
-import { Reaction, draftValue, readsRaw, withDefaults } from './mount-context.js'
+import { Reaction, draftValue, withDefaults } from './mount-context.js'
 import { provide } from './components.js'
 
 type Lifetime = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`
@@ -403,12 +404,66 @@ class Rebase extends Reaction {
   }
 }
 
+// Shared signals and notification sources cannot identify a form field.
+// Observe the actual reset assignment instead. Only a single unambiguous
+// snapshot read followed by a matching adapter write can identify its key.
+let writing: ((cell: Signal<unknown>, value: unknown) => void) | undefined
+function resetForm(form?: { reset(): void }) {
+  if (!form || !formRebases.has(form)) {
+    form?.reset()
+    return
+  }
+  const keys = new Map<Signal<unknown>, string | undefined>()
+  resetReads.set(form.reset, (values, restore) => {
+    resetReads.delete(form.reset)
+    let key: string | null | undefined
+    let value: unknown
+    const release = Object.entries(values).map(([name, current]) => {
+      const get = () => {
+        key = key === undefined || key === name ? name : null
+        return (value = current)
+      }
+      Object.defineProperty(values, name, {
+        get,
+        set(next) {
+          current = next
+          key = null
+        },
+      })
+      // The callback may keep, mutate, delete or redefine a snapshot field.
+      return () => {
+        const descriptor = Object.getOwnPropertyDescriptor(values, name)
+        if (descriptor?.configurable && descriptor.get === get)
+          Object.defineProperty(values, name, { value: current, writable: true })
+      }
+    })
+    const previous = writing
+    writing = (cell, next) => {
+      keys.set(cell, !keys.has(cell) && key != null && Object.is(next, value) ? key : undefined)
+      key = undefined
+    }
+    try {
+      restore()
+    } finally {
+      writing = previous
+      for (const restoreField of release) restoreField()
+    }
+  })
+  try {
+    form.reset()
+    return keys
+  } finally {
+    resetReads.delete(form.reset)
+  }
+}
+
 class DraftReader<T> implements Signal<T> {
   constructor(private cell: Signal<T>) {}
   get value() {
     return draftValue(this.cell)
   }
   set value(value: T) {
+    writing?.(this.cell, value)
     this.cell.value = value
   }
 }
@@ -685,7 +740,7 @@ export function useDraft<T>(form?: {
         }
         scope.discarding = reset
         try {
-          form?.reset()
+          const keys = resetForm(form)
           // Capture the cells read by the form while its original owners are known.
           const capture = form && formRebases.get(form)
           const values = new Map<Signal<unknown>, unknown>()
@@ -718,7 +773,7 @@ export function useDraft<T>(form?: {
                   adapters.set(name, {
                     previous: prior,
                     value,
-                    readsRaw: (read) => readsRaw(cell, read),
+                    direct: keys?.get(cell) === name,
                     project: readers.has(cell)
                       ? (read) => withDefaults(new Map(original).set(cell, value), read)
                       : undefined,

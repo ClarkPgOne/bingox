@@ -214,9 +214,67 @@ async function exercise(page) {
   })
 }
 
+// A trusted change can flush an ancestor's record switch before target capture.
+const keyed = await componentFixture(
+  'keyed-model.tsx',
+  `
+  import { flushSync, mount, signal } from 'bingox'
+  import { useModel } from 'bingox/forms'
+  const id = signal(0)
+  const rows = [signal(['a']),signal(['c'])]
+  const edits = []
+  function Tags(p) {
+    const model = useModel(p, 'value', { key: () => p.id })
+    return <select multiple bind:values={model.value}>
+      <option value="a">A</option><option value="b">B</option>
+    </select>
+  }
+  function App() {
+    return <Tags id={id.value} value={rows[id.value].value} onUpdateValue={next=>{
+      edits.push([id.value, next])
+      rows[id.value].value=next
+    }}/>
+  }
+`,
+)(
+  {},
+  `
+  window.dispose = mount(App, 'main')
+  window.switchOnChange = flush => {
+    document.querySelector('main').addEventListener('change', event=>{
+      if (!event.isTrusted) throw Error('Expected a trusted change')
+      id.value=1
+      if (flush) flushSync()
+    },{capture:true, once:true})
+  }
+  window.selection = () => [id.value, rows[0].value, rows[1].value, edits]
+`,
+)
+
+async function checkKeyed(browser, flush) {
+  const page = await browser.newPage()
+  try {
+    await page.setContent('<main></main>')
+    await page.addScriptTag({ content: keyed })
+    await page.evaluate((flush) => window.switchOnChange(flush), flush)
+    const tags = page.locator('select')
+    await tags.focus()
+    await page.keyboard.press('ArrowDown')
+    assert.deepEqual(await page.evaluate(() => window.selection()), [1, ['a'], ['c'], []])
+    await tags.evaluate((el) => el.add(new Option('C', 'c')))
+    assert.equal(await tags.inputValue(), 'c')
+    await tags.selectOption('b')
+    assert.deepEqual(await page.evaluate(() => window.selection()), [1, ['a'], ['b'], [[1, ['b']]]])
+    await page.evaluate(() => window.dispose())
+  } finally {
+    await page.close()
+  }
+}
+
 for (const engine of [chromium, firefox, webkit]) {
   const browser = await launchPinned(engine)
   try {
+    for (const flush of [false, true]) await checkKeyed(browser, flush)
     for (const hydrating of [false, true]) {
       const page = await browser.newPage()
       const errors = []

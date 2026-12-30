@@ -2,6 +2,10 @@
 
 ## BingoX 1.9.0-rc.2
 
+- Keep unsaved sibling edits dirty when a draft adapter shares its storage key and source with another field.
+- Ignore a stale multi-select event when a different record takes over before its options arrive.
+- Preserve keyed input identity on swaps and removals when `For` is re-exported or assigned to a local alias.
+
 - Refresh Vite after a linked or installed browser entry changes, including local UI replacements at the same version.
 - Report cached compiler and icon plugin changes to both connected clients and new tabs. Restart the development process with `npm run dev -- --force` when prompted.
 

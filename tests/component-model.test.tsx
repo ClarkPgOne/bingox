@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { effect, mount, nextTick, signal } from 'bingox'
+import { effect, flushSync, mount, nextTick, signal } from 'bingox'
 import type { ModelProps } from 'bingox/components'
 import { useModel, type ComponentModel } from 'bingox/forms'
 
@@ -362,5 +362,62 @@ it.each(['text', 'select', 'multiple'] as const)(
     await nextTick()
     expect(field.value).toBe('b')
     expect(changes.mock.calls).toEqual([[kind === 'multiple' ? ['b'] : 'b']])
+  },
+)
+
+it.each([
+  ['c', false],
+  ['a', false],
+  ['c', true],
+] as const)(
+  'keeps a flushed replacement selection (%s) until its own edit (shadow %s)',
+  async (replacement, shadow) => {
+    const row = signal(0)
+    const records = [signal(['a']), signal([replacement])]
+    const writes = vi.fn((values: string[]) => (records[row.value].value = values))
+    function Tags(props: { id: number; value: string[]; onUpdateValue(value: string[]): void }) {
+      const model = useModel(props, 'value', { key: () => props.id })
+      return (
+        <select multiple bind:values={model.value}>
+          <option value="a">A</option>
+          <option value="b">B</option>
+        </select>
+      )
+    }
+    const host = document.createElement('main')
+    if (shadow) document.createElement('div').attachShadow({ mode: 'closed' }).append(host)
+    cleanups.push(
+      mount(
+        () => <Tags id={row.value} value={records[row.value].value} onUpdateValue={writes} />,
+        host,
+      ),
+    )
+    const tags = host.querySelector('select')!
+    const edit = (value: string) => {
+      tags.value = value
+      tags.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    host.addEventListener(
+      'change',
+      () => {
+        row.value++
+        flushSync()
+        // Even if an earlier listener reapplies A's proposed selection,
+        // the in-flight event must not edit the newly displayed record.
+        if (replacement === 'a') tags.value = 'b'
+      },
+      { capture: true, once: true },
+    )
+    edit('b')
+    expect(writes).not.toHaveBeenCalled()
+    expect(records[1].value).toEqual([replacement])
+    tags.add(new Option('C', 'c'))
+    await nextTick()
+    expect(tags.value).toBe(replacement)
+    edit('b')
+    await nextTick()
+    expect(writes.mock.calls).toEqual([[['b']]])
+    expect(records.map((record) => record.value)).toEqual([['a'], ['b']])
+    expect(tags.value).toBe('b')
   },
 )

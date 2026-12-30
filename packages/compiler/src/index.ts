@@ -1,4 +1,4 @@
-import { transformSync, type NodePath, type PluginObj } from '@babel/core'
+import { template, transformSync, type NodePath, type PluginObj } from '@babel/core'
 import * as t from '@babel/types'
 import { branchReaders } from './branch.js'
 import { committedInputs, passwordBinding } from './features.js'
@@ -56,6 +56,7 @@ type Helper =
   | 'branchGuard'
   | 'childSlots'
   | 'selectSource'
+  | 'For'
   | 'traceList'
   | 'computed'
   | 'component'
@@ -327,6 +328,21 @@ function jsxText(value: string) {
     .join(' ')
 }
 
+// A barrel or a local alias hides the original binding. Check identity once at
+// invocation, without re-evaluating a dynamic tag or inspecting unrelated props.
+const indirectList = template.statement(
+  `
+  function %%name%%(view, props) {
+    return %%component%%(view, view === %%owner%% ? {
+      get each() { return %%select%%(props.each) },
+      get by() { return props.by },
+      get children() { return props.children }
+    } : props)
+  }
+  `,
+  { syntacticPlaceholders: true },
+)
+
 // Projection is safe only when parameter reads are immediate zero-argument accessor calls.
 // Escaped accessors, nested functions, JSX subtrees and dynamic attributes keep ordinary row scopes.
 function planLists(program: NodePath<t.Program>) {
@@ -535,7 +551,22 @@ function plugin({
           !server && (runtime === 'bingox' || runtime === 'bingox/hydrate') && !dynamicScope
             ? branchReaders(program, built, helper)
             : undefined
-        const hoisted: t.VariableDeclaration[] = []
+        const hoisted: t.Statement[] = []
+        let indirect: t.Identifier | undefined
+        function listCandidate() {
+          if (!indirect) {
+            indirect = program.scope.generateUidIdentifier('bg_listCandidate')
+            hoisted.push(
+              indirectList({
+                name: t.cloneNode(indirect),
+                component: helper('component'),
+                owner: helper('For'),
+                select: helper('selectSource'),
+              }),
+            )
+          }
+          return t.cloneNode(indirect)
+        }
         // A shell contains only ordinary HTML and literal attributes. Each dynamic
         // region owns all children of its host, so earlier bindings can never shift
         // a sibling's address. Keep expressions and static DOM construction separate.
@@ -637,6 +668,7 @@ function plugin({
             return forward(native, svg, native ? name.name : '', parts!)
           }
           const attributes = path.isJSXElement() ? path.get('openingElement').get('attributes') : []
+          let each = false
           let extendedField = false
           let smart: ReturnType<typeof smartControl>
           for (const attrPath of attributes) {
@@ -675,6 +707,7 @@ function plugin({
                   source.constant &&
                   source.scope.path.isFunction() &&
                   !!path.find((p) => p.key === 'body' && p.parentPath === source.scope.path))
+              if (key === 'each') each = true
               const selector =
                 branches && key === 'each' && t.isJSXElement(node) && listOwners.has(node)
               const field =
@@ -891,9 +924,10 @@ function plugin({
             )
               dynamicTag = t.identifier(root.name)
             const plan = t.isJSXElement(node) ? lists.get(node) : undefined
+            const indirectOwner = branches && t.isJSXElement(node) && each && !listOwners.has(node)
             out = plan
               ? t.callExpression(helper('listBlock'), [t.objectExpression(props), ...plan])
-              : t.callExpression(helper('component'), [
+              : t.callExpression(indirectOwner ? listCandidate() : helper('component'), [
                   componentName(name, dynamicTag),
                   parts
                     ? forwarded(false)
@@ -977,22 +1011,24 @@ function plugin({
         const imports = new Map<string, t.ImportSpecifier[]>()
         for (const [key, id] of helpers) {
           const source =
-            key === 'traceList'
-              ? 'bingox/debug'
-              : key === 'branch' ||
-                  key === 'branchGuard' ||
-                  key === 'childSlots' ||
-                  key === 'selectSource'
-                ? 'bingox/components'
-                : key === 'smartInput' || key === 'formElement'
-                  ? 'bingox/forms'
-                  : key === 'deepSignal' || key === 'reactive'
-                    ? debugStore
-                      ? '@bingox/store/debug'
-                      : store
-                    : trace && (key === 'signal' || key === 'computed')
-                      ? 'bingox/debug'
-                      : runtime
+            key === 'For'
+              ? 'bingox'
+              : key === 'traceList'
+                ? 'bingox/debug'
+                : key === 'branch' ||
+                    key === 'branchGuard' ||
+                    key === 'childSlots' ||
+                    key === 'selectSource'
+                  ? 'bingox/components'
+                  : key === 'smartInput' || key === 'formElement'
+                    ? 'bingox/forms'
+                    : key === 'deepSignal' || key === 'reactive'
+                      ? debugStore
+                        ? '@bingox/store/debug'
+                        : store
+                      : trace && (key === 'signal' || key === 'computed')
+                        ? 'bingox/debug'
+                        : runtime
           const specifiers = imports.get(source) ?? []
           specifiers.push(t.importSpecifier(id, t.identifier(key)))
           imports.set(source, specifiers)

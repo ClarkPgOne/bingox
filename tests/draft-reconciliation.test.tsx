@@ -254,6 +254,102 @@ it.each(['external', 'reactive', 'signal'])(
 
 for (const storage of ['memory', 'session', 'local'] as const) {
   it.each(
+    ['row', 'notification', 'length'].flatMap((kind) =>
+      [false, true].map((writeLabel) => ({ kind, writeLabel })),
+    ),
+  )(
+    'keeps the ' + storage + ' contact dirty on a shared $kind read (restore label: $writeLabel)',
+    ({ kind, writeLabel }) => {
+      const open = () => {
+        const row = signal({ name: 'Carol', display: 'Alice' })
+        const raw = row.value
+        const changes = createDependency()
+        const contact = reactive({ value: raw.name })
+        const display = {
+          get value() {
+            if (kind === 'row') return row.value.display
+            changes.track()
+            return raw.display
+          },
+          set value(value: string) {
+            if (this.value === value) return
+            if (kind === 'row') row.value = { name: value, display: value }
+            else {
+              raw.display = raw.name = contact.value = value
+              changes.notify()
+            }
+          },
+        }
+        let restored!: object
+        let form!: ReturnType<typeof createForm<{ name: string; label: string; size: number }>>
+        let draft!: DraftController
+        function Editor() {
+          const label = remember.cell(display, 'name')
+          form = createForm(
+            () => {
+              let name: string
+              if (kind === 'row') name = row.value.name
+              else if (kind === 'notification') {
+                changes.track()
+                name = raw.name
+              } else name = contact.value
+              return {
+                name,
+                label: label.value,
+                size: kind === 'length' ? display.value.length : 0,
+              }
+            },
+            (values) => {
+              restored = values
+              if (writeLabel) label.value = values.label
+              if (kind === 'row') row.value = { ...row.value, name: values.name }
+              else if (kind === 'notification') {
+                raw.name = values.name
+                changes.notify()
+              } else contact.value = values.name
+            },
+          )
+          draft = useDraft(form)
+          return <form ref={form.ref} />
+        }
+        const stop = mount(
+          () => (
+            <Remember id={'shared-' + storage + kind} storage={storage}>
+              <Editor />
+            </Remember>
+          ),
+          document.body,
+        )
+        return { display, form, draft, stop, restored: () => restored }
+      }
+      const seed = open()
+      seed.display.value = 'Carol'
+      flushSync()
+      seed.stop()
+      const current = open()
+      try {
+        const size = kind === 'length' ? 5 : 0
+        expect(current.form.snapshot()).toEqual({ name: 'Carol', label: 'Carol', size })
+        current.draft.discard()
+        expect(Object.getOwnPropertyDescriptor(current.restored(), 'label')).toEqual({
+          value: 'Carol',
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        })
+        expect(current.form.snapshot()).toEqual({ name: 'Alice', label: 'Alice', size })
+        expect(current.form.edited).toEqual(['name'])
+        expect(current.form.dirty).toBe(true)
+        current.form.reset()
+        expect(current.form.snapshot()).toEqual({ name: 'Carol', label: 'Alice', size })
+        expect(current.form.dirty).toBe(false)
+      } finally {
+        current.stop()
+      }
+    },
+  )
+
+  it.each(
     ['reactive', 'external'].flatMap((kind) => [false, true].map((derived) => ({ kind, derived }))),
   )(
     'keeps a discarded ' +

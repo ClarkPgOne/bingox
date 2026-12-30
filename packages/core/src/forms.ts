@@ -1,4 +1,4 @@
-import { formRebases, formTickets, revokeFormSave } from './draft-context.js'
+import { formRebases, formTickets, resetReads, revokeFormSave } from './draft-context.js'
 import { preedit } from './preedit.js'
 import { ControlField, currentReaction, hasOwner, Reaction } from './mount-context.js'
 import {
@@ -483,9 +483,9 @@ function multiple(node: HTMLSelectElement, binding: Binding, draft?: Set<string>
     write(binding, [...next])
   }
   if (draft) untrack(() => commit(draft))
-  const field = new ControlField()
-  listen(node, 'change', () => {
-    if (field.stale?.()) return field.invalidate()
+  const field: ControlField & { stale?: (event: Event) => boolean } = new ControlField()
+  listen(node, 'change', (event) => {
+    if (field.stale?.(event)) return field.invalidate()
     commit()
   })
   field.execute = () => {
@@ -1675,7 +1675,10 @@ export function createForm<
     accepted = ++issued
     revokeFormSave(state)
     messages.clear()
-    restore({ ...baseline.value })
+    const values = { ...baseline.value }
+    const observe = resetReads.get(reset)
+    if (observe) observe(values, () => restore(values))
+    else restore(values)
     if (form) for (const node of Array.from(controlsOf(form))) edits.get(node)?.reset()
     refresh()
     flushSync()
@@ -1788,7 +1791,7 @@ export function createForm<
             ) {
               // A matching reader can be an alias for a different field, or
               // a projection such as trim() that happens to preserve the value.
-              // Only accept the latter when the form also reads the raw source.
+              // Only accept the latter if reset used this key for the adapter.
               if (reset.project) {
                 const projected = reset.project(() => ({ ...read() }))
                 if (
@@ -1798,7 +1801,7 @@ export function createForm<
                       Object.is(current[other], reset.previous) &&
                       Object.is(projected[other], reset.value),
                   ) &&
-                  !reset.readsRaw(() => ({ ...read() }))
+                  !reset.direct
                 )
                   continue
               }
@@ -1907,6 +1910,7 @@ export function useModel(
   let initial = untrack(seed)
   let local = initial
   let version = 0
+  let switched: WeakSet<Event> | undefined
   // Check ownership at dispatch as well as on render. A pending edit can
   // settle before the next flush, with identical text on the replacement row.
   function revision() {
@@ -1915,6 +1919,11 @@ export function useModel(
       if (!Object.is(identity, key)) {
         initial = local = untrack(seed)
         identity = key
+        // Retain the initiating dispatch even if a capture listener flushes
+        // a new field guard or dispatches a nested edit for the replacement.
+        const event = typeof window !== 'undefined' && window.event
+        if (event && event.eventPhase === 1 && event.type === 'change')
+          (switched ??= new WeakSet()).add(event)
         version++
       }
     }
@@ -1927,14 +1936,29 @@ export function useModel(
     get value() {
       changes.track()
       const generation = revision()
+      const value = controlled ? props[name] : local
+      const current = controlled && value === undefined ? initial : value
       if (options.key) {
         // Capture the rendered owner per control. A synchronous ancestor
         // listener can replace a record before the field receives the edit.
         const field = currentReaction()
-        if (field instanceof ControlField) field.stale ??= () => revision() !== generation
+        if (field instanceof ControlField)
+          field.stale ??= (event?: Event) => {
+            const replaced = revision() !== generation
+            if (!event) return replaced
+            if (switched?.delete(event) || replaced) return true
+            // Shadow DOM can hide window.event. An unchanged selection is
+            // not an edit, even when some selected options have not loaded.
+            if (window.event !== event && Array.isArray(current)) {
+              const selected = new Set(current)
+              for (const option of (event.currentTarget as HTMLSelectElement).options)
+                if (option.selected !== selected.has(option.value)) return false
+              return true
+            }
+            return false
+          }
       }
-      const value = controlled ? props[name] : local
-      return controlled && value === undefined ? initial : value
+      return current
     },
     set value(next: unknown) {
       untrack(() => {
