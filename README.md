@@ -14,7 +14,12 @@ BingoX is a TypeScript UI framework. Its JSX compiler turns components into DOM 
 
 [Getting started](docs/getting-started.md) · [Components and APIs](docs/guide.md) · [Runtime on npm](https://www.npmjs.com/package/bingox) · [Starter on npm](https://www.npmjs.com/package/create-bingox) · [Release guide](docs/release.md)
 
-**[New in 1.8.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.0)**
+**[New in 1.8.1](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.1)**
+
+- After you [discard a restored draft](docs/interactive-state.md#save-or-discard-a-draft), `form.reset()` keeps the accepted text. This also works when the form reads `source.value` directly and uses `reader.value.trim()` for a label that happens to match it.
+- When a [keyed list](docs/guide.md) reorders, `For` reads each array entry once per update. The key and the displayed row now use the same value even when an index getter returns a different value on its next read.
+
+**Also in the 1.8 series**
 
 - [Hydrate a finished section](docs/server.md#recover-independent-stream-boundaries) while the server prepares the rest of an ordered stream. Retry one section without restarting its neighbors.
 - [Cancel a route preload](docs/router.md#route-preloading) or a shared cache read without interrupting other callers. With `restoreState`, the router captures scroll and selection just before an accepted push.

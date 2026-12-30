@@ -14,7 +14,13 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { buildSite, verifyBuildVersion, verifyChangelog, verifyStarters } from './release-files.mjs'
+import {
+  buildSite,
+  verifyBuildVersion,
+  verifyChangelog,
+  verifyRegistryDocs,
+  verifyStarters,
+} from './release-files.mjs'
 import { stableSource } from './stable.mjs'
 
 test('development builds and release candidates cannot pass final verification', () => {
@@ -224,4 +230,25 @@ test('changelog headings match exactly across candidate and stable builds', () =
   assert.throws(() => verifyChangelog('## 1.1.0-rc.30', '1.1.0-rc.3'), /version/)
   assert.throws(() => verifyChangelog('## 1.1.0 (local candidate)', '1.1.0'), /Final/)
   assert.throws(() => verifyChangelog('# No release yet', '1.1.0'), /version/)
+})
+
+test('public commands, API and AI docs track the published starter independently of the checkout', () => {
+  const read = (file) => readFileSync(file, 'utf8')
+  const { version } = JSON.parse(read('package.json'))
+  verifyRegistryDocs(version, read)
+  for (const target of [
+    'docs/api.md',
+    'llms.txt',
+    'packages/create-bingox/README.md',
+    'docs/release.md',
+  ]) {
+    assert.throws(
+      () =>
+        verifyRegistryDocs(version, (file) =>
+          file === target ? read(file).replace(/\d+\.\d+\.\d+/g, '0.0.0') : read(file),
+        ),
+      assert.AssertionError,
+    )
+  }
+  assert.throws(() => verifyRegistryDocs('99.0.0', read), /API stable version/)
 })

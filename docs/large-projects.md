@@ -4,16 +4,16 @@ The `large` starter provides a framework-oriented layout for applications that g
 
 ## Create the starter
 
-Pass `--template large` to create a BingoX 1.8.0 app with two entry points.
+Pass `--template large` to create a BingoX 1.8.1 app with two entry points.
 
 ```sh
-npm create bingox@1.8.0 my-app -- --template large
+npm create bingox@1.8.1 my-app -- --template large
 cd my-app
 npm install
 npm run dev
 ```
 
-From a prepared [v1.8.0 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.8.0), you can also run the CLI directly.
+From a prepared [v1.8.1 checkout](https://github.com/ClarkPgOne/bingox/tree/v1.8.1), you can also run the CLI directly.
 
 ```sh
 node packages/create-bingox/index.mjs my-app --template large
@@ -22,7 +22,7 @@ node packages/create-bingox/index.mjs my-app --template large
 Omit the template option for the [single-file starter](getting-started.md#create-an-app).
 
 ```sh
-npm create bingox@1.8.0 my-app
+npm create bingox@1.8.1 my-app
 ```
 
 ## Directory layout
@@ -90,7 +90,7 @@ npm run test:ui -- --project=../bingox-ui
 
 The UI suite installs locked dependencies, rebuilds the library and documentation, checks the packed localized examples and visits the component routes in Chromium, Firefox and WebKit. A separate order editor imports the newly packed UI and the candidate store. Each engine verifies provider context, restores a two-line draft after a reload, rejects a fractional quantity and checks that later edits leave the saved snapshot intact. This runs with both a linked core and an installed runtime archive.
 
-On pushes to `main` or `codex/dev` and pull requests to `main`, the framework CI pins [the public UI revision](https://github.com/ClarkPgOne/bingox-ui/commit/b7166cb4138e0dac7b6f904865a6e7eb16aa20ee). To update that baseline, verify the new UI commit locally with `test:ui`, then change the full checkout SHA and this link together. The order editor is a public fixture. It contains no private Admin source or data.
+On pushes to `main` or `dev` and pull requests to `main`, the framework CI pins [the public UI revision](https://github.com/ClarkPgOne/bingox-ui/commit/b7166cb4138e0dac7b6f904865a6e7eb16aa20ee). To update that baseline, verify the new UI commit locally with `test:ui`, then change the full checkout SHA and this link together. The order editor is a public fixture. It contains no private Admin source or data.
 
 ### Testing an independent Admin checkout
 

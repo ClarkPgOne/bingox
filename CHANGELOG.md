@@ -2,6 +2,8 @@
 
 ## BingoX 1.9.0-rc.3
 
+- Enforce the 64 KiB route data limit in UTF-8 bytes in both directions, including escaped characters. Reduce oversized initial data before upgrading.
+- Align public installation examples with the 1.8.1 starter and [check draft recovery after a failed storage write](docs/interactive-state.md#verify-storage-fallback).
 - Keep discarded text out of later resets and remounts, including nested forms and restores that read other fields first.
 - Preserve an unsaved sibling change when a draft reader is displayed through a formatted alias.
 - Protect keyed multi-select fields from stale changes during nested events, early hydration listeners and closed shadow roots.
@@ -51,6 +53,15 @@ This local release candidate freezes feature work. It is not a registry release.
 - Add optional mount callbacks, element transitions and keyed group transitions in `bingox/components`. Apply the same root rule to client mounting, server rendering and hydration.
 - Infer native event payloads and HTML or SVG targets in TSX. Keep existing click handlers compatible with MouseEvent.
 - Verify the published 1.8.0 runtime and starter before migration, after upgrade and after rollback. Exercise both starter templates and reject dependency conflicts before writing.
+
+## [BingoX 1.8.1](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.1)
+
+Install `bingox@1.8.1` or create a project with `npm create bingox@1.8.1 my-app`. This patch keeps the public API unchanged.
+
+- After you [discard a restored draft](docs/interactive-state.md#save-or-discard-a-draft), `form.reset()` keeps the accepted text. This also works when the form reads `source.value` directly and uses `reader.value.trim()` for a label that happens to match it.
+- When a [keyed list](docs/guide.md) reorders, `For` reads each array entry once per update. The key and the displayed row now use the same value even when an index getter returns a different value on its next read.
+
+For an unmodified 1.8.0 starter, run `npx create-bingox@1.8.1 doctor` and `npx create-bingox@1.8.1 upgrade --dry-run`. Review the [upgrade and rollback guide](docs/migration.md) before applying the changes.
 
 ## [BingoX 1.8.0](https://github.com/ClarkPgOne/bingox/releases/tag/v1.8.0)
 

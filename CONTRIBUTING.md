@@ -25,7 +25,7 @@ npx pnpm@11.25.0 install --frozen-lockfile
 npx pnpm@11.25.0 exec playwright install chromium firefox webkit
 ```
 
-For quick feedback, run `npm run typecheck`, `npm test` or `npm run size` separately. CI also runs on pull requests targeting `main` and pushes to `main` or `codex/dev`. Use `npm run test:regressions` to verify the component update paths on all three engines.
+For quick feedback, run `npm run typecheck`, `npm test` or `npm run size` separately. CI also runs on pull requests targeting `main` and pushes to `main` or `dev`. Use `npm run test:regressions` to verify the component update paths on all three engines.
 
 - `npm run check` covers types, automated tests, memory retention, core size, archived benchmark data and playground interactions.
 - `npm run test:delivery` builds the distribution and checks the installer, generated application, documentation site, editor snippets, static pages, forms, routing, hot updates and server rendering.

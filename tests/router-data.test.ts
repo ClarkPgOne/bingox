@@ -62,6 +62,37 @@ it('rejects malformed or oversized loader payloads before hydration', () => {
   ).toThrow(/exceeds 64 KiB/)
 })
 
+it.each([
+  ['ASCII', 'a', 1],
+  ['CJK', '\u754c', 3],
+  ['emoji', '\u{1f600}', 4],
+  ['HTML escape', '<', 6],
+  ['CJK and HTML escape', '\u754c<', 9],
+] as const)('limits %s loader payloads by escaped UTF-8 bytes', (_, unit, width) => {
+  const empty: LoaderPayload = { version: 1, url: '/', layouts: [], data: '' }
+  const overhead = Buffer.byteLength(JSON.stringify(empty))
+  for (const bytes of [65_535, 65_536, 65_537]) {
+    const room = bytes - overhead
+    const data = unit.repeat(Math.floor(room / width)) + 'x'.repeat(room % width)
+    const payload = { ...empty, data }
+    const body = JSON.stringify(payload).replaceAll('<', '\\u003c')
+    expect(Buffer.byteLength(body)).toBe(bytes)
+
+    if (bytes <= 65_536) {
+      expect(serializeLoaderPayload(payload)).toBe(body)
+      expect(parseLoaderPayload(body)).toEqual(payload)
+    } else {
+      expect.soft(() => serializeLoaderPayload(payload)).toThrow(RangeError)
+      expect.soft(() => parseLoaderPayload(body)).toThrow(RangeError)
+    }
+  }
+})
+
+it('checks the UTF-8 budget before parsing malformed loader JSON', () => {
+  expect(() => parseLoaderPayload('\u754c'.repeat(22_000))).toThrow(RangeError)
+  expect(() => parseLoaderPayload('\u754c')).toThrow(TypeError)
+})
+
 it('uses a matching server payload for the first client route without loading again', async () => {
   history.replaceState(null, '', '#/item/7')
   const load = vi.fn(() => ({ id: 'network' }))

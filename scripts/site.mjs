@@ -8,7 +8,7 @@ import { buildSite } from './release-files.mjs'
 import { escape, render, repo } from '../tools/site/render.mjs'
 
 const { version } = JSON.parse(await readFile('package.json', 'utf8'))
-const sourceRef = version.includes('-') ? 'codex/dev' : 'v' + version
+const sourceRef = version.includes('-') ? 'dev' : 'v' + version
 const groups = [
   [
     'Start',
