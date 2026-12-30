@@ -214,3 +214,57 @@ it.each([true, false])('detects an installed UI replacement with icons=%s', asyn
     expect(warn).not.toHaveBeenCalled()
   }
 })
+
+it.each(['link', 'copy'])(
+  'tracks resolved %s subpaths and shared modules independently of vendor changes',
+  async (layout) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'bingox-resolve-')))
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+    const source = join(root, 'vendor/core'),
+      installed = join(root, 'node_modules/bingox')
+    mkdirSync(source, { recursive: true })
+    mkdirSync(join(root, 'node_modules'))
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ dependencies: { bingox: 'file:vendor/core' } }),
+    )
+    writeFileSync(
+      join(source, 'package.json'),
+      JSON.stringify({
+        name: 'bingox',
+        version: '1.9.0',
+        exports: { '.': './index.js', './forms': { import: './extra/forms.js' } },
+      }),
+    )
+    mkdirSync(join(source, 'extra'))
+    for (const file of ['index.js', 'extra/forms.js', 'shared-demo.js'])
+      writeFileSync(join(source, file), 'export const value=0')
+    if (layout === 'link') symlinkSync(source, installed, 'junction')
+    else cpSync(source, installed, { recursive: true })
+    const config = async () =>
+      (await resolveConfig({ root, configFile: false, plugins: [bingo()] }, 'serve')).optimizeDeps
+        .esbuildOptions?.define
+    const before = await config()
+    writeFileSync(join(source, 'extra/forms.js'), 'export const value=1')
+    if (layout === 'copy') expect(await config()).toEqual(before)
+    else expect(await config()).not.toEqual(before)
+    const subpath = await config()
+    writeFileSync(join(installed, 'extra/forms.js'), 'export const value=2')
+    const next = await config()
+    expect(next).not.toEqual(subpath)
+    writeFileSync(join(installed, 'shared-demo.js'), 'export const value=3')
+    expect(await config()).not.toEqual(next)
+    const server = await createServer({
+      root,
+      configFile: false,
+      plugins: [bingo()],
+      server: { middlewareMode: true, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+    })
+    onTestFinished(() => server.close())
+    const restart = vi.spyOn(server, 'restart').mockResolvedValue(undefined)
+    writeFileSync(join(installed, 'shared-demo.js'), 'export const value=4')
+    if (layout === 'link') server.watcher.emit('all', 'change', join(source, 'shared-demo.js'))
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledWith(true), { timeout: 5000 })
+  },
+)

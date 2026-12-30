@@ -4,7 +4,7 @@ Use the **target** version of `create-bingox` for both checks and upgrades. The 
 
 ## Test the 1.9 development build
 
-For a copy of a 1.8.0 or 1.8.1 app, build the [local packages](release.md#npm-packages) in the framework checkout. Set `STARTER` to the absolute path of the resulting `create-bingox-1.9.0-rc.2.tgz`. Run the following commands in the app copy.
+For a copy of a 1.8.0 or 1.8.1 app, build the [local packages](release.md#npm-packages) in the framework checkout. Set `STARTER` to the absolute path of the resulting `create-bingox-1.9.0-rc.3.tgz`. Run the following commands in the app copy.
 
 ```sh
 npm exec --offline --yes --package="$STARTER" -- create-bingox doctor
@@ -67,3 +67,8 @@ Run `npm ls bingox --all` to check the resolved dependency tree. Run `npm run bu
 The CLI stages replacements in `.bingox-upgrade` inside the application. It checks each original again before the swap and inspects the result afterward. If a move or final check fails, it attempts to restore the originals in reverse order.
 
 A crash or failed rollback can leave the staging directory on disk. The next run stops if that directory exists. Keep a copy of it, consult `paths.json` to match each `original-N` to the path at index `N` and [restore the saved revision](migration.md#roll-back-an-upgrade). Move the staging directory outside the application before rerunning `doctor`.
+
+
+## Trace runtime updates
+
+Use `BINGOX_DEBUG_RUNTIME=1 npm run dev` to log the package versions, resolved manifests and changed entry files to the local terminal. An npm file dependency may be a link or an installed copy. For a copy, reinstall the dependency before expecting source edits to take effect. Vite refreshes the browser for runtime changes. A changed Node plugin needs a new process with `npm run dev -- --force`.

@@ -1,5 +1,9 @@
 # Changelog
 
+## BingoX 1.9.0-rc.3
+
+- Resolve linked and copied dependencies separately. Track runtime subpaths and shared chunks, and print resolved versions and change reasons with BINGOX_DEBUG_RUNTIME=1.
+
 ## BingoX 1.9.0-rc.2
 
 - Keep unsaved sibling edits dirty when a draft adapter shares its storage key and source with another field.

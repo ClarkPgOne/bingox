@@ -1,4 +1,4 @@
-# BingoX 1.9.0-rc.2
+# BingoX 1.9.0-rc.3
 
 [BingoX](https://bingox.tech/) · [Documentation](https://bingox.tech/docs/) · [Playground](https://play.bingox.tech/) · [BingoX UI](https://ui.bingox.tech/) · [Motion](https://motion.bingox.tech/) · [Icons](https://icons.bingox.tech/) · [Admin](https://admin.bingox.tech/)
 

@@ -1,5 +1,13 @@
+import { createRequire } from 'node:module'
 import { hash } from 'node:crypto'
-import { readFileSync, watchFile, unwatchFile } from 'node:fs'
+import {
+  realpathSync,
+  readdirSync,
+  existsSync,
+  readFileSync,
+  watchFile,
+  unwatchFile,
+} from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ViteDevServer } from 'vite'
@@ -15,6 +23,7 @@ const dependencies = [
 function manifest(file: string) {
   try {
     return JSON.parse(readFileSync(file, 'utf8')) as {
+      exports?: unknown
       name?: string
       version?: string
       dependencies?: Record<string, string>
@@ -50,37 +59,94 @@ function fingerprint(file: string) {
 const loadedIcons = new Map<string, string>()
 const iconFiles = ['lib/vite.js', 'lib/icon-paths.js', 'lib/icon-catalog.js']
 
+// Match Node's nearest installed package, including hoisted and scoped packages.
+// With npm --install-links a file: dependency is copied, not linked to its source.
+function locate(root: string, name: string, spec?: string) {
+  const installed = join(root, 'node_modules', name, 'package.json')
+  const paths = createRequire(join(root, 'package.json')).resolve.paths(name) ?? []
+  for (const path of paths) {
+    const file = join(path, name, 'package.json')
+    if (existsSync(file)) return { file: realpathSync(file), installed: file }
+  }
+  const file =
+    spec?.startsWith('file:') && !spec.endsWith('.tgz')
+      ? resolve(root, spec.slice(5), 'package.json')
+      : installed
+  return { file, installed }
+}
+
+function runtimeEntries(dir: string, exports: unknown, ui: boolean) {
+  const entries = new Set<string>(ui ? iconFiles : [])
+  function add(value: unknown) {
+    if (typeof value === 'string') {
+      if (/^\.\/[^*]+\.(?:[mc]?js|css)$/.test(value) && !value.split('/').includes('..'))
+        entries.add(value.slice(2))
+    } else if (value && typeof value === 'object') {
+      for (const item of Object.values(value)) add(item)
+    }
+  }
+  add(exports)
+  // Include the non-exported chunks shared by the entry points. Do not recurse
+  // through node_modules, per-icon assets, maps or declaration trees.
+  for (const folder of ['', ui ? 'lib' : 'dist']) {
+    const path = join(dir, folder)
+    if (!existsSync(path)) continue
+    for (const file of readdirSync(path)) {
+      if (/\.(?:[cm]?js|css)$/.test(file)) entries.add(folder ? folder + '/' + file : file)
+    }
+  }
+  return [...entries].sort()
+}
+
 export function runtimeVersions(root: string) {
+  root = resolve(root)
   const app = manifest(join(root, 'package.json'))
-  const files = [join(root, 'package.json')]
+  const files = new Set([join(root, 'package.json')])
   const versions = dependencies.map((name) => {
     const spec = app?.dependencies?.[name] ?? app?.devDependencies?.[name]
-    const installed = join(root, 'node_modules', name, 'package.json')
-    const file =
-      spec?.startsWith('file:') && !spec.endsWith('.tgz')
-        ? resolve(root, spec.slice(5), 'package.json')
-        : installed
-    files.push(file)
+    const { file, installed } = locate(root, name, spec)
+    files.add(installed)
+    files.add(file)
     const pkg = manifest(file)
-    const entries =
-      name === '@bingox/ui'
-        ? [...iconFiles, 'lib/index.js', 'lib/style.css']
-        : ['index.js', 'dist/index.js']
-    const digests = entries.map((entry) => {
-      const path = join(dirname(file), entry)
-      const digest = fingerprint(path)
-      if (digest || (name === '@bingox/ui' && entry === 'lib/vite.js')) files.push(path)
-      return digest
-    })
-    return { name, spec, version: pkg?.name === name ? pkg.version : undefined, digests }
+    const dir = dirname(file)
+    const entries = runtimeEntries(dir, pkg?.exports, name === '@bingox/ui')
+    const digests = Object.fromEntries(
+      entries.map((entry) => {
+        const path = join(dir, entry)
+        files.add(path)
+        return [entry, fingerprint(path)]
+      }),
+    )
+    return { name, spec, file, version: pkg?.name === name ? pkg.version : undefined, digests }
   })
   const ui = versions.find((pkg) => pkg.name === '@bingox/ui')!
   return {
-    files,
-    icons: JSON.stringify([ui.version, ...ui.digests.slice(0, iconFiles.length)]),
+    files: [...files],
+    versions,
+    icons: JSON.stringify([ui.version, ui.file, ...iconFiles.map((key) => ui.digests[key])]),
     key: hash('sha256', JSON.stringify(versions)).slice(0, 16),
     plugin: JSON.stringify(versions.at(-1)),
   }
+}
+
+function diagnostics(before: ReturnType<typeof runtimeVersions>, after = before) {
+  return after.versions
+    .flatMap((pkg, i) => {
+      if (!pkg.version && !before.versions[i].version) return []
+      const old = before.versions[i]
+      const paths = new Set([...Object.keys(pkg.digests), ...Object.keys(old.digests)])
+      const changes = [...paths].filter((path) => old.digests[path] !== pkg.digests[path])
+      if (before !== after && JSON.stringify(old) === JSON.stringify(pkg)) return []
+      return [
+        pkg.name +
+          '@' +
+          (pkg.version ?? 'missing') +
+          ' ' +
+          pkg.file +
+          (changes.length ? ' changed ' + changes.join(', ') : ''),
+      ]
+    })
+    .join('\n')
 }
 
 // Vite ignores node_modules changes. Re-read resolved manifests when the project
@@ -88,6 +154,8 @@ export function runtimeVersions(root: string) {
 export function watchRuntime(server: ViteDevServer) {
   const { root, logger } = server.config
   const initial = runtimeVersions(root)
+  const debug = process.env.BINGOX_DEBUG_RUNTIME === '1'
+  if (debug) logger.info('[BINGO_RUNTIME]\n' + diagnostics(initial))
   const icons = server.config.plugins.some((plugin) => plugin.name === 'bingox-ui:icons')
   if (icons && !loadedIcons.has(root)) loadedIcons.set(root, initial.icons)
   const files = new Set(initial.files)
@@ -121,6 +189,8 @@ export function watchRuntime(server: ViteDevServer) {
     clearTimeout(timer)
     timer = setTimeout(() => {
       const next = runtimeVersions(root)
+      if (debug && next.key !== initial.key)
+        logger.info('[BINGO_RUNTIME]\n' + diagnostics(initial, next))
       if (stale(next)) return notice()
       if (next.key === initial.key) return
       logger.info('[BINGO_RUNTIME_CHANGED] Refreshing BingoX dependencies.')

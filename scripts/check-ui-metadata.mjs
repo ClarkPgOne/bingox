@@ -45,7 +45,7 @@ function inspect(ui) {
 }
 
 function checkValue(item) {
-  const count = ['Select', 'TreeSelect'].includes(item.name) ? 4 : 2
+  const count = ['Select', 'TreeSelect', 'UserPicker'].includes(item.name) ? 4 : 2
   assert.equal(item.branches?.length, count, item.name)
   for (const prop of item.props) {
     assert.equal(
